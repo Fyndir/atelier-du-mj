@@ -117,6 +117,10 @@ jobs:
           docker compose logs app > app.log 2>&1 || true
           docker compose cp app:/app/data/logs ./app-logs || true
 
+      - name: Erreurs applicatives (en cas d'échec)
+        if: failure()
+        run: grep -E "\[(error|warning)\]" -A12 app.log | tail -n 300 || true
+
       - name: Captures d'écran (pour la description de PR)
         if: always()
         uses: actions/upload-artifact@v4
