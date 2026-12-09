@@ -530,7 +530,15 @@ defmodule AtelierMj.Campaigns do
         data: Map.put(parsed.data, "source", present(parsed.data["source"], st.import.filename))
       })
 
-    card
+    # Illustration de l'objet dans le livre, s'il y en a une.
+    with key when is_binary(key) <- item["image"],
+         {:ok, path} <- image_path(st.import, key),
+         {:ok, card} <-
+           Cards.set_image(card, path, %{credit: "Illustration : #{st.import.filename}"}) do
+      card
+    else
+      _ -> card
+    end
   end
 
   defp present(v, default), do: if(is_binary(v) and String.trim(v) != "", do: v, else: default)

@@ -81,6 +81,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
       end)
 
     statblocks = statblocks |> attach_art(images) |> mark_characters(capitalization(lines))
+    items = attach_item_art(items, images, lines, MapSet.new(statblocks, & &1["image"]))
 
     by_name =
       statblocks
@@ -800,8 +801,13 @@ defmodule AtelierMj.Campaigns.Analyzer do
             nil -> n
           end
 
-        stop = block_end(arr, levels, meta_i + 1, min(next_start, n))
-        text = start..(stop - 1)//1 |> Enum.map(&elem(arr, &1).text) |> join_block()
+        limit = min(next_start, n)
+        stop = block_end(arr, levels, meta_i + 1, limit)
+
+        indexes =
+          Enum.to_list(start..(stop - 1)//1) ++ next_column(arr, levels, start, stop, limit)
+
+        text = indexes |> Enum.map(&elem(arr, &1).text) |> join_block()
         meta = elem(arr, meta_i).text
         name = statblock_name(arr, start)
 
@@ -832,7 +838,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
         l.text =~ @location and lvl == 3 ->
           true
 
-        lvl == 3 and not in_block?(l.text) and not item_meta_next?(arr, j) and j > from + 2 ->
+        lvl == 3 and heading_line?(l.text) and not item_meta_next?(arr, j) and j > from + 2 ->
           true
 
         item_meta_next?(arr, j) ->
@@ -842,6 +848,49 @@ defmodule AtelierMj.Campaigns.Analyzer do
           false
       end
     end)
+  end
+
+  # Ligne un peu plus haute que le texte, mais qui est bien un titre : l'OCR
+  # grossit les lignes à parenthèses (« 7 (-2) ») ou à jambages, qui ne sont
+  # pas des titres pour autant.
+  defp heading_line?(text) do
+    t = String.trim(text)
+
+    not in_block?(t) and t =~ ~r/^\p{Lu}/u and t =~ ~r/\p{L}{3}/u and
+      not String.ends_with?(t, [".", ",", ";", ":"]) and String.length(t) <= 60 and
+      not (t =~ ~r/[\p{L})]\.\s+\p{L}/u)
+  end
+
+  # Bloc coupé en bas de colonne : sa suite est en haut de la colonne voisine, à
+  # partir de la hauteur où il commence (un encadré sur deux colonnes ; le texte
+  # au-dessus, dans la colonne voisine, est hors du bloc).
+  defp next_column(arr, levels, start, stop, limit) do
+    first = elem(arr, start)
+    last = elem(arr, stop - 1)
+
+    page_lines =
+      for j <- 0..(tuple_size(arr) - 1), elem(arr, j).page == first.page, do: elem(arr, j)
+
+    {min_x, max_x} = page_lines |> Enum.map(& &1.x) |> Enum.min_max(fn -> {0, 0} end)
+    bottom = page_lines |> Enum.map(& &1.y) |> Enum.max(fn -> 0 end)
+    column_gap = (max_x - min_x) * 0.4
+
+    at_bottom? = last.page == first.page and last.y >= first.y + (bottom - first.y) * 0.85
+
+    beside? = fn l ->
+      l.page == first.page and l.x > first.x + column_gap and l.y >= first.y - first.h
+    end
+
+    if stop < limit and at_bottom? and column_gap > 0 do
+      stop..(limit - 1)//1
+      |> Enum.drop_while(&(not beside?.(elem(arr, &1))))
+      |> Enum.take_while(fn j ->
+        l = elem(arr, j)
+        beside?.(l) and levels[j] not in [1, 2] and not (levels[j] == 3 and heading_line?(l.text))
+      end)
+    else
+      []
+    end
   end
 
   # Nom du bloc : la ligne avant le type (« Créature artificielle de taille… ») ;
@@ -902,6 +951,57 @@ defmodule AtelierMj.Campaigns.Analyzer do
       end)
 
     result
+  end
+
+  # Illustration d'un objet : une image de sa page (ou de la suivante) dont la
+  # légende ressemble à son nom (« Xiphos de massacre », lu « Aphos de massacre »
+  # par l'OCR) ; à défaut, l'image d'une page où l'objet est seul.
+  defp attach_item_art(items, images, lines, used) do
+    arts = Enum.filter(images, &(&1["role"] == "art" and &1["key"] not in used))
+    by_page = Enum.group_by(items, & &1["page"])
+
+    {result, _} =
+      Enum.map_reduce(items, used, fn it, used ->
+        near =
+          Enum.filter(
+            arts,
+            &(&1["key"] not in used and &1["page"] in [it["page"], it["page"] + 1])
+          )
+
+        captioned =
+          Enum.find(near, fn img ->
+            Enum.any?(lines, fn {l, i} ->
+              i != it["index"] and l.page == img["page"] and caption_of?(l.text, it["name"])
+            end)
+          end)
+
+        alone =
+          case {near, by_page[it["page"]]} do
+            {[img], [_only]} -> if img["page"] == it["page"], do: img
+            _ -> nil
+          end
+
+        case captioned || alone do
+          nil -> {Map.put(it, "image", nil), used}
+          img -> {Map.put(it, "image", img["key"]), MapSet.put(used, img["key"])}
+        end
+      end)
+
+    result
+  end
+
+  # Légende courte dont les mots ressemblent à ceux du nom (erreurs d'OCR comprises).
+  defp caption_of?(text, name) do
+    words = fn s ->
+      s |> normalize_name() |> String.split() |> Enum.filter(&(String.length(&1) >= 3))
+    end
+
+    caption = words.(text)
+    wanted = words.(name)
+
+    caption != [] and wanted != [] and length(caption) <= length(wanted) + 1 and
+      not (text =~ ~r/[.:]\s*$/u) and
+      Enum.all?(wanted, fn w -> Enum.any?(caption, &(String.jaro_distance(&1, w) >= 0.75)) end)
   end
 
   # --- Objets magiques -----------------------------------------------------------------------------

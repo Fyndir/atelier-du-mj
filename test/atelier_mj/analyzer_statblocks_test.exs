@@ -1,0 +1,124 @@
+defmodule AtelierMj.AnalyzerStatblocksTest do
+  use ExUnit.Case, async: true
+
+  alias AtelierMj.Campaigns.Analyzer
+  alias AtelierMj.Campaigns.PdfExtractor.Line
+  alias AtelierMj.Cards.Parser
+
+  # Page lue par OCR : un bloc de stats en encadré sur deux colonnes. Sa suite
+  # (colonne de droite) est sous un encart d'histoire qui n'en fait pas partie.
+  # Les valeurs « 7 (-2) » et certaines phrases sortent un peu plus hautes que
+  # le texte : elles ne doivent pas couper le bloc.
+  @left [
+    {25, "ANNEXE B"},
+    {10, "Les personnages de l'annexe sont décrits ci-dessous."},
+    {14, "ESTOR ARKELANDER"},
+    {10, "Mort-vivant de taille M, neutre mauvais"},
+    {10, "Classe d'armure 14"},
+    {10, "Points de vie 64 (10d8 + 20)"},
+    {10, "Vitesse O m, vol 12 m (peut planer)"},
+    {10, "FOR"},
+    {12, "7 (-2)"},
+    {10, "DEX"},
+    {12, "18 (+4)"},
+    {10, "CON"},
+    {12, "14 (+2)"},
+    {10, "INT"},
+    {12, "13 (+1)"},
+    {10, "SAG"},
+    {12, "15 (+2)"},
+    {10, "CHA"},
+    {12, "18 (+4)"},
+    {10, "Résistances (dégâts) acide, feu, foudre; contondants,"},
+    {10, "perforants et tranchants venant d'armes non magiques"},
+    {10, "Langues commun, draconique"},
+    {10, "Dangerosité 5 (1 800 PX)"},
+    {12, "Déplacement intangible. Estor peut se déplacer à travers"},
+    {10, "d'autres créatures et d'autres objets."},
+    {12, "ACTIONS"},
+    {10, "Lance fantomatique. Attaque d'arme au corps à corps :"},
+    {10, "+8 pour toucher, allonge 1,5 m, une cible."}
+  ]
+
+  @right [
+    {14, "JOUER TAURUS"},
+    {10, "Taurus tient toujours sa parole."},
+    {14, "ESTOR ARKELANDER"},
+    {10, "Estor est le capitaine du vaisseau fantôme."},
+    {:block, "Possession (recharge 6). Un humanoïde qu'Estor voit doit"},
+    {10, "réussir un jet de sauvegarde de Charisme DD 15."},
+    {10, "Visage terrifiant. Les créatures qui le voient sont terrorisées."}
+  ]
+
+  defp page_lines do
+    left =
+      @left
+      |> Enum.with_index()
+      |> Enum.map(fn {{h, text}, i} ->
+        %Line{page: 1, x: 50, y: 40 + i * 30, h: h * 1.0, text: text}
+      end)
+
+    block_y = Enum.find(left, &(&1.text == "ESTOR ARKELANDER")).y
+
+    right =
+      @right
+      |> Enum.with_index()
+      |> Enum.map(fn
+        {{:block, text}, _i} -> %Line{page: 1, x: 500, y: block_y, h: 10.0, text: text}
+        {{h, text}, i} -> %Line{page: 1, x: 500, y: i * 20, h: h * 1.0, text: text}
+      end)
+
+    # Ordre de lecture : colonne de gauche, puis de droite (suite du bloc en dernier).
+    {before, block} = Enum.split_with(right, &(&1.y < block_y))
+    block = Enum.with_index(block, fn l, i -> %{l | y: block_y + i * 30} end)
+    left ++ before ++ block
+  end
+
+  test "bloc complet malgré les lignes hautes et la suite dans la colonne voisine" do
+    a = Analyzer.analyze(page_lines(), [])
+    [sb] = a["statblocks"]
+    assert sb["name"] == "Estor arkelander"
+    refute sb["text"] =~ "Taurus"
+    refute sb["text"] =~ "capitaine du vaisseau"
+
+    data = Parser.parse(sb["text"], "monster").data
+    assert data["abilities"]["for"]["score"] == "7"
+    assert data["abilities"]["cha"]["score"] == "18"
+    assert data["speed"] =~ "0 m, vol 12 m"
+    assert data["resistances"] =~ "perforants et tranchants"
+    assert data["languages"] == "commun, draconique"
+    assert data["cr"] =~ "5"
+
+    sections = Map.new(data["sections"], &{&1["title"], &1["text"]})
+    assert sections["Traits"] =~ "à travers d'autres créatures"
+    assert sections["Actions"] =~ "Lance fantomatique"
+    assert sections["Actions"] =~ "Possession (recharge 6)"
+    assert sections["Actions"] =~ "Visage terrifiant"
+  end
+
+  test "illustration d'un objet reconnue à sa légende, même mal lue" do
+    texts = [
+      {25, "TRÉSORS"},
+      {10, "Les trésors du livre."},
+      {10, "TORCHE INEXTINGUIBLE"},
+      {10, "Objet merveilleux, peu commun"},
+      {10, "Cette torche de bronze ne s'éteint jamais."},
+      {10, "XIPHOS DE MASSACRE"},
+      {10, "Arme (dague), très rare (harmonisation requise)"},
+      {10, "Cette dague de bronze est tachée de rouge."},
+      {10, "Aphos de massacre"}
+    ]
+
+    lines =
+      texts
+      |> Enum.with_index()
+      |> Enum.map(fn {{h, t}, i} -> %Line{page: 2, x: 50, y: i * 30, h: h * 1.0, text: t} end)
+
+    image = %{key: "img-002-001", page: 2, width: 750, height: 450}
+    a = Analyzer.analyze(lines, [image])
+    images = Map.new(a["items"], &{&1["name"], &1["image"]})
+
+    assert images["XIPHOS DE MASSACRE"] == "img-002-001"
+    assert images["TORCHE INEXTINGUIBLE"] == nil
+  end
+end
