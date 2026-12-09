@@ -174,7 +174,9 @@ defmodule AtelierMj.Orders do
 
     tokens =
       levels
-      |> Enum.flat_map(fn {_d, l} -> Tokens.sheet_entries(user, Dungeons.level_sheet(user, l)) end)
+      |> Enum.flat_map(fn {_d, l} ->
+        Tokens.sheet_entries(user, Dungeons.level_sheet(user, l))
+      end)
       |> Enum.group_by(fn {t, _, _} -> t.id end)
       |> Enum.map(fn {_, [{t, _, _} | _] = entries} ->
         %{
