@@ -7,6 +7,7 @@ defmodule AtelierMj.Dungeons.Dungeon do
     field :notes, :string
 
     belongs_to :user, AtelierMj.Accounts.User
+    belongs_to :campaign, AtelierMj.Campaigns.Campaign
     has_many :levels, AtelierMj.Dungeons.Level, preload_order: [asc: :position]
 
     timestamps(type: :utc_datetime)
@@ -14,7 +15,7 @@ defmodule AtelierMj.Dungeons.Dungeon do
 
   def changeset(dungeon, attrs) do
     dungeon
-    |> cast(attrs, [:name, :notes])
+    |> cast(attrs, [:name, :notes, :campaign_id])
     |> validate_required([:name], message: "obligatoire")
     |> validate_length(:name, max: 120)
     |> validate_length(:notes, max: 5000)

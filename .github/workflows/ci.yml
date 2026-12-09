@@ -50,6 +50,9 @@ jobs:
           key: mix-${{ runner.os }}-${{ env.ELIXIR_VERSION }}-${{ env.OTP_VERSION }}-${{ hashFiles('mix.exs', 'mix.lock') }}
           restore-keys: mix-${{ runner.os }}-${{ env.ELIXIR_VERSION }}-${{ env.OTP_VERSION }}-
 
+      - name: Outils PDF (Poppler) pour l'import de campagnes
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+
       - run: mix deps.get
       - run: mix format --check-formatted
       - run: mix compile --warnings-as-errors

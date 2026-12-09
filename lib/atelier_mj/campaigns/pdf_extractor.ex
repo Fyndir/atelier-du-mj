@@ -1,0 +1,167 @@
+defmodule AtelierMj.Campaigns.PdfExtractor do
+  @moduledoc """
+  Extraction du contenu d'un PDF avec les outils Poppler (`pdftotext`,
+  `pdfimages`, `pdfinfo`, `pdftoppm`) :
+
+  - les lignes de texte avec leur page, leur position et leur hauteur (qui
+    permet de distinguer titres et texte courant) ;
+  - les images intégrées (plans, illustrations) avec leur page et leur taille.
+  """
+
+  defmodule Line do
+    @moduledoc false
+    @derive Jason.Encoder
+    defstruct [:page, :x, :y, :h, :text]
+  end
+
+  defmodule Image do
+    @moduledoc false
+    @derive Jason.Encoder
+    defstruct [:key, :page, :width, :height, :path]
+  end
+
+  @doc "Vérifie que les outils Poppler sont installés."
+  def available? do
+    Enum.all?(~w(pdftotext pdfimages pdfinfo pdftoppm), &System.find_executable/1)
+  end
+
+  def page_count(pdf) do
+    with {:ok, out} <- run("pdfinfo", [pdf]) do
+      case Regex.run(~r/^Pages:\s+(\d+)/m, out) do
+        [_, n] -> {:ok, String.to_integer(n)}
+        _ -> {:error, :not_a_pdf}
+      end
+    end
+  end
+
+  @doc "Lignes de texte de tout le document (ou des pages `first..last`)."
+  def lines(pdf, opts \\ []) do
+    range = if r = opts[:pages], do: ["-f", "#{r.first}", "-l", "#{r.last}"], else: []
+
+    with {:ok, html} <-
+           run("pdftotext", ["-bbox-layout", "-enc", "UTF-8"] ++ range ++ [pdf, "-"]),
+         {:ok, doc} <- Floki.parse_document(html) do
+      first = if r = opts[:pages], do: r.first, else: 1
+
+      lines =
+        doc
+        |> Floki.find("page")
+        |> Enum.with_index(first)
+        |> Enum.flat_map(fn {page, n} ->
+          for line <- Floki.find(page, "line") do
+            words = line |> Floki.find("word") |> Enum.map(&Floki.text/1)
+            {x, y, h} = box(line)
+            %Line{page: n, x: x, y: y, h: h, text: Enum.join(words, " ")}
+          end
+        end)
+        |> Enum.reject(&(String.trim(&1.text) == ""))
+
+      {:ok, lines}
+    end
+  end
+
+  defp box({_tag, attrs, _}) do
+    get = fn k -> attrs |> List.keyfind(k, 0) |> elem(1) |> Float.parse() |> elem(0) end
+    {get.("xmin"), get.("ymin"), get.("ymax") - get.("ymin")}
+  end
+
+  @doc "Extrait les images intégrées en PNG dans `dir`. Retourne leur liste."
+  def images(pdf, dir, opts \\ []) do
+    min_side = Keyword.get(opts, :min_side, 150)
+    File.mkdir_p!(dir)
+
+    with {:ok, listing} <- run("pdfimages", ["-list", pdf]),
+         {:ok, _} <- run("pdfimages", ["-png", "-p", pdf, Path.join(dir, "img")]) do
+      sizes = parse_listing(listing)
+
+      images =
+        dir
+        |> File.ls!()
+        |> Enum.filter(&String.match?(&1, ~r/^img-\d+-\d+\.png$/))
+        |> Enum.sort()
+        |> Enum.flat_map(fn file ->
+          [_, page, num] = Regex.run(~r/^img-(\d+)-(\d+)\.png$/, file)
+          path = Path.join(dir, file)
+          {w, h} = Map.get(sizes, String.to_integer(num), {0, 0})
+
+          cond do
+            # Masques, petits ornements : supprimés.
+            w < min_side or h < min_side or Map.get(sizes, {:smask, String.to_integer(num)}) ->
+              File.rm(path)
+              []
+
+            true ->
+              [
+                %Image{
+                  key: Path.rootname(file),
+                  page: String.to_integer(page),
+                  width: w,
+                  height: h,
+                  path: path
+                }
+              ]
+          end
+        end)
+
+      {:ok, images}
+    end
+  end
+
+  # « page num type width height … » ; type « smask » = masque de transparence.
+  defp parse_listing(listing) do
+    listing
+    |> String.split("\n")
+    |> Enum.flat_map(fn line ->
+      case String.split(line) do
+        [_page, num, type, w, h | _] ->
+          with {n, ""} <- Integer.parse(num),
+               {wi, ""} <- Integer.parse(w),
+               {hi, ""} <- Integer.parse(h) do
+            if type in ["smask", "mask", "stencil"],
+              do: [{{:smask, n}, true}],
+              else: [{n, {wi, hi}}]
+          else
+            _ -> []
+          end
+
+        _ ->
+          []
+      end
+    end)
+    |> Map.new()
+  end
+
+  @doc "Rendu d'une page entière en PNG (plan vectoriel, page de carte…)."
+  def render_page(pdf, page, dest, dpi \\ 150) do
+    base = Path.rootname(dest)
+
+    with {:ok, _} <-
+           run("pdftoppm", [
+             "-png",
+             "-r",
+             "#{dpi}",
+             "-f",
+             "#{page}",
+             "-l",
+             "#{page}",
+             "-singlefile",
+             pdf,
+             base
+           ]) do
+      {:ok, base <> ".png"}
+    end
+  end
+
+  defp run(cmd, args) do
+    case System.find_executable(cmd) do
+      nil ->
+        {:error, {:missing_tool, cmd}}
+
+      exe ->
+        case System.cmd(exe, args, stderr_to_stdout: false) do
+          {out, 0} -> {:ok, out}
+          {out, code} -> {:error, {cmd, code, String.slice(out, 0, 300)}}
+        end
+    end
+  end
+end

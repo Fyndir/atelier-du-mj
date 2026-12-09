@@ -35,6 +35,7 @@ defmodule AtelierMjWeb.Router do
     get "/files/tokens/:id", FileController, :token
     get "/files/tokens/:id/back", FileController, :token_back
     get "/files/cards/:id", FileController, :card
+    get "/files/imports/:id/:key", FileController, :import_image
 
     get "/print/maps/:id", PrintController, :map
     get "/print/sheets/:id", PrintController, :sheet
@@ -49,6 +50,9 @@ defmodule AtelierMjWeb.Router do
       live "/sheets/:id", SheetLive.Show, :show
       live "/cards", CardLive.Index, :index
       live "/cards/:id", CardLive.Show, :show
+      live "/campaigns", CampaignLive.Index, :index
+      live "/campaigns/:id", CampaignLive.Show, :show
+      live "/imports/:id", CampaignLive.Import, :show
       live "/dungeons", DungeonLive.Index, :index
       live "/dungeons/:id", DungeonLive.Show, :show
       live "/account", AccountLive, :edit

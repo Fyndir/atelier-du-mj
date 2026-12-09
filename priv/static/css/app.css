@@ -215,3 +215,23 @@ h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
 .card-list li { display: flex; align-items: center; gap: .4rem; padding: .3rem .4rem; background: #f6ede2; border-radius: 6px; }
 .card-list .spacer { flex: 1; }
 .inline-form select { max-width: 100%; }
+
+/* Campagnes et import PDF */
+.wide-progress { width: 100%; height: 1rem; }
+.warnings ul { margin: .4rem 0 0; padding-left: 1.2rem; }
+.selection-window { background: var(--surface); border: 2px solid var(--accent); border-radius: 14px; padding: 1.2rem; box-shadow: 0 6px 24px rgba(0,0,0,.15); }
+.selection-head h2 { font-size: 1.3rem; }
+.dungeon-candidate { border: 1px solid var(--line); border-radius: 10px; padding: .8rem; margin: .8rem 0; opacity: .65; }
+.dungeon-candidate.selected { opacity: 1; border-color: var(--accent); background: #fdf8f1; }
+.candidate-head { display: flex; gap: .6rem; align-items: center; font-size: 1.05rem; cursor: pointer; }
+.candidate-levels { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: .8rem; margin-top: .6rem; }
+.candidate-level { display: grid; grid-template-columns: 140px 1fr; gap: .6rem; align-items: start; }
+.candidate-level h3 { margin: 0 0 .2rem; font-size: 1rem; }
+.candidate-map { width: 140px; height: 100px; object-fit: cover; border-radius: 6px; background: #e9e3d9; }
+.candidate-map.no-map { display: flex; align-items: center; justify-content: center; font-size: .75rem; color: var(--muted); }
+.creatures { list-style: none; padding: 0; margin: 0; font-size: .85rem; display: flex; flex-direction: column; gap: .15rem; }
+.creatures li { display: flex; gap: .4rem; align-items: center; }
+.candidate-art { display: flex; gap: .6rem; margin-top: .5rem; }
+.candidate-art figure { margin: 0; text-align: center; font-size: .75rem; }
+.candidate-art img { height: 90px; border-radius: 6px; }
+.selection-foot { position: sticky; bottom: 0; display: flex; justify-content: space-between; align-items: center; gap: 1rem; background: var(--surface); padding-top: .8rem; border-top: 1px solid var(--line); }

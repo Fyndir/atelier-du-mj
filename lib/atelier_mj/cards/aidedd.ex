@@ -65,6 +65,47 @@ defmodule AtelierMj.Cards.AideDD do
     end
   end
 
+  @doc """
+  Cherche un monstre sur AideDD par son nom français (« Nuée de rats »,
+  « squelettes »…). Essaie le nom puis ses variantes au singulier.
+  Retourne `{:ok, carte}` ou `{:error, :not_found}`.
+  """
+  def lookup_monster(name) do
+    name
+    |> slug_candidates()
+    |> Enum.reduce_while({:error, :not_found}, fn slug, acc ->
+      case __MODULE__.import("https://www.aidedd.org/monster/fr/" <> slug) do
+        {:ok, parsed} -> {:halt, {:ok, parsed}}
+        {:error, :not_found} -> {:cont, acc}
+        {:error, :not_recognized} -> {:cont, acc}
+        {:error, other} -> {:halt, {:error, other}}
+      end
+    end)
+  end
+
+  @doc "Adresse AideDD (slug) d'un nom : minuscules, sans accents, tirets."
+  def slugify(name) do
+    name
+    |> to_string()
+    |> String.downcase()
+    |> String.normalize(:nfd)
+    |> String.replace(~r/\p{Mn}/u, "")
+    |> String.replace(~r/[^a-z0-9]+/, "-")
+    |> String.trim("-")
+  end
+
+  defp slug_candidates(name) do
+    base = slugify(name)
+    words = String.split(base, "-")
+
+    singular =
+      case words do
+        [first | rest] -> Enum.join([String.replace(first, ~r/(?<=.{3})[sx]$/, "") | rest], "-")
+      end
+
+    Enum.uniq([base, singular] |> Enum.reject(&(&1 == "")))
+  end
+
   defp fetcher, do: Application.get_env(:atelier_mj, :aidedd_fetcher, __MODULE__.HTTP)
 
   @doc """

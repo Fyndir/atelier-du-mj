@@ -3,6 +3,7 @@
     <span class="brand-mark" aria-hidden="true">▦</span> L'Atelier du MJ
   </a>
   <nav :if={assigns[:current_user]} class="nav">
+    <.link navigate={~p"/campaigns"}>Campagnes</.link>
     <.link navigate={~p"/dungeons"}>Donjons</.link>
     <.link navigate={~p"/"}>Cartes</.link>
     <.link navigate={~p"/tokens"}>Jetons</.link>

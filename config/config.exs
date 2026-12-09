@@ -6,7 +6,9 @@ config :atelier_mj,
   # Dossier où sont stockées les images envoyées (cartes et jetons).
   upload_dir: Path.expand("../priv/uploads", __DIR__),
   # Taille maximale d'un fichier envoyé (octets).
-  max_upload_bytes: 40_000_000
+  max_upload_bytes: 40_000_000,
+  # Taille maximale d'un PDF de campagne (octets).
+  max_pdf_bytes: 500_000_000
 
 config :atelier_mj, AtelierMjWeb.Endpoint,
   url: [host: "localhost"],

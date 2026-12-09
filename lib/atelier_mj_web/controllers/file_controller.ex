@@ -2,7 +2,7 @@ defmodule AtelierMjWeb.FileController do
   @moduledoc "Sert les images envoyées, uniquement à leur propriétaire."
   use AtelierMjWeb, :controller
 
-  alias AtelierMj.{Cards, Maps, Storage, Tokens}
+  alias AtelierMj.{Campaigns, Cards, Maps, Storage, Tokens}
 
   def map(conn, %{"id" => id}) do
     serve(conn, Maps.get_map(conn.assigns.current_user, id))
@@ -19,6 +19,20 @@ defmodule AtelierMjWeb.FileController do
 
       _ ->
         serve(conn, nil)
+    end
+  end
+
+  def import_image(conn, %{"id" => id, "key" => key}) do
+    with %{} = import <- Campaigns.get_import(conn.assigns.current_user, id),
+         {:ok, path} <- Campaigns.image_path(import, key),
+         true <- File.regular?(path) do
+      conn
+      |> put_resp_content_type("image/png", nil)
+      |> put_resp_header("cache-control", "private, max-age=86400")
+      |> put_resp_header("x-content-type-options", "nosniff")
+      |> send_file(200, path)
+    else
+      _ -> serve(conn, nil)
     end
   end
 

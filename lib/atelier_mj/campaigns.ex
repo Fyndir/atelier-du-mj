@@ -1,0 +1,420 @@
+defmodule AtelierMj.Campaigns do
+  @moduledoc """
+  Campagnes (ensembles de donjons) et import de livres PDF.
+
+  L'import se fait en deux temps, chacun dans une tâche de fond dont
+  l'avancement est diffusé (PubSub `pdf_import:<id>`) :
+
+  1. **analyse** : extraction du texte et des images, repérage des donjons,
+     créatures, PNJ et objets (`Analyzer`) ;
+  2. **génération**, pour les donjons choisis par l'utilisateur : campagne,
+     donjons et niveaux, plans, fiches (blocs du livre, sinon AideDD), jetons
+     et objets. Les créatures introuvables sont signalées.
+  """
+  import Ecto.Query
+  require Logger
+
+  alias AtelierMj.{Cards, Dungeons, Maps, Repo, Storage, Tokens}
+  alias AtelierMj.Cards.{AideDD, Parser}
+  alias AtelierMj.Campaigns.{Analyzer, Campaign, PdfExtractor, PdfImport}
+  alias AtelierMj.Dungeons.Dungeon
+
+  # --- Campagnes ----------------------------------------------------------------------
+
+  def list_campaigns(user) do
+    Repo.all(
+      from c in Campaign,
+        where: c.user_id == ^user.id,
+        order_by: [desc: c.updated_at, desc: c.id],
+        preload: [:dungeons]
+    )
+  end
+
+  def get_campaign(user, id) do
+    case Repo.get_by(Campaign, id: id, user_id: user.id) do
+      nil -> nil
+      c -> Repo.preload(c, dungeons: from(d in Dungeon, order_by: d.id, preload: :levels))
+    end
+  end
+
+  def change_campaign(c, attrs \\ %{}), do: Campaign.changeset(c, attrs)
+
+  def create_campaign(user, attrs),
+    do: %Campaign{user_id: user.id} |> Campaign.changeset(attrs) |> Repo.insert()
+
+  def update_campaign(c, attrs), do: c |> Campaign.changeset(attrs) |> Repo.update()
+
+  @doc "Supprime la campagne et ses donjons (les fiches et cartes restent dans les bibliothèques)."
+  def delete_campaign(user, %Campaign{} = c) do
+    c = Repo.preload(c, :dungeons)
+    for d <- c.dungeons, do: Dungeons.delete_dungeon(user, d)
+    Repo.delete(c)
+  end
+
+  def campaign_cards(user, %Campaign{card_ids: ids}), do: Cards.get_cards(user, ids)
+
+  # --- Imports ---------------------------------------------------------------------------
+
+  def list_imports(user) do
+    Repo.all(from i in PdfImport, where: i.user_id == ^user.id, order_by: [desc: i.id])
+  end
+
+  def get_import(user, id), do: Repo.get_by(PdfImport, id: id, user_id: user.id)
+
+  def topic(%PdfImport{id: id}), do: "pdf_import:#{id}"
+
+  @doc "Enregistre le PDF envoyé et lance son analyse."
+  def create_import(user, tmp_path, filename) do
+    with {:ok, dir} <- Storage.store_pdf(tmp_path, user.id),
+         {:ok, import} <-
+           %PdfImport{user_id: user.id}
+           |> PdfImport.changeset(%{
+             filename: String.slice(filename, 0, 200),
+             dir: dir,
+             status: "pending"
+           })
+           |> Repo.insert() do
+      Logger.info("Import PDF reçu : #{filename}", event: :pdf_import_created)
+      run(fn -> analyze(import) end)
+      {:ok, import}
+    end
+  end
+
+  def delete_import(%PdfImport{} = import) do
+    Storage.delete_dir(import.dir)
+    Repo.delete(import)
+  end
+
+  @doc "Chemin absolu d'une image extraite (`img-PPP-NNN`) d'un import."
+  def image_path(%PdfImport{dir: dir}, key) do
+    if key =~ ~r/^img-\d+-\d+$/ do
+      Storage.absolute_path(Path.join(dir, key <> ".png"))
+    else
+      {:error, :invalid}
+    end
+  end
+
+  defp pdf_path(%PdfImport{dir: dir}) do
+    {:ok, path} = Storage.absolute_path(Path.join(dir, "source.pdf"))
+    path
+  end
+
+  defp run(fun) do
+    if Application.get_env(:atelier_mj, :sync_jobs),
+      do: fun.(),
+      else: Task.Supervisor.start_child(AtelierMj.TaskSupervisor, fun)
+  end
+
+  defp progress(import, attrs) do
+    {:ok, import} = import |> PdfImport.changeset(attrs) |> Repo.update()
+    Phoenix.PubSub.broadcast(AtelierMj.PubSub, topic(import), {:pdf_import, import})
+    import
+  end
+
+  # --- 1. Analyse ----------------------------------------------------------------------------
+
+  def analyze(%PdfImport{} = import) do
+    pdf = pdf_path(import)
+    {:ok, dir} = Storage.absolute_path(import.dir)
+
+    try do
+      import = progress(import, %{status: "analyzing", progress: 5, message: "Lecture du PDF…"})
+
+      with true <- PdfExtractor.available?() || {:error, :poppler_missing},
+           {:ok, pages} <- PdfExtractor.page_count(pdf),
+           import =
+             progress(import, %{progress: 15, message: "Extraction du texte (#{pages} pages)…"}),
+           {:ok, lines} <- PdfExtractor.lines(pdf),
+           import = progress(import, %{progress: 55, message: "Extraction des images…"}),
+           {:ok, images} <- PdfExtractor.images(pdf, dir),
+           import =
+             progress(import, %{progress: 85, message: "Analyse des donjons et des fiches…"}) do
+        analysis = Analyzer.analyze(lines, images) |> Map.put("pages", pages)
+
+        progress(import, %{
+          status: "ready",
+          progress: 100,
+          message: "#{length(analysis["dungeons"])} donjon(s) identifié(s).",
+          analysis: analysis
+        })
+
+        Logger.info("Import PDF analysé : #{import.filename}", event: :pdf_import_analyzed)
+      else
+        {:error, reason} -> fail(import, reason)
+      end
+    rescue
+      e ->
+        Logger.error("Analyse PDF en échec : #{Exception.message(e)}", event: :pdf_import_failed)
+        fail(import, :crash)
+    end
+  end
+
+  defp fail(import, reason) do
+    message =
+      case reason do
+        :poppler_missing -> "Outils PDF (Poppler) absents du serveur."
+        :not_a_pdf -> "Ce fichier n'est pas un PDF lisible."
+        _ -> "L'analyse du PDF a échoué."
+      end
+
+    Logger.warning("Import PDF en échec : #{inspect(reason)}", event: :pdf_import_failed)
+    progress(import, %{status: "failed", message: message})
+  end
+
+  # --- 2. Génération ---------------------------------------------------------------------------
+
+  @doc """
+  Génère la campagne pour les donjons choisis.
+  `opts` : `%{"name" => …, "dungeons" => [ids], "loose" => true|false}`.
+  """
+  def generate(user, %PdfImport{status: "ready"} = import, opts) do
+    import =
+      progress(import, %{
+        status: "generating",
+        progress: 0,
+        message: "Création de la campagne…",
+        warnings: []
+      })
+
+    run(fn -> do_generate(user, import, opts) end)
+    {:ok, import}
+  end
+
+  def generate(_user, _import, _opts), do: {:error, :not_ready}
+
+  defp do_generate(user, import, opts) do
+    a = import.analysis
+    selected = MapSet.new(opts["dungeons"] || [])
+    dungeons = Enum.filter(a["dungeons"], &(&1["id"] in selected))
+    statblocks = Map.new(a["statblocks"], &{&1["id"], &1})
+    items = Map.new(a["items"], &{&1["id"], &1})
+    name = (opts["name"] || a["title"] || import.filename) |> to_string() |> String.slice(0, 160)
+
+    {:ok, campaign} =
+      create_campaign(user, %{name: name, notes: "Importée depuis « #{import.filename} »."})
+
+    state = %{user: user, import: import, cache: %{}, warnings: [], statblocks: statblocks}
+    total = max(length(dungeons), 1)
+
+    state =
+      dungeons
+      |> Enum.with_index()
+      |> Enum.reduce(state, fn {d, i}, st ->
+        progress(import, %{progress: round(i / total * 90), message: "Donjon « #{d["name"]} »…"})
+        generate_dungeon(st, campaign, d, items)
+      end)
+
+    # Fiches hors donjon (PNJ du village, objets…), si demandé.
+    {state, loose_ids} =
+      if opts["loose"] in [true, "true"] do
+        progress(import, %{progress: 92, message: "Fiches hors donjon…"})
+        sb = for id <- a["loose"]["statblocks"], sbx = statblocks[id], do: {:sb, sbx}
+        it = for id <- a["loose"]["items"], itx = items[id], do: {:item, itx}
+
+        Enum.reduce(sb ++ it, {state, []}, fn entry, {st, ids} ->
+          {st, card} =
+            case entry do
+              {:sb, s} -> card_from_statblock(st, s)
+              {:item, it} -> {st, card_from_item(st, it)}
+            end
+
+          {st, if(card, do: ids ++ [card.id], else: ids)}
+        end)
+      else
+        {state, []}
+      end
+
+    {:ok, _} = update_campaign(campaign, %{card_ids: loose_ids})
+    warnings = Enum.reverse(state.warnings) |> Enum.uniq()
+
+    progress(import, %{
+      status: "generated",
+      progress: 100,
+      campaign_id: campaign.id,
+      warnings: warnings,
+      message: "Campagne créée : #{length(dungeons)} donjon(s)."
+    })
+
+    Logger.info(
+      "Campagne générée « #{name} » (#{length(dungeons)} donjon(s), #{length(warnings)} avertissement(s))",
+      event: :campaign_generated
+    )
+  rescue
+    e ->
+      Logger.error("Génération en échec : #{Exception.message(e)}",
+        event: :campaign_generation_failed
+      )
+
+      progress(import, %{
+        status: "ready",
+        message: "La génération a échoué : #{Exception.message(e)}"
+      })
+  end
+
+  defp generate_dungeon(st, campaign, d, items) do
+    levels = d["levels"]
+
+    {:ok, dungeon} =
+      Dungeons.create_dungeon(st.user, %{
+        "name" => d["name"],
+        "levels" => max(length(levels), 1),
+        "notes" => "Pages #{Enum.join(d["pages"], "–")} du livre."
+      })
+
+    {:ok, dungeon} = Dungeons.update_dungeon(dungeon, %{campaign_id: campaign.id})
+
+    st =
+      dungeon.levels
+      |> Enum.zip(levels)
+      |> Enum.reduce(st, fn {level, info}, st ->
+        {:ok, level} = Dungeons.rename_level(level, String.slice(info["name"], 0, 120))
+        st = put_map(st, level, info, d)
+
+        Enum.reduce(info["creatures"], st, fn creature, st ->
+          add_creature(st, Dungeons.get_level(st.user, dungeon.id, level.id), creature, d, info)
+        end)
+      end)
+
+    # Objets du chapitre : sur le premier niveau.
+    first = Dungeons.get_level(st.user, dungeon.id, hd(dungeon.levels).id)
+
+    Enum.each(d["items"], fn id ->
+      if card = items[id] && card_from_item(st, items[id]) do
+        Dungeons.add_card(
+          st.user,
+          Dungeons.get_level(st.user, dungeon.id, first.id),
+          card.id,
+          :item
+        )
+      end
+    end)
+
+    st
+  end
+
+  defp put_map(st, level, info, d) do
+    with key when is_binary(key) <- info["map"],
+         {:ok, path} <- image_path(st.import, key),
+         {:ok, map} <-
+           Maps.create_map_from_upload(st.user, path, "#{d["name"]} — #{info["name"]}") do
+      Dungeons.set_map(st.user, level, map.id)
+      st
+    else
+      nil -> st
+      _ -> warn(st, "Plan illisible pour « #{d["name"]} — #{info["name"]} ».")
+    end
+  end
+
+  defp add_creature(st, level, creature, d, info) do
+    {st, card} =
+      case creature["statblock"] && st.statblocks[creature["statblock"]] do
+        nil ->
+          card_from_aidedd(
+            st,
+            creature["name"],
+            "#{d["name"]} — #{creature["location"] || info["name"]}"
+          )
+
+        sb ->
+          card_from_statblock(st, sb)
+      end
+
+    if card do
+      {:ok, level} = Dungeons.add_card(st.user, level, card.id, :npc)
+
+      # Jeton : un par créature présente.
+      with {:ok, token} <- Tokens.create_token_from_card(st.user, card) do
+        sheet = Dungeons.level_sheet(st.user, level)
+        current = Enum.find(sheet.items, &(&1.token_id == token.id))
+        count = max(creature["count"] || 1, (current && current.quantity) || 0)
+        Tokens.set_item(sheet, token.id, %{quantity: count})
+      end
+    end
+
+    st
+  end
+
+  defp card_from_statblock(st, sb) do
+    case st.cache[{:sb, sb["id"]}] do
+      nil ->
+        parsed = Parser.parse(sb["text"], "monster")
+        kind = if sb["kind"] == "npc", do: "npc", else: "monster"
+
+        {:ok, card} =
+          Cards.create_card(st.user, %{
+            kind: kind,
+            name: String.slice(present(parsed.name, sb["name"]), 0, 160),
+            data:
+              Map.put(parsed.data, "source", present(parsed.data["source"], st.import.filename))
+          })
+
+        card =
+          with key when is_binary(key) <- sb["image"],
+               {:ok, path} <- image_path(st.import, key),
+               {:ok, card} <-
+                 Cards.set_image(card, path, %{credit: "Illustration : #{st.import.filename}"}) do
+            card
+          else
+            _ -> card
+          end
+
+        {%{st | cache: Map.put(st.cache, {:sb, sb["id"]}, card)}, card}
+
+      card ->
+        {st, card}
+    end
+  end
+
+  defp card_from_aidedd(st, name, where) do
+    key = {:aidedd, Analyzer.normalize_name(name)}
+
+    case Map.fetch(st.cache, key) do
+      {:ok, card} ->
+        {st, card}
+
+      :error ->
+        case AideDD.lookup_monster(name) do
+          {:ok, parsed} ->
+            {:ok, card} =
+              Cards.create_card(st.user, %{
+                kind: parsed.kind,
+                name: String.slice(parsed.name, 0, 160),
+                data: parsed.data,
+                source_url: parsed.source_url
+              })
+
+            {%{st | cache: Map.put(st.cache, key, card)}, card}
+
+          {:error, :not_found} ->
+            st =
+              warn(
+                st,
+                "Introuvable sur AideDD : « #{name} » (#{where}). Créez sa fiche à la main."
+              )
+
+            {%{st | cache: Map.put(st.cache, key, nil)}, nil}
+
+          {:error, _} ->
+            st = warn(st, "AideDD injoignable pour « #{name} » (#{where}).")
+            {st, nil}
+        end
+    end
+  end
+
+  defp card_from_item(st, item) do
+    parsed = Parser.parse(item["text"], "item")
+
+    {:ok, card} =
+      Cards.create_card(st.user, %{
+        kind: "item",
+        name: String.slice(present(parsed.name, item["name"]), 0, 160),
+        data: Map.put(parsed.data, "source", present(parsed.data["source"], st.import.filename))
+      })
+
+    card
+  end
+
+  defp present(v, default), do: if(is_binary(v) and String.trim(v) != "", do: v, else: default)
+
+  defp warn(st, message), do: %{st | warnings: [message | st.warnings]}
+end

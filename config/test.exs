@@ -19,7 +19,9 @@ config :atelier_mj, AtelierMjWeb.Endpoint,
 # Pas d'accès réseau à AideDD pendant les tests.
 config :atelier_mj,
   aidedd_fetcher: AtelierMj.FakeAideDD,
-  image_search_client: AtelierMj.FakeImageSearch
+  image_search_client: AtelierMj.FakeImageSearch,
+  # Tâches de fond exécutées immédiatement (tests déterministes).
+  sync_jobs: true
 
 config :atelier_mj, upload_dir: Path.expand("../tmp/test_uploads", __DIR__)
 

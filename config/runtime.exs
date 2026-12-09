@@ -60,6 +60,10 @@ if config_env() == :prod do
     upload_dir: System.get_env("UPLOAD_DIR") || "/app/data/uploads",
     log_file: System.get_env("LOG_FILE") || "/app/data/logs/atelier_mj.log"
 
+  if max = System.get_env("MAX_PDF_MB") do
+    config :atelier_mj, max_pdf_bytes: String.to_integer(max) * 1_000_000
+  end
+
   if max = System.get_env("MAX_UPLOAD_MB") do
     config :atelier_mj, max_upload_bytes: String.to_integer(max) * 1_000_000
   end
