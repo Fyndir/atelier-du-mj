@@ -65,22 +65,144 @@ defmodule AtelierMj.Cards.AideDD do
     end
   end
 
+  @index_url "https://www.aidedd.org/monster/fr/"
+  @index_ttl_ms 24 * 3600 * 1000
+
+  # Noms des livres de 2014 (traduction française) devenus autre chose en 2024.
+  @renamed %{
+    "veteran" => "combattant-veteran",
+    "ecclesiastique" => "pretre",
+    "pretre" => "pretre",
+    "acolyte" => "pretre-acolyte",
+    "malfrat" => "gros-bras",
+    "brute" => "gros-bras",
+    "apprenti magicien" => "mage-apprenti",
+    "capitaine des gardes" => "garde-capitaine",
+    "fanatique de culte" => "cultiste-fanatique",
+    "fanatique" => "cultiste-fanatique",
+    "adepte de culte" => "cultiste",
+    "membre de secte" => "cultiste",
+    "fanatique de secte" => "cultiste-fanatique",
+    "cultiste" => "cultiste"
+  }
+
+  # Peuple ou origine ajoutés au nom d'un profil générique (« noble halfelin »).
+  @qualifiers ~w(humain humaine elfe elfes nain naine halfelin halfeline gnome demi orc
+                 drakeide tieffelin goliath aasimar)
+  @stopwords ~w(de du des la le les l d un une)
+
   @doc """
-  Cherche un monstre sur AideDD par son nom français (« Nuée de rats »,
-  « squelettes »…). Essaie le nom puis ses variantes au singulier.
+  Cherche la version 2024 d'un monstre sur AideDD (Manuel des monstres 2024)
+  par son nom français, même écrit à la mode 2014 : « capitaine bandit »
+  trouve « Bandit, capitaine », « vétéran » trouve « Combattant, vétéran »,
+  « gardes » trouve « Garde », « noble halfelin » trouve « Noble ».
+  Le nom est d'abord cherché dans l'index des monstres 2024 (lu une fois par
+  jour) : seules les fiches qui existent sont ouvertes.
   Retourne `{:ok, carte}` ou `{:error, :not_found}`.
   """
   def lookup_monster(name) do
-    name
-    |> slug_candidates()
-    |> Enum.reduce_while({:error, :not_found}, fn slug, acc ->
-      case __MODULE__.import("https://www.aidedd.org/monster/fr/" <> slug) do
-        {:ok, parsed} -> {:halt, {:ok, parsed}}
-        {:error, :not_found} -> {:cont, acc}
-        {:error, :not_recognized} -> {:cont, acc}
-        {:error, other} -> {:halt, {:error, other}}
+    case index() do
+      {:ok, index} ->
+        case find_2024(name, index) do
+          nil -> {:error, :not_found}
+          slug -> fetch_monster(slug)
+        end
+
+      # Index illisible : on essaie directement les adresses probables.
+      {:error, _} ->
+        name
+        |> slug_candidates()
+        |> Enum.reduce_while({:error, :not_found}, fn slug, acc ->
+          case fetch_monster(slug) do
+            {:error, :not_found} -> {:cont, acc}
+            other -> {:halt, other}
+          end
+        end)
+    end
+  end
+
+  defp fetch_monster(slug) do
+    case __MODULE__.import(@index_url <> slug) do
+      {:error, :not_recognized} -> {:error, :not_found}
+      other -> other
+    end
+  end
+
+  @doc false
+  def find_2024(name, index) do
+    by_tokens = Map.new(index, fn {_name, slug} -> {tokens(slug), slug} end)
+    slugs = MapSet.new(index, &elem(&1, 1))
+    words = name |> slugify() |> String.split("-", trim: true)
+
+    variants =
+      [
+        words,
+        singular(words),
+        Enum.reject(words, &(&1 in @qualifiers)),
+        words |> singular() |> Enum.reject(&(&1 in @qualifiers))
+      ]
+      |> Enum.uniq()
+      |> Enum.reject(&(&1 == []))
+
+    Enum.find_value(variants, fn ws ->
+      key = Enum.join(ws, " ")
+      renamed = Map.get(@renamed, key)
+
+      cond do
+        renamed && MapSet.member?(slugs, renamed) -> renamed
+        slug = by_tokens[tokens(Enum.join(ws, "-"))] -> slug
+        true -> nil
       end
     end)
+  end
+
+  defp tokens(slug),
+    do: slug |> String.split("-", trim: true) |> Enum.reject(&(&1 in @stopwords)) |> Enum.sort()
+
+  defp singular([first | rest]), do: [String.replace(first, ~r/(?<=.{3})[sx]$/, "") | rest]
+
+  @doc "Index des monstres 2024 : `[{nom, slug}]` (mis en cache un jour)."
+  def index do
+    now = System.monotonic_time(:millisecond)
+
+    case :persistent_term.get({__MODULE__, :index}, nil) do
+      {at, list} when now - at < @index_ttl_ms ->
+        {:ok, list}
+
+      _ ->
+        with {:ok, html} <- fetcher().fetch(@index_url),
+             {:ok, doc} <- Floki.parse_document(html),
+             list when list != [] <- index_links(doc) do
+          :persistent_term.put({__MODULE__, :index}, {now, list})
+          {:ok, list}
+        else
+          {:error, reason} -> {:error, reason}
+          _ -> {:error, :empty_index}
+        end
+    end
+  end
+
+  @doc false
+  def reset_index, do: :persistent_term.erase({__MODULE__, :index})
+
+  defp index_links(doc) do
+    doc
+    |> Floki.find("a[href]")
+    |> Enum.flat_map(fn a ->
+      href = a |> Floki.attribute("href") |> List.first("")
+
+      case Regex.run(~r{(?:^|/monster/fr/)([a-z0-9-]+)/?$}, href) do
+        [_, slug] when href != "" ->
+          if String.contains?(href, "/monster/fr/") or not String.contains?(href, "/"),
+            do: [{String.trim(Floki.text(a)), slug}],
+            else: []
+
+        _ ->
+          []
+      end
+    end)
+    |> Enum.reject(fn {name, _} -> name == "" end)
+    |> Enum.uniq_by(&elem(&1, 1))
   end
 
   @doc "Adresse AideDD (slug) d'un nom : minuscules, sans accents, tirets."
@@ -97,13 +219,8 @@ defmodule AtelierMj.Cards.AideDD do
   defp slug_candidates(name) do
     base = slugify(name)
     words = String.split(base, "-")
-
-    singular =
-      case words do
-        [first | rest] -> Enum.join([String.replace(first, ~r/(?<=.{3})[sx]$/, "") | rest], "-")
-      end
-
-    Enum.uniq([base, singular] |> Enum.reject(&(&1 == "")))
+    reversed = words |> Enum.reverse() |> Enum.join("-")
+    Enum.uniq([base, Enum.join(singular(words), "-"), reversed] |> Enum.reject(&(&1 == "")))
   end
 
   defp fetcher, do: Application.get_env(:atelier_mj, :aidedd_fetcher, __MODULE__.HTTP)

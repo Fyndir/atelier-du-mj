@@ -47,7 +47,7 @@ defmodule AtelierMj.Cards.Parser do
   Retourne `%{kind: …, name: …, data: …}` ; `data` est déjà normalisé.
   """
   def parse(text, kind \\ nil) do
-    text = clean(text)
+    text = text |> clean() |> from_2014()
     kind = kind || detect_kind(text)
     lines = lines(text)
     {lines, source} = take_source(lines)
@@ -251,6 +251,72 @@ defmodule AtelierMj.Cards.Parser do
 
     {name, %{"meta" => meta, "text" => paragraphs(rest)}}
   end
+
+  # --- Blocs au format 2014 ---------------------------------------------------------
+
+  # Les livres de 2014 (et leurs traductions) écrivent « Classe d'armure 16 »,
+  # « Points de vie 75 (10d8 + 30) », « Dangerosité 4 (1 100 PX) » et posent
+  # les caractéristiques en tableau (FOR DEX … puis les valeurs). On ramène
+  # ces blocs aux libellés de 2024 avant l'analyse.
+  @abbrs ~w(FOR DEX CON INT SAG CHA)
+
+  @doc false
+  def from_2014(text) do
+    text
+    |> String.split("\n")
+    |> ability_table()
+    |> Enum.map(&relabel/1)
+    |> merge_immunities()
+    |> Enum.join("\n")
+  end
+
+  defp relabel(line) do
+    line
+    |> String.replace(~r/^Classe d'armure\s*:?\s*/iu, "CA ")
+    |> String.replace(~r/^Points de vie\s*:?\s*/iu, "PV ")
+    |> String.replace(~r/^Dangerosité\s*:?\s*/iu, "FP ")
+    |> String.replace(~r/^Résistances? (contre|aux) (les )?dégâts\s*/iu, "Résistances ")
+    |> String.replace(~r/^Vulnérabilités? (contre|aux) (les )?dégâts\s*/iu, "Vulnérabilités ")
+    |> String.replace(~r/^Immunités? (contre|aux) (les )?dégâts\s*/iu, "Immunités ")
+    |> String.replace(~r/^Immunités? (contre|aux) (les )?états\s*/iu, "Immunités (états) ")
+  end
+
+  # « Immunités feu » + « Immunités (états) charmé » → une seule ligne.
+  defp merge_immunities(lines) do
+    case Enum.find_index(lines, &String.starts_with?(&1, "Immunités (états) ")) do
+      nil ->
+        lines
+
+      i ->
+        states = lines |> Enum.at(i) |> String.replace_prefix("Immunités (états) ", "")
+        lines = List.delete_at(lines, i)
+
+        case Enum.find_index(lines, &String.starts_with?(&1, "Immunités ")) do
+          nil -> List.insert_at(lines, i, "Immunités " <> states)
+          j -> List.update_at(lines, j, &(&1 <> " ; " <> states))
+        end
+    end
+  end
+
+  # Ligne d'en-tête « FOR DEX CON INT SAG CHA » suivie des six valeurs.
+  defp ability_table([head, values | rest]) do
+    header? = String.split(head) |> Enum.map(&String.upcase/1) == @abbrs
+    scores = Regex.scan(~r/(\d{1,2})\s*\(\s*([+\-−–]?\s*\d+)\s*\)/u, values)
+
+    if header? and length(scores) == 6 do
+      line =
+        Enum.zip(@abbrs, scores)
+        |> Enum.map_join(" ", fn {abbr, [_, score, mod]} ->
+          "#{abbr} #{score} (#{String.replace(mod, ~r/\s+/u, "") |> String.replace("–", "−")})"
+        end)
+
+      [line | ability_table(rest)]
+    else
+      [head | ability_table([values | rest])]
+    end
+  end
+
+  defp ability_table(lines), do: lines
 
   # --- Outils ----------------------------------------------------------------------
 

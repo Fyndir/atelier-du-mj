@@ -5,8 +5,27 @@ defmodule AtelierMj.FakeAideDD do
   @generic %{
     "squelette" => {"Squelette", "Mort-vivant de taille M, Loyal mauvais", "13", "13 (2d8 + 4)"},
     "nuee-de-rats" => {"Nuée de rats", "Bête de taille M, Sans alignement", "10", "14 (4d8 − 4)"},
-    "ogre" => {"Ogre", "Géant de taille G, Chaotique mauvais", "11", "68 (8d10 + 24)"}
+    "ogre" => {"Ogre", "Géant de taille G, Chaotique mauvais", "11", "68 (8d10 + 24)"},
+    "bandit-capitaine" =>
+      {"Bandit, capitaine", "Humanoïde de taille M, Neutre", "15", "52 (8d8 + 16)"},
+    "combattant-veteran" =>
+      {"Combattant, vétéran", "Humanoïde de taille M, Neutre", "17", "65 (10d8 + 20)"},
+    "noble" => {"Noble", "Humanoïde de taille M, Neutre", "15", "9 (2d8)"}
   }
+
+  # Index des monstres 2024 (liens comme sur le site).
+  def fetch("https://www.aidedd.org/monster/fr/") do
+    links =
+      [
+        {"Rôdeur des tourbières", "rodeur-des-tourbieres"}
+        | Enum.map(@generic, fn {slug, {name, _, _, _}} -> {name, slug} end)
+      ]
+      |> Enum.map_join("\n", fn {name, slug} ->
+        ~s(<a href="https://www.aidedd.org/monster/fr/#{slug}">#{name}</a>)
+      end)
+
+    {:ok, "<html><body><a href=\"/\">Accueil</a>#{links}</body></html>"}
+  end
 
   def fetch("https://www.aidedd.org/monster/fr/rodeur-des-tourbieres"),
     do: {:ok, StatBlocks.monster_html()}

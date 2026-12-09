@@ -46,22 +46,39 @@ Une **campagne** regroupe plusieurs donjons (et des fiches hors donjon : PNJ du
 village, objets…). Elle se crée à la main ou **depuis le PDF numérique d'un livre** :
 
 1. **Analyse** (tâche de fond, avec avancement) : texte et images du PDF sont
-   extraits avec Poppler ; l'outil repère les **chapitres**, les **donjons** (lieux
-   numérotés « C1. Entrée », plans), leurs **niveaux** (sections) avec leur plan, les
-   **blocs de statistiques** (PNJ si humanoïde, sinon monstre) et leur illustration,
-   les **objets magiques** (ligne de type et de rareté) et les **créatures citées**
-   (« quatre squelettes (voir le Manuel des monstres) ») avec leur nombre et leur lieu.
+   extraits avec Poppler ; l'outil repère les **chapitres** (signets du PDF s'il en a,
+   sinon taille des titres), les **donjons** (lieux numérotés « C1. Entrée », plans),
+   leurs **niveaux** avec leur plan, les **blocs de statistiques** (PNJ si humanoïde,
+   sinon monstre) et leur illustration, les **objets magiques** (ligne de type et de
+   rareté) et les **créatures citées** avec leur nombre et leur lieu : « quatre
+   squelettes (voir le Manuel des monstres) », « (cf. appendice) » ou, à la mode
+   2014, « dix soldats (gardes LN) ».
+   Un chapitre qui décrit plusieurs zones aux lettres différentes (E1… la cité,
+   F1… la mine) donne **un donjon par zone**, avec les plans de cette zone
+   (« Zone F » lu sur le plan) comme niveaux.
 2. **Fenêtre de sélection** : la liste des donjons identifiés, avec pour chacun ses
    niveaux, plans, créatures (« bloc dans le livre » ou « recherche AideDD »), objets et
    illustrations. Cochez ceux à générer, nommez la campagne.
 3. **Génération** : la campagne, ses donjons et niveaux, les plans (à calibrer), une
-   fiche par créature — depuis le **bloc du livre**, sinon **cherchée sur AideDD par son
-   nom** —, les jetons en quantité, les objets. **Toute créature introuvable est
-   signalée** pour que vous créiez sa fiche.
+   fiche par créature, les jetons en quantité, les objets. Pour chaque créature,
+   **la version 2024 est cherchée d'abord sur AideDD** (Manuel des monstres 2024),
+   même si le livre la nomme à la mode 2014 : « capitaine bandit » → « Bandit,
+   capitaine », « vétéran » → « Combattant, vétéran », « noble halfelin » → « Noble ».
+   À défaut, la **fiche du livre** est utilisée (et listée dans les avertissements) ;
+   **toute créature introuvable est signalée** pour que vous créiez sa fiche.
 
-Le repérage est heuristique : vérifiez et complétez ensuite donjons et fiches.
-Prévu pour les PDF numériques (texte sélectionnable), pas pour les scans. Vos PDF et
-les images extraites restent sur votre serveur (volume `app-data`).
+**Livres sans texte exploitable** : PDF numérisés, ou PDF dont chaque page est une
+image unique avec une couche de texte OCR découpée en fragments (« l e s g ol e ms »).
+L'outil le détecte et **relit chaque page par OCR** (Tesseract, français) : comptez
+1 à 2 s par page et par cœur (≈ 10 min pour 470 pages sur 2 cœurs). Sur ces pages,
+il **découpe les illustrations** (plus grande zone dessinée sans texte : dos des
+cartes) et reconnaît **les plans pleine page** (presque sans texte, couverts de
+dessin). Titres courants, numéros de page et **filigrane d'achat** (nom, n° de
+commande) sont écartés. Les blocs de stats au **format 2014** (« Classe d'armure »,
+« Points de vie », tableau FOR DEX…, « Dangerosité ») sont convertis.
+
+Le repérage est heuristique : vérifiez et complétez ensuite donjons et fiches. Vos
+PDF et les images extraites restent sur votre serveur (volume `app-data`).
 
 ![Sélection des donjons](docs/screenshots/20-import-selection.png)
 
@@ -273,7 +290,8 @@ pour que les connexions LiveView (WebSocket) soient acceptées.
 ## Développement local
 
 Prérequis : Elixir ≥ 1.15 (OTP ≥ 25), PostgreSQL, Node.js, Poppler (`poppler-utils`,
-pour l'import de PDF). Pas de bundler JavaScript :
+pour l'import de PDF), et pour les livres numérisés Tesseract (`tesseract-ocr`,
+`tesseract-ocr-fra`) et MuPDF (`mupdf-tools`, signets du PDF). Pas de bundler JavaScript :
 les clients Phoenix et LiveView sont servis depuis les dépendances.
 
 Node.js (≥ 20) est nécessaire une fois, pour récupérer l'OCR Tesseract.js servi par

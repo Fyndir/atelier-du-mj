@@ -17,7 +17,7 @@ defmodule AtelierMj.Campaigns.PdfExtractor do
   defmodule Image do
     @moduledoc false
     @derive Jason.Encoder
-    defstruct [:key, :page, :width, :height, :path]
+    defstruct [:key, :page, :width, :height, :path, :role, :zone]
   end
 
   @doc "Vérifie que les outils Poppler sont installés."
@@ -31,6 +31,46 @@ defmodule AtelierMj.Campaigns.PdfExtractor do
         [_, n] -> {:ok, String.to_integer(n)}
         _ -> {:error, :not_a_pdf}
       end
+    end
+  end
+
+  @doc """
+  La couche de texte est-elle exploitable ? Non quand le PDF est numérisé
+  (pas de texte) ou que son texte OCR est découpé en fragments de lettres :
+  la longueur moyenne des mots d'un échantillon de pages est alors très
+  inférieure à celle d'un texte normal (≈ 4,5 lettres en français).
+  """
+  def text_layer_usable?(pdf, pages) do
+    sample = Enum.uniq(for i <- 0..9, do: max(1, round(pages * (i + 0.5) / 10)))
+
+    words =
+      Enum.flat_map(sample, fn p ->
+        case run("pdftotext", ["-f", "#{p}", "-l", "#{p}", "-enc", "UTF-8", pdf, "-"]) do
+          {:ok, text} -> Regex.scan(~r/[\p{L}]+/u, text) |> List.flatten()
+          _ -> []
+        end
+      end)
+
+    count = length(words)
+    mean = if count > 0, do: Enum.sum(Enum.map(words, &String.length/1)) / count, else: 0
+
+    count >= 20 * length(sample) and mean >= 3.0
+  end
+
+  @doc """
+  Signets du PDF (premier niveau) : `[%{title, page}]`, lus avec `mutool`
+  s'il est installé (sinon liste vide).
+  """
+  def outline(pdf) do
+    case run("mutool", ["show", pdf, "outline"]) do
+      {:ok, out} ->
+        for line <- String.split(out, "\n"),
+            [_, title, page] <- [Regex.run(~r/^[|+-]\t"(.*)"\t#page=(\d+)/u, line)] do
+          %{title: title, page: String.to_integer(page)}
+        end
+
+      _ ->
+        []
     end
   end
 

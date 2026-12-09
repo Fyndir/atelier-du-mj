@@ -16,7 +16,7 @@ defmodule AtelierMj.Campaigns do
 
   alias AtelierMj.{Cards, Dungeons, Maps, Repo, Storage, Tokens}
   alias AtelierMj.Cards.{AideDD, Parser}
-  alias AtelierMj.Campaigns.{Analyzer, Campaign, PdfExtractor, PdfImport}
+  alias AtelierMj.Campaigns.{Analyzer, Campaign, Ocr, PdfExtractor, PdfImport}
   alias AtelierMj.Dungeons.Dungeon
 
   # --- Campagnes ----------------------------------------------------------------------
@@ -122,14 +122,14 @@ defmodule AtelierMj.Campaigns do
 
       with true <- PdfExtractor.available?() || {:error, :poppler_missing},
            {:ok, pages} <- PdfExtractor.page_count(pdf),
+           {:ok, lines, images, mode} <- extract(import, pdf, pages, dir),
            import =
-             progress(import, %{progress: 15, message: "Extraction du texte (#{pages} pages)…"}),
-           {:ok, lines} <- PdfExtractor.lines(pdf),
-           import = progress(import, %{progress: 55, message: "Extraction des images…"}),
-           {:ok, images} <- PdfExtractor.images(pdf, dir),
-           import =
-             progress(import, %{progress: 85, message: "Analyse des donjons et des fiches…"}) do
-        analysis = Analyzer.analyze(lines, images) |> Map.put("pages", pages)
+             progress(import, %{progress: 90, message: "Analyse des donjons et des fiches…"}) do
+        analysis =
+          lines
+          |> Analyzer.analyze(images, outline: PdfExtractor.outline(pdf))
+          |> Map.put("pages", pages)
+          |> Map.put("mode", mode)
 
         progress(import, %{
           status: "ready",
@@ -149,12 +149,58 @@ defmodule AtelierMj.Campaigns do
     end
   end
 
+  # Texte du PDF s'il est exploitable, sinon reconnaissance (OCR) page par page.
+  defp extract(import, pdf, pages, dir) do
+    if PdfExtractor.text_layer_usable?(pdf, pages) do
+      progress(import, %{progress: 15, message: "Extraction du texte (#{pages} pages)…"})
+
+      with {:ok, lines} <- PdfExtractor.lines(pdf),
+           _ = progress(import, %{progress: 55, message: "Extraction des images…"}),
+           {:ok, images} <- PdfExtractor.images(pdf, dir) do
+        {:ok, lines, images, "text"}
+      end
+    else
+      if Ocr.available?() do
+        Logger.info("Import PDF : texte inexploitable, lecture par OCR (#{pages} pages)",
+          event: :pdf_import_ocr
+        )
+
+        progress(import, %{
+          progress: 10,
+          message: "Texte du PDF inexploitable : lecture des pages (OCR)…"
+        })
+
+        {:ok, lines, images} =
+          Ocr.run(pdf, 1..pages, dir, fn done, total ->
+            if rem(done, 5) == 0 or done == total do
+              progress(import, %{
+                progress: 10 + round(done / total * 78),
+                message: "Lecture des pages (OCR) : #{done}/#{total}…"
+              })
+            end
+          end)
+
+        {:ok, lines, images, "ocr"}
+      else
+        {:error, :ocr_missing}
+      end
+    end
+  end
+
   defp fail(import, reason) do
     message =
       case reason do
-        :poppler_missing -> "Outils PDF (Poppler) absents du serveur."
-        :not_a_pdf -> "Ce fichier n'est pas un PDF lisible."
-        _ -> "L'analyse du PDF a échoué."
+        :poppler_missing ->
+          "Outils PDF (Poppler) absents du serveur."
+
+        :ocr_missing ->
+          "Ce PDF n'a pas de texte exploitable et l'OCR (Tesseract, français) n'est pas installé."
+
+        :not_a_pdf ->
+          "Ce fichier n'est pas un PDF lisible."
+
+        _ ->
+          "L'analyse du PDF a échoué."
       end
 
     Logger.warning("Import PDF en échec : #{inspect(reason)}", event: :pdf_import_failed)
@@ -193,7 +239,15 @@ defmodule AtelierMj.Campaigns do
     {:ok, campaign} =
       create_campaign(user, %{name: name, notes: "Importée depuis « #{import.filename} »."})
 
-    state = %{user: user, import: import, cache: %{}, warnings: [], statblocks: statblocks}
+    state = %{
+      user: user,
+      import: import,
+      cache: %{},
+      warnings: [],
+      book_versions: [],
+      statblocks: statblocks
+    }
+
     total = max(length(dungeons), 1)
 
     state =
@@ -226,6 +280,19 @@ defmodule AtelierMj.Campaigns do
 
     {:ok, _} = update_campaign(campaign, %{card_ids: loose_ids})
     warnings = Enum.reverse(state.warnings) |> Enum.uniq()
+
+    warnings =
+      case Enum.reverse(state.book_versions) do
+        [] ->
+          warnings
+
+        names ->
+          warnings ++
+            [
+              "Pas de version 2024 sur AideDD, fiche du livre utilisée : " <>
+                Enum.join(names, ", ") <> "."
+            ]
+      end
 
     progress(import, %{
       status: "generated",
@@ -306,17 +373,21 @@ defmodule AtelierMj.Campaigns do
   end
 
   defp add_creature(st, level, creature, d, info) do
-    {st, card} =
-      case creature["statblock"] && st.statblocks[creature["statblock"]] do
-        nil ->
-          card_from_aidedd(
-            st,
-            creature["name"],
-            "#{d["name"]} — #{creature["location"] || info["name"]}"
-          )
+    where = "#{d["name"]} — #{creature["location"] || info["name"]}"
+    sb = creature["statblock"] && st.statblocks[creature["statblock"]]
 
-        sb ->
+    # Version 2024 d'abord (AideDD) ; sinon la fiche du livre ; sinon alerte.
+    {st, card} =
+      case card_from_aidedd(st, creature["name"]) do
+        {st, card} when card != nil ->
+          {st, card}
+
+        {st, nil} when sb != nil ->
+          st = note_2014(st, creature["name"])
           card_from_statblock(st, sb)
+
+        {st, nil} ->
+          {warn_missing(st, creature["name"], where), nil}
       end
 
     if card do
@@ -365,7 +436,7 @@ defmodule AtelierMj.Campaigns do
     end
   end
 
-  defp card_from_aidedd(st, name, where) do
+  defp card_from_aidedd(st, name) do
     key = {:aidedd, Analyzer.normalize_name(name)}
 
     case Map.fetch(st.cache, key) do
@@ -386,18 +457,47 @@ defmodule AtelierMj.Campaigns do
             {%{st | cache: Map.put(st.cache, key, card)}, card}
 
           {:error, :not_found} ->
-            st =
-              warn(
-                st,
-                "Introuvable sur AideDD : « #{name} » (#{where}). Créez sa fiche à la main."
-              )
-
             {%{st | cache: Map.put(st.cache, key, nil)}, nil}
 
           {:error, _} ->
-            st = warn(st, "AideDD injoignable pour « #{name} » (#{where}).")
-            {st, nil}
+            st =
+              if st.cache[:aidedd_down],
+                do: st,
+                else:
+                  warn(
+                    st,
+                    "AideDD injoignable : versions 2024 non récupérées, fiches du livre utilisées."
+                  )
+
+            {%{st | cache: Map.put(st.cache, :aidedd_down, true)}, nil}
         end
+    end
+  end
+
+  defp warn_missing(st, name, where) do
+    key = {:missing, Analyzer.normalize_name(name)}
+
+    if st.cache[key] do
+      st
+    else
+      st =
+        warn(
+          st,
+          "Introuvable (ni version 2024 sur AideDD, ni fiche dans le livre) : « #{name} » (#{where}). Créez sa fiche à la main."
+        )
+
+      %{st | cache: Map.put(st.cache, key, true)}
+    end
+  end
+
+  # Créature sans version 2024 : la fiche du livre (format 2014) est utilisée.
+  defp note_2014(st, name) do
+    key = {:note_2014, Analyzer.normalize_name(name)}
+
+    if st.cache[key] do
+      st
+    else
+      %{st | cache: Map.put(st.cache, key, true), book_versions: [name | st.book_versions]}
     end
   end
 

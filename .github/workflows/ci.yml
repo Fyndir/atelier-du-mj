@@ -51,7 +51,7 @@ jobs:
           restore-keys: mix-${{ runner.os }}-${{ env.ELIXIR_VERSION }}-${{ env.OTP_VERSION }}-
 
       - name: Outils PDF (Poppler) pour l'import de campagnes
-        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils mupdf-tools tesseract-ocr tesseract-ocr-fra
 
       - run: mix deps.get
       - run: mix format --check-formatted
