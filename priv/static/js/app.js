@@ -506,6 +506,210 @@
   }
 
   // ---------------------------------------------------------------------------
+  // Cartes D&D : mise en page (taille de police, découpage, pagination)
+  // ---------------------------------------------------------------------------
+
+  // Tailles de police (pt) par format : de la plus confortable à la plus petite.
+  const CARD_FONTS = { poker: [7.5, 5.6], tarot: [8.5, 6], a6: [10, 7] };
+  const MM = 96 / 25.4; // px CSS par millimètre
+
+  function stagingArea() {
+    let area = document.getElementById("card-staging");
+    if (!area) {
+      area = document.createElement("div");
+      area.id = "card-staging";
+      area.style.cssText = "position:absolute;left:-10000px;top:0;visibility:hidden;";
+      document.body.appendChild(area);
+    }
+    return area;
+  }
+
+  const overflows = (card) => {
+    const body = card.querySelector(".dc-body");
+    return body.scrollHeight > body.clientHeight + 0.5;
+  };
+
+  function fitFont(card, format) {
+    const [max, min] = CARD_FONTS[format] || CARD_FONTS.poker;
+    for (let size = max; size >= min - 1e-6; size -= 0.25) {
+      card.style.fontSize = size + "pt";
+      if (!overflows(card)) return true;
+    }
+    card.style.fontSize = min + "pt";
+    return false;
+  }
+
+  function newCard(source, wMm, hMm, continued) {
+    const card = source.cloneNode(true);
+    card.removeAttribute("id");
+    card.removeAttribute("data-card-source");
+    card.classList.add("dc-sized");
+    card.style.width = wMm + "mm";
+    card.style.height = hMm + "mm";
+    if (continued) {
+      card.querySelector(".dc-body").replaceChildren();
+      const meta = card.querySelector(".dc-meta");
+      if (meta) meta.remove();
+      card.querySelector(".dc-name").textContent = source.dataset.name + " (suite)";
+    }
+    return card;
+  }
+
+  // Coupe le dernier bloc trop long : les derniers mots passent sur la carte suivante.
+  function splitBlock(card, block, nextBody) {
+    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    let last = null;
+    while (walker.nextNode()) if (walker.currentNode.textContent.trim()) last = walker.currentNode;
+    if (!last) return false;
+    const words = last.textContent.split(/(\s+)/);
+    let lo = 1, hi = words.length, best = 0;
+    const original = last.textContent;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      last.textContent = words.slice(0, mid).join("");
+      if (overflows(card)) hi = mid - 1; else { best = mid; lo = mid + 1; }
+    }
+    if (best === 0 || best >= words.length) { last.textContent = original; return false; }
+    last.textContent = words.slice(0, best).join("").trimEnd() + "…";
+    const rest = document.createElement(block.tagName);
+    rest.className = block.className;
+    rest.setAttribute("data-block", "");
+    rest.textContent = "… " + words.slice(best).join("").trimStart();
+    nextBody.prepend(rest);
+    return true;
+  }
+
+  /** Construit les cartes finales (une ou plusieurs) pour une carte source. */
+  function layoutCard(source, format, wMm, hMm) {
+    const area = stagingArea();
+    const cards = [];
+    let card = newCard(source, wMm, hMm, false);
+    area.appendChild(card);
+
+    for (let guard = 0; guard < 20; guard++) {
+      if (fitFont(card, format)) { cards.push(card); break; }
+      const body = card.querySelector(".dc-body");
+      const next = newCard(source, wMm, hMm, true);
+      area.appendChild(next);
+      const nextBody = next.querySelector(".dc-body");
+      // Déplace des blocs entiers tant que la carte déborde.
+      while (overflows(card) && body.children.length > 1) nextBody.prepend(body.lastElementChild);
+      // Un titre de section ne reste pas seul en bas de carte.
+      while (body.children.length > 1 && body.lastElementChild.hasAttribute("data-keep-next"))
+        nextBody.prepend(body.lastElementChild);
+      if (overflows(card)) splitBlock(card, body.lastElementChild, nextBody);
+      fitFont(card, format);
+      cards.push(card);
+      card = next;
+    }
+    cards.forEach((c, i) => {
+      const page = c.querySelector(".dc-page");
+      if (page) page.textContent = cards.length > 1 ? `${i + 1}/${cards.length}` : "";
+    });
+    return cards;
+  }
+
+  function layoutAll(sources, format, wMm, hMm) {
+    const result = [];
+    for (const source of sources) result.push(...layoutCard(source, format, wMm, hMm));
+    return result;
+  }
+
+  function formatOf(wMm) {
+    return wMm >= 100 ? "a6" : wMm >= 70 ? "tarot" : "poker";
+  }
+
+  // Page d'impression : cartes jointives (une coupe sert à deux cartes), centrées.
+  function paginateCards(root) {
+    const w = parseFloat(root.dataset.width), h = parseFloat(root.dataset.height);
+    const pw = parseFloat(root.dataset.pageWidth) * 25.4, ph = parseFloat(root.dataset.pageHeight) * 25.4;
+    const margin = 6;
+    const cols = Math.max(1, Math.floor((pw - 2 * margin) / w));
+    const rows = Math.max(1, Math.floor((ph - 2 * margin) / h));
+    const sources = document.querySelectorAll(".card-sources [data-card-source]");
+    const cards = layoutAll(sources, formatOf(w), w, h);
+    const perPage = cols * rows;
+    root.replaceChildren();
+    for (let i = 0; i < cards.length; i += perPage) {
+      const sheet = document.createElement("section");
+      sheet.className = "sheet card-sheet";
+      sheet.style.width = pw + "mm";
+      sheet.style.height = ph + "mm";
+      sheet.style.gridTemplateColumns = `repeat(${cols}, ${w}mm)`;
+      sheet.style.gridAutoRows = h + "mm";
+      cards.slice(i, i + perPage).forEach((c) => sheet.appendChild(c));
+      root.appendChild(sheet);
+    }
+    const summary = document.getElementById("cards-summary");
+    if (summary)
+      summary.textContent = `${cards.length} carte(s) imprimée(s) · ${Math.ceil(cards.length / perPage)} page(s) · ${cols} × ${rows} par page`;
+    root.dataset.ready = "true";
+  }
+
+  // Photo d'un bloc de statistiques : OCR en français, texte brut renvoyé au serveur.
+  async function readStatBlock(file) {
+    const Tesseract = await loadTesseract();
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(3, Math.max(1, 1800 / bitmap.width));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const worker = await Tesseract.createWorker("fra", 1, {
+      workerPath: absolute("/tesseract/worker.min.js"),
+      corePath: absolute("/tesseract/core"),
+      langPath: absolute("/tesseract/lang"),
+      gzip: true,
+    });
+    try {
+      // Colonne de texte unique aux tailles variables.
+      await worker.setParameters({ tessedit_pageseg_mode: "4", preserve_interword_spaces: "1" });
+      const { data } = await worker.recognize(canvas);
+      return data.text || "";
+    } finally {
+      await worker.terminate();
+    }
+  }
+
+  const CardPreview = {
+    mounted() { this.render(); },
+    updated() { this.render(); },
+    render() {
+      const source = this.el.querySelector("[data-card-source]");
+      const out = this.el.querySelector("#card-preview");
+      if (!source || !out) return;
+      const w = parseFloat(this.el.dataset.width), h = parseFloat(this.el.dataset.height);
+      const cards = layoutCard(source, this.el.dataset.format, w, h);
+      out.replaceChildren(...cards);
+      const count = document.getElementById("card-count");
+      if (count)
+        count.textContent = cards.length > 1
+          ? `Texte long : ${cards.length} cartes à ce format.`
+          : "Tient sur une carte à ce format.";
+    },
+  };
+
+  const StatBlockOCR = {
+    mounted() {
+      const input = this.el.querySelector("input[type=file]");
+      input.addEventListener("change", () => {
+        const file = input.files && input.files[0];
+        if (!file) return;
+        this.pushEvent("ocr_started", {});
+        readStatBlock(file)
+          .then((text) => this.pushEvent("ocr_text", { text }))
+          .catch((err) => {
+            console.error("[Atelier du MJ] lecture de la photo impossible", err);
+            this.pushEvent("ocr_failed", {});
+          })
+          .finally(() => (input.value = ""));
+      });
+    },
+  };
+
+  // ---------------------------------------------------------------------------
   // Hook LiveView : détection automatique + tracé manuel de la case étalon.
   // ---------------------------------------------------------------------------
 
@@ -634,14 +838,19 @@
     },
   };
 
-  window.AtelierMJ = { detectGrid, detectText, detectMarkers, inpaint };
+  window.AtelierMJ = { detectGrid, detectText, detectMarkers, inpaint, layoutCard, readStatBlock };
 
   window.addEventListener("DOMContentLoaded", () => {
+    const printRoot = document.querySelector("[data-card-print]");
+    if (printRoot) {
+      // Attendre les polices pour mesurer juste.
+      (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => paginateCards(printRoot));
+    }
     const meta = document.querySelector("meta[name='csrf-token']");
     if (!meta || !window.LiveView) return;
     const liveSocket = new LiveView.LiveSocket("/live", Phoenix.Socket, {
       params: { _csrf_token: meta.getAttribute("content") },
-      hooks: { GridCalibrator },
+      hooks: { GridCalibrator, CardPreview, StatBlockOCR },
     });
     liveSocket.connect();
     window.liveSocket = liveSocket;

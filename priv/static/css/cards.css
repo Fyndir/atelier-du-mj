@@ -1,0 +1,47 @@
+/* Cartes D&D (aperçu et impression). Tailles en mm, police en pt. */
+.card-sources { position: absolute; left: -10000px; top: 0; width: 1px; overflow: hidden; }
+
+.dnd-card {
+  --dc-ink: #231a14;
+  --dc-accent: #7a200d;
+  --dc-paper: #fdf8ee;
+  box-sizing: border-box;
+  display: flex; flex-direction: column;
+  background: var(--dc-paper); color: var(--dc-ink);
+  font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
+  line-height: 1.18; padding: 3mm 3mm 2mm; overflow: hidden;
+  border: 0.35mm solid var(--dc-accent); border-radius: 2.5mm;
+  -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
+.dnd-card-spell { --dc-accent: #1f4b7a; }
+.dnd-card-item { --dc-accent: #5b3d8a; }
+
+.dc-head { flex: none; border-bottom: 0.4mm solid var(--dc-accent); margin-bottom: 1mm; padding-bottom: 0.6mm; }
+.dc-name { margin: 0; font-size: 1.55em; line-height: 1.05; color: var(--dc-accent); font-variant: small-caps; letter-spacing: 0.02em; }
+.dc-meta { margin: 0.3mm 0 0; font-style: italic; font-size: 0.95em; }
+.dc-body { flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.dc-body > * { margin: 0 0 0.6mm; }
+.dc-foot { flex: none; display: flex; justify-content: space-between; gap: 2mm; font-size: 0.75em; color: #6b5d50; border-top: 0.2mm solid #cbb9a3; padding-top: 0.5mm; margin-top: 0.5mm; }
+.dc-source { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+.dc-core { display: flex; flex-wrap: wrap; gap: 0 2.5mm; }
+.dc-core .dc-wide { flex-basis: 100%; }
+.dc-core b, .dc-line b { color: var(--dc-accent); }
+.dc-abilities { width: 100%; border-collapse: collapse; font-size: 0.92em; text-align: center; }
+.dc-abilities th, .dc-abilities td { padding: 0.1mm 0.4mm; }
+.dc-abilities tr:first-child th { font-size: 0.8em; font-weight: normal; color: #6b5d50; }
+.dc-abilities th { color: var(--dc-accent); }
+.dc-abilities tr:nth-child(even) td, .dc-abilities tr:nth-child(even) th:not(:empty) { background: rgba(122, 32, 13, 0.07); }
+.dc-section { font-size: 1.12em; color: var(--dc-accent); font-variant: small-caps; border-bottom: 0.2mm solid var(--dc-accent); margin-top: 1mm !important; }
+.dc-entry, .dc-text, .dc-line { text-align: left; hyphens: auto; }
+.dc-entry b i { color: var(--dc-ink); }
+.dc-spell-lines .dc-line { margin: 0; }
+.dc-higher { font-style: italic; }
+
+/* Aperçu dans l'application */
+.card-preview-out { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: .75rem; }
+.card-preview-out .dnd-card { box-shadow: 0 2px 8px rgba(0, 0, 0, .25); }
+
+/* Impression : cartes jointives, traits de coupe fins */
+.card-sheet { display: grid; justify-content: center; align-content: start; padding-top: 6mm; }
+.card-sheet .dnd-card { border-radius: 0; outline: 0.2mm dashed #9a9a9a; outline-offset: 0; }

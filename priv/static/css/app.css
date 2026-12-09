@@ -170,3 +170,17 @@ h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
 .text-zone:hover { fill: rgba(220, 30, 120, .45); }
 .stage-zones { cursor: crosshair; outline: 3px solid #d4146f; }
 .zone-count { font-weight: 600; }
+
+/* Cartes D&D */
+.import-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; margin-bottom: 1.25rem; }
+.import-grid .inline-create { margin: 0; }
+.import-grid .inline-create .field { flex: 1 1 200px; }
+.card-toolbar { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; margin-bottom: .75rem; }
+.card-toolbar select, .inline-form select { padding: .4rem .5rem; border: 1px solid var(--line); border-radius: 6px; font: inherit; background: #fff; }
+.card-workspace { grid-template-columns: minmax(0, 1fr) 420px; }
+.abilities-edit { width: 100%; border-collapse: collapse; margin-bottom: .75rem; }
+.abilities-edit th { font-size: .8rem; text-align: left; }
+.abilities-edit input { width: 100%; padding: .3rem; border: 1px solid var(--line); border-radius: 4px; font: inherit; }
+.section-edit { border-top: 1px solid var(--line); padding-top: .5rem; margin-top: .5rem; }
+.section-edit textarea, .field textarea { width: 100%; padding: .45rem .55rem; border: 1px solid var(--line); border-radius: 6px; font: inherit; resize: vertical; }
+.section-edit .field-row { align-items: flex-end; }

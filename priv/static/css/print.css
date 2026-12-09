@@ -7,6 +7,8 @@ html, body { margin: 0; padding: 0; }
   position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: .75rem;
   padding: .6rem 1rem; background: #2b2520; color: #f3ede4;
 }
+.print-options { display: inline-flex; gap: .4rem; }
+.print-options select { padding: .3rem; border-radius: 6px; }
 .print-toolbar .hint { flex-basis: 100%; margin: 0; font-size: .85rem; color: #d8cfc2; }
 .print-toolbar .warning { color: #ffb4a8; }
 .btn {

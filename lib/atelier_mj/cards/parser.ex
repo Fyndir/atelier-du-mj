@@ -1,0 +1,360 @@
+defmodule AtelierMj.Cards.Parser do
+  @moduledoc """
+  Découpe le texte d'un bloc de statistiques D&D 2024 (en français) en champs
+  de carte : monstre, sort ou objet magique.
+
+  Le texte vient d'une fiche AideDD convertie en texte ou de l'OCR d'une photo :
+  il est donc tolérant (libellés suivis ou non de « : », valeurs sur la même
+  ligne ou la suivante, signe moins typographique…). Ce qui n'est pas reconnu
+  reste dans le texte libre pour être corrigé à la main.
+  """
+
+  alias AtelierMj.Cards.Card
+
+  @labels [
+    {"skills", ~w(Compétences)},
+    {"vulnerabilities", ["Vulnérabilités"]},
+    {"resistances", ["Résistances"]},
+    {"immunities", ["Immunités"]},
+    {"gear", ["Équipement"]},
+    {"senses", ["Sens"]},
+    {"languages", ["Langues"]},
+    {"cr", ["FP", "Facteur de puissance"]}
+  ]
+
+  @ability_names %{
+    "for" => "FOR",
+    "dex" => "DEX",
+    "con" => "CON",
+    "int" => "INT",
+    "sag" => "SAG",
+    "cha" => "CHA"
+  }
+
+  @sources ~r/^(?:(?:Monster Manual|Player.?s Handbook|Dungeon Master.?s Guide|Manuel des monstres|Manuel des joueurs|Guide du maître|Bestiaire|SRD|Basic Rules)\b|Source\s*:).*$/iu
+
+  @doc "Devine le type de carte d'après le texte."
+  def detect_kind(text) do
+    cond do
+      text =~ ~r/Temps d.incantation|Composantes\s*:/iu -> "spell"
+      text =~ ~r/\bCA\b/u and text =~ ~r/\bP[Vv]\b/u -> "monster"
+      true -> "item"
+    end
+  end
+
+  @doc """
+  Analyse `text` comme une carte de type `kind` (ou détecté si `nil`).
+  Retourne `%{kind: …, name: …, data: …}` ; `data` est déjà normalisé.
+  """
+  def parse(text, kind \\ nil) do
+    text = clean(text)
+    kind = kind || detect_kind(text)
+    lines = lines(text)
+    {lines, source} = take_source(lines)
+
+    {name, data} =
+      case kind do
+        "monster" -> monster(lines)
+        "spell" -> spell(lines)
+        _ -> item(lines)
+      end
+
+    data = Map.put(data, "source", source || "")
+    %{kind: kind, name: name, data: Card.normalize(kind, data)}
+  end
+
+  # --- Monstre -------------------------------------------------------------------
+
+  defp monster([]), do: {"", %{}}
+
+  defp monster([name | rest]) do
+    {meta, rest} =
+      take_meta(
+        rest,
+        ~r/(de taille|^(Aberration|Bête|Céleste|Créature artificielle|Dragon|Élémentaire|Fée|Fiélon|Géant|Humanoïde|Monstruosité|Mort-vivant|Plante|Vase)\b)/iu
+      )
+
+    {stat_lines, section_lines} = Enum.split_while(rest, &(section_title(&1) == nil))
+    stats = Enum.join(stat_lines, "\n")
+    flat = String.replace(stats, ~r/\s+/u, " ")
+
+    data =
+      %{
+        "meta" => meta,
+        "ac" => capture(flat, ~r/\bCA\s*:?\s*(\d+(?:\s*\([^)]*\))?)/u),
+        "initiative" => capture(flat, ~r/Initiative\s*:?\s*([+\-−]\s*\d+(?:\s*\(\d+\))?)/u),
+        "hp" => capture(flat, ~r/\bP[Vv]\s*:?\s*(\d+(?:\s*\([^)]*\))?)/u),
+        "speed" => label_value(stats, ["Vitesse"]),
+        "abilities" => abilities(flat)
+      }
+      |> Map.merge(for {key, names} <- @labels, into: %{}, do: {key, label_value(stats, names)})
+
+    data = Map.update!(data, "cr", &clean_cr/1)
+
+    # Lignes de stats non reconnues (traits sans titre…) : section « Traits ».
+    leftover = leftover_traits(stat_lines)
+
+    sections =
+      (if(leftover != [], do: [{"Traits", leftover}], else: []) ++ sections(section_lines))
+      |> Enum.map(fn {title, entries} ->
+        %{"title" => title, "text" => Enum.join(entries, "\n")}
+      end)
+
+    {name, Map.put(data, "sections", sections)}
+  end
+
+  defp abilities(flat) do
+    for {key, abbr} <- @ability_names, into: %{} do
+      # « FOR 18 +4 +7 » (score, modificateur, sauvegarde) ou « FOR 18 (+4) ».
+      re =
+        Regex.compile!(
+          "\\b#{abbr}\\s*:?\\s*(\\d{1,2})\\s*\\(?\\s*([+\\-−]\\s*\\d+)?\\s*\\)?\\s*([+\\-−]\\s*\\d+)?",
+          "u"
+        )
+
+      case Regex.run(re, flat) do
+        [_ | groups] ->
+          [score, mod, save] = Enum.map(groups ++ List.duplicate("", 3 - length(groups)), &sign/1)
+          mod = if mod == "" and score != "", do: modifier(score), else: mod
+          {key, %{"score" => score, "mod" => mod, "save" => if(save == "", do: mod, else: save)}}
+
+        nil ->
+          {key, %{"score" => "", "mod" => "", "save" => ""}}
+      end
+    end
+  end
+
+  defp modifier(score) do
+    case Integer.parse(score) do
+      {n, _} ->
+        m = Integer.floor_div(n - 10, 2)
+        if m >= 0, do: "+#{m}", else: "−#{abs(m)}"
+
+      :error ->
+        ""
+    end
+  end
+
+  defp sign(nil), do: ""
+  defp sign(v), do: v |> String.replace(~r/\s+/u, "") |> String.replace("-", "−")
+
+  defp clean_cr(""), do: ""
+  defp clean_cr(cr), do: String.trim(cr)
+
+  @known_stat ~r/^(CA|Initiative|P[Vv]|Vitesse|FOR|DEX|CON|INT|SAG|CHA|MOD|JdS|Compétences|Vulnérabilités|Résistances|Immunités|Équipement|Sens|Langues|FP|Facteur)\b|^[+\-−]?\s*\d+(\s*\(\d+\))?$/u
+
+  defp leftover_traits(stat_lines) do
+    stat_lines
+    |> Enum.reject(&(&1 =~ @known_stat))
+    |> Enum.filter(&entry_start?/1)
+    |> merge_entries()
+  end
+
+  defp sections(lines) do
+    lines
+    |> Enum.chunk_while(
+      nil,
+      fn line, acc ->
+        case section_title(line) do
+          nil when acc == nil -> {:cont, {"Traits", [line]}}
+          nil -> {:cont, put_elem(acc, 1, elem(acc, 1) ++ [line])}
+          title when acc == nil -> {:cont, {title, []}}
+          title -> {:cont, acc, {title, []}}
+        end
+      end,
+      fn
+        nil -> {:cont, nil}
+        acc -> {:cont, acc, nil}
+      end
+    )
+    |> Enum.map(fn {title, body} -> {title, merge_entries(body)} end)
+    |> Enum.reject(fn {_t, entries} -> entries == [] end)
+  end
+
+  defp section_title(line) do
+    Enum.find(Card.section_titles(), fn t ->
+      String.downcase(String.trim_trailing(line, ":")) == String.downcase(t)
+    end)
+  end
+
+  # « Nom. Texte » commence une entrée ; les autres lignes la prolongent.
+  defp entry_start?(line), do: line =~ ~r/^[[:upper:]][^.]{0,60}(\([^)]*\))?\.\s+\S/u
+
+  defp merge_entries(lines) do
+    lines
+    |> Enum.reduce([], fn line, acc ->
+      cond do
+        acc == [] or entry_start?(line) -> [line | acc]
+        true -> [hd(acc) <> " " <> line | tl(acc)]
+      end
+    end)
+    |> Enum.reverse()
+  end
+
+  # --- Sort ----------------------------------------------------------------------
+
+  defp spell([]), do: {"", %{}}
+
+  defp spell([name | rest]) do
+    {meta, rest} =
+      take_meta(
+        rest,
+        ~r/(niveau|tour de magie|cantrip|abjuration|divination|enchantement|évocation|illusion|invocation|nécromancie|transmutation)/iu
+      )
+
+    {fields, body} =
+      Enum.reduce(
+        [
+          {"casting_time", ["Temps d'incantation", "Temps d’incantation", "Incantation"]},
+          {"range", ["Portée"]},
+          {"components", ["Composantes"]},
+          {"duration", ["Durée"]}
+        ],
+        {%{}, rest},
+        fn {key, names}, {acc, lines} ->
+          {value, lines} = pop_label(lines, names)
+          {Map.put(acc, key, value), lines}
+        end
+      )
+
+    {text, higher} = split_higher(body)
+
+    {name,
+     Map.merge(fields, %{
+       "meta" => meta,
+       "text" => paragraphs(text),
+       "higher_levels" => paragraphs(higher)
+     })}
+  end
+
+  defp split_higher(lines) do
+    idx =
+      Enum.find_index(
+        lines,
+        &(&1 =~
+            ~r/^(Emplacement de (sort de )?niveau supérieur|Aux niveaux supérieurs|Amélioration de sort mineur|Augmentation du tour de magie)/iu)
+      )
+
+    if idx, do: Enum.split(lines, idx), else: {lines, []}
+  end
+
+  # --- Objet magique ---------------------------------------------------------------
+
+  defp item([]), do: {"", %{}}
+
+  defp item([name | rest]) do
+    {meta, rest} =
+      take_meta(
+        rest,
+        ~r/(commun|peu commun|rare|très rare|légendaire|artefact|harmonisation|objet merveilleux|arme|armure|anneau|baguette|bâton|potion|parchemin|sceptre)/iu
+      )
+
+    {name, %{"meta" => meta, "text" => paragraphs(rest)}}
+  end
+
+  # --- Outils ----------------------------------------------------------------------
+
+  defp clean(text) do
+    text
+    |> to_string()
+    |> String.replace("\r\n", "\n")
+    |> String.replace(~r/[ \t\x{00A0}\x{202F}]+/u, " ")
+    # Ligatures et apostrophes typographiques fréquentes en OCR.
+    |> String.replace("’", "'")
+    |> String.replace("ﬁ", "fi")
+    |> String.replace("ﬂ", "fl")
+  end
+
+  defp lines(text) do
+    text
+    |> String.split("\n")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.reject(&(&1 =~ ~r/^(MOD|JdS|MOD JdS|MOD\s+JdS)$/u))
+  end
+
+  defp take_source(lines) do
+    case Enum.find_index(lines, &(&1 =~ @sources)) do
+      nil -> {lines, nil}
+      i -> {Enum.take(lines, i), Enum.at(lines, i)}
+    end
+  end
+
+  defp take_meta([first | rest] = lines, re) do
+    if first =~ re and not (first =~ ~r/:\s/u), do: {first, rest}, else: {"", lines}
+  end
+
+  defp take_meta([], _re), do: {"", []}
+
+  defp capture(text, re) do
+    case Regex.run(re, text) do
+      [_, value | _] -> value |> String.replace("-", "−") |> String.trim()
+      _ -> ""
+    end
+  end
+
+  # Valeur d'un libellé : « Libellé : valeur » ou « Libellé valeur », sur la même
+  # ligne (jusqu'au libellé suivant) ou la ligne suivante.
+  defp label_value(text, names) do
+    all_labels =
+      ["CA", "Initiative", "Pv", "PV", "Vitesse"] ++ Enum.flat_map(@labels, &elem(&1, 1))
+
+    stop = Enum.map_join(all_labels, "|", &Regex.escape/1)
+
+    Enum.find_value(names, "", fn name ->
+      re =
+        Regex.compile!(
+          "(?:^|\\s)#{Regex.escape(name)}\\s*:?\\s*(.+?)(?=\\s+(?:#{stop})\\b\\s*:?|\\n|$)",
+          "u"
+        )
+
+      case Regex.run(re, text) do
+        [_, value] -> String.trim(value)
+        _ -> nil
+      end
+    end)
+  end
+
+  defp pop_label(lines, names) do
+    idx =
+      Enum.find_index(lines, fn line ->
+        Enum.any?(names, &String.starts_with?(String.downcase(line), String.downcase(&1)))
+      end)
+
+    case idx do
+      nil ->
+        {"", lines}
+
+      i ->
+        line = Enum.at(lines, i)
+        name = Enum.find(names, &String.starts_with?(String.downcase(line), String.downcase(&1)))
+
+        value =
+          line
+          |> String.slice(String.length(name)..-1//1)
+          |> String.trim_leading()
+          |> String.trim_leading(":")
+          |> String.trim()
+
+        {value, List.delete_at(lines, i)}
+    end
+  end
+
+  # Recolle les lignes coupées (OCR) en paragraphes.
+  defp paragraphs(lines) do
+    lines
+    |> Enum.reduce([], fn line, acc ->
+      case acc do
+        [prev | rest] ->
+          if prev =~ ~r/[.!?:»)]$/u or line =~ ~r/^[•\-–]/u,
+            do: [line | acc],
+            else: [prev <> " " <> line | rest]
+
+        [] ->
+          [line]
+      end
+    end)
+    |> Enum.reverse()
+    |> Enum.join("\n")
+  end
+end

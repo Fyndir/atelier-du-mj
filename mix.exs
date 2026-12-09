@@ -19,7 +19,7 @@ defmodule AtelierMj.MixProject do
   def application do
     [
       mod: {AtelierMj.Application, []},
-      extra_applications: [:logger, :runtime_tools]
+      extra_applications: [:logger, :runtime_tools, :inets, :ssl, :public_key]
     ]
   end
 
@@ -34,7 +34,7 @@ defmodule AtelierMj.MixProject do
       {:postgrex, ">= 0.0.0"},
       {:phoenix_html, "~> 4.1"},
       {:phoenix_live_view, "~> 1.0.0"},
-      {:floki, ">= 0.36.0", only: :test},
+      {:floki, ">= 0.36.0"},
       {:pbkdf2_elixir, "~> 2.2"},
       {:jason, "~> 1.4"},
       {:bandit, "~> 1.5"}

@@ -1,7 +1,7 @@
 {
   "name": "atelier-mj-assets",
   "private": true,
-  "description": "Fichiers tiers servis par l'application (OCR Tesseract.js), copiés dans priv/static/tesseract",
+  "description": "Fichiers tiers servis par l'application (OCR Tesseract.js), copi\u00e9s dans priv/static/tesseract",
   "license": "AGPL-3.0-or-later",
   "scripts": {
     "vendor": "node vendor.mjs"
@@ -9,6 +9,7 @@
   "dependencies": {
     "@tesseract.js-data/eng": "1.0.0",
     "tesseract.js": "7.0.0",
-    "tesseract.js-core": "7.0.0"
+    "tesseract.js-core": "7.0.0",
+    "@tesseract.js-data/fra": "1.0.0"
   }
 }

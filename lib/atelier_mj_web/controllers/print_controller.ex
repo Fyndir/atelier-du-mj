@@ -6,7 +6,9 @@ defmodule AtelierMjWeb.PrintController do
   use AtelierMjWeb, :controller
   require Logger
 
-  alias AtelierMj.{Maps, Tokens}
+  alias AtelierMj.{Cards, Maps, Tokens}
+  alias AtelierMj.Printing.Paper
+  alias AtelierMjWeb.CardComponents
 
   def map(conn, %{"id" => id} = params) do
     user = conn.assigns.current_user
@@ -71,5 +73,46 @@ defmodule AtelierMjWeb.PrintController do
           page_title: "Impression — #{sheet.name}"
         )
     end
+  end
+
+  @doc "Cartes D&D : `ids` (séparés par des virgules), `format` (poker, tarot, a6), `paper`."
+  def cards(conn, params) do
+    user = conn.assigns.current_user
+
+    ids =
+      params
+      |> Map.get("ids", "")
+      |> to_string()
+      |> String.split(",", trim: true)
+      |> Enum.flat_map(fn id ->
+        case Integer.parse(id) do
+          {n, ""} -> [n]
+          _ -> []
+        end
+      end)
+      |> Enum.take(300)
+
+    format =
+      if params["format"] in CardComponents.format_keys(), do: params["format"], else: "poker"
+
+    paper = if params["paper"] in Paper.keys(), do: params["paper"], else: "a4"
+    cards = Cards.get_cards(user, ids)
+
+    Logger.info("Impression de #{length(cards)} carte(s) D&D au format #{format}",
+      event: :cards_printed
+    )
+
+    conn
+    |> put_layout(false)
+    |> put_root_layout(false)
+    |> render(:cards,
+      cards: cards,
+      format: format,
+      fmt: CardComponents.format(format),
+      paper: paper,
+      page: Paper.dimensions(paper, "portrait"),
+      ids: Enum.join(ids, ","),
+      page_title: "Impression — cartes D&D"
+    )
   end
 end

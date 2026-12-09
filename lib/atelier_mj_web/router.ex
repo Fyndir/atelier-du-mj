@@ -37,6 +37,7 @@ defmodule AtelierMjWeb.Router do
 
     get "/print/maps/:id", PrintController, :map
     get "/print/sheets/:id", PrintController, :sheet
+    get "/print/cards", PrintController, :cards
 
     live_session :authenticated, on_mount: [{AtelierMjWeb.UserAuth, :ensure_authenticated}] do
       live "/", MapLive.Index, :index
@@ -44,6 +45,8 @@ defmodule AtelierMjWeb.Router do
       live "/tokens", TokenLive.Index, :index
       live "/sheets", SheetLive.Index, :index
       live "/sheets/:id", SheetLive.Show, :show
+      live "/cards", CardLive.Index, :index
+      live "/cards/:id", CardLive.Show, :show
       live "/account", AccountLive, :edit
     end
   end

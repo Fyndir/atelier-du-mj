@@ -1,0 +1,132 @@
+defmodule AtelierMj.Cards.Card do
+  @moduledoc """
+  Carte de jeu D&D 2024 : monstre, sort ou objet magique.
+
+  Le contenu est stocké dans `data` (JSON), avec des champs propres à chaque
+  type (voir `fields/1`). Les sections de monstre (Traits, Actions…) sont des
+  listes `%{"title" => …, "text" => …}` où chaque ligne du texte est une entrée
+  « Nom. Description ».
+  """
+  use Ecto.Schema
+  import Ecto.Changeset
+
+  @kinds ~w(monster spell item)
+
+  @fields %{
+    "monster" =>
+      ~w(meta ac initiative hp speed skills vulnerabilities resistances immunities gear senses languages cr source),
+    "spell" => ~w(meta casting_time range components duration text higher_levels source),
+    "item" => ~w(meta text source)
+  }
+
+  @abilities ~w(for dex con int sag cha)
+
+  @section_titles [
+    "Traits",
+    "Actions",
+    "Actions bonus",
+    "Réactions",
+    "Actions légendaires",
+    "Actions de repaire"
+  ]
+
+  schema "cards" do
+    field :kind, :string
+    field :name, :string
+    field :data, :map, default: %{}
+    field :source_url, :string
+
+    belongs_to :user, AtelierMj.Accounts.User
+
+    timestamps(type: :utc_datetime)
+  end
+
+  def kinds, do: @kinds
+  def kind_options, do: [{"Monstre", "monster"}, {"Sort", "spell"}, {"Objet magique", "item"}]
+  def kind_label("monster"), do: "Monstre"
+  def kind_label("spell"), do: "Sort"
+  def kind_label("item"), do: "Objet magique"
+  def kind_label(_), do: "Carte"
+
+  def fields(kind), do: Map.fetch!(@fields, kind)
+  def abilities, do: @abilities
+  def section_titles, do: @section_titles
+
+  def changeset(card, attrs) do
+    card
+    |> cast(attrs, [:kind, :name, :source_url])
+    |> validate_required([:kind, :name], message: "obligatoire")
+    |> validate_inclusion(:kind, @kinds)
+    |> validate_length(:name, max: 160)
+    |> validate_length(:source_url, max: 500)
+    |> put_data(attrs)
+  end
+
+  # Ne garde que les champs connus du type, en texte, plus les caractéristiques
+  # et sections pour les monstres.
+  defp put_data(changeset, attrs) do
+    kind = get_field(changeset, :kind)
+    raw = attrs[:data] || attrs["data"]
+
+    cond do
+      kind not in @kinds or is_nil(raw) ->
+        changeset
+
+      true ->
+        put_change(changeset, :data, normalize(kind, raw))
+    end
+  end
+
+  @doc "Nettoie un contenu de carte : champs du type uniquement, valeurs texte."
+  def normalize(kind, raw) when is_map(raw) do
+    base =
+      for field <- fields(kind), into: %{} do
+        {field, text(raw[field] || raw[String.to_atom(field)])}
+      end
+
+    if kind == "monster" do
+      base
+      |> Map.put("abilities", normalize_abilities(raw["abilities"] || raw[:abilities] || %{}))
+      |> Map.put("sections", normalize_sections(raw["sections"] || raw[:sections] || []))
+    else
+      base
+    end
+  end
+
+  defp normalize_abilities(abilities) when is_map(abilities) do
+    for key <- @abilities, into: %{} do
+      a = abilities[key] || abilities[String.to_atom(key)] || %{}
+
+      {key,
+       %{
+         "score" => text(a["score"] || a[:score]),
+         "mod" => text(a["mod"] || a[:mod]),
+         "save" => text(a["save"] || a[:save])
+       }}
+    end
+  end
+
+  defp normalize_abilities(_), do: normalize_abilities(%{})
+
+  defp normalize_sections(sections) when is_map(sections) do
+    # Formulaire : %{"0" => %{...}, "1" => %{...}}
+    sections
+    |> Enum.sort_by(fn {k, _} -> String.to_integer(to_string(k)) end)
+    |> Enum.map(&elem(&1, 1))
+    |> normalize_sections()
+  end
+
+  defp normalize_sections(sections) when is_list(sections) do
+    sections
+    |> Enum.map(fn s ->
+      %{"title" => text(s["title"] || s[:title]), "text" => text(s["text"] || s[:text])}
+    end)
+    |> Enum.reject(&(&1["title"] == "" and &1["text"] == ""))
+  end
+
+  defp normalize_sections(_), do: []
+
+  defp text(nil), do: ""
+  defp text(v) when is_binary(v), do: v |> String.replace("\r\n", "\n") |> String.trim()
+  defp text(v), do: v |> to_string() |> String.trim()
+end

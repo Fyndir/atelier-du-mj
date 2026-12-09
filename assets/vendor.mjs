@@ -21,6 +21,8 @@ for (const variant of ["lstm", "simd-lstm", "relaxedsimd-lstm"]) {
   copy(`tesseract.js-core/tesseract-core-${variant}.wasm.js`, `core/tesseract-core-${variant}.wasm.js`);
 }
 copy("@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz", "lang/eng.traineddata.gz");
+// Français : lecture des photos de blocs de statistiques.
+copy("@tesseract.js-data/fra/4.0.0_best_int/fra.traineddata.gz", "lang/fra.traineddata.gz");
 for (const lic of ["tesseract.js/LICENSE.md", "tesseract.js-core/LICENSE"]) {
   try { copy(lic, `LICENSE-${lic.split("/")[0]}`); } catch { /* facultatif */ }
 }

@@ -97,6 +97,27 @@ administrateurs créent des comptes.
 | --- | --- |
 | ![Jetons](docs/screenshots/07-jetons.png) | ![Planche](docs/screenshots/08-planche.png) |
 
+### Cartes D&D 2024 (monstres, sorts, objets magiques)
+
+- **Import depuis AideDD** : collez l'adresse d'une fiche (monstre, sort ou objet) ;
+  le serveur lit cette seule page, à votre demande, et remplit la carte. L'adresse
+  d'origine est conservée sur la carte. Rien n'est aspiré ni mis en cache.
+- **Import depuis une photo** : photo ou capture d'un bloc de statistiques en
+  français, lue par OCR dans le navigateur (Tesseract.js, langue française), puis
+  découpée en champs : CA, initiative, PV, vitesse, caractéristiques (valeur,
+  modificateur, sauvegarde), compétences, sens, langues, FP, Traits / Actions /
+  Actions bonus / Réactions / Actions légendaires ; pour un sort : temps
+  d'incantation, portée, composantes, durée, niveaux supérieurs.
+- **Édition** de tous les champs avec **aperçu en direct** au format choisi ;
+  carte vierge, duplication.
+- **Impression** au format **poker 63 × 88 mm**, **tarot 70 × 120 mm** ou
+  **A6 105 × 148 mm**, sur le papier de votre choix : la police est réduite pour
+  que tout tienne, puis le texte est réparti sur plusieurs cartes numérotées
+  (1/2, 2/2) si besoin ; cartes jointives avec traits de coupe.
+
+Le contenu des fiches reste la propriété de ses ayants droit (Wizards of the Coast,
+traductions AideDD) : ces cartes sont destinées à votre usage personnel à la table.
+
 ### Comptes et sécurité
 
 - Toute l'application est derrière une connexion (e-mail + mot de passe, haché en PBKDF2).
@@ -247,6 +268,7 @@ Chaque requête porte son `request_id` et l'utilisateur connecté (`user_id`). L
 | `user_created`, `user_deleted`, `password_changed`, `password_reset`, `forbidden`, `admin_missing` | comptes et accès |
 | `map_uploaded`, `grid_detected`, `grid_not_found`, `map_calibrated`, `map_printed`, `map_deleted` | cartes |
 | `text_detected`, `text_detection_failed`, `map_cleaned`, `map_restored` | effacement des textes |
+| `card_imported`, `card_import_failed`, `card_created`, `cards_printed` | cartes D&D |
 | `token_uploaded`, `token_back_set`, `token_deleted`, `sheet_created`, `sheet_printed` | jetons et planches |
 
 ```bash
@@ -281,6 +303,8 @@ lib/
     accounts.ex            comptes, administrateur initial
     maps.ex                cartes (import, calibrage, plan de découpe)
     tokens.ex              jetons et planches
+    cards.ex               cartes D&D ; cards/parser.ex (bloc de stats → champs),
+                           cards/aidedd.ex (import d'une fiche AideDD)
     printing/paper.ex      formats de papier (pouces)
     printing/tiler.ex      découpage d'une carte en tuiles alignées sur la grille
     printing/sheet_layout.ex  placement des jetons sur les pages
@@ -321,7 +345,7 @@ détection de grille tourne dans le navigateur (canvas) :
 ## Licence
 
 Composants tiers servis par l'application : [Tesseract.js](https://github.com/naptha/tesseract.js)
-et tesseract.js-core (Apache-2.0), données de langue `@tesseract.js-data/eng` (MIT).
+et tesseract.js-core (Apache-2.0), données de langue `@tesseract.js-data/eng` et `fra` (MIT).
 
 [GNU Affero General Public License v3.0 ou ultérieure](LICENSE) (AGPL-3.0-or-later).
 Toute version modifiée mise à disposition, y compris via un réseau, doit publier
