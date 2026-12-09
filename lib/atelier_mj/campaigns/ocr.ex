@@ -256,17 +256,49 @@ defmodule AtelierMj.Campaigns.Ocr do
 
     content = fill_holes(content, occupied, gw, gh)
     coverage = MapSet.size(content) / max(gw * gh, 1)
+    full_map? = length(good) < 80 and coverage >= 0.35
 
-    cond do
-      length(good) < 80 and coverage >= 0.35 ->
-        drawn = for i <- 0..(gh - 1), j <- 0..(gw - 1), drawn?.(i, j), do: {i, j}
-        {is, js} = Enum.unzip(drawn)
+    # Rectangle candidat pour un plan : la page entière dessinée, la zone dense
+    # autour d'une légende lue, ou à défaut le plus grand bloc dense de la page.
+    first = map_legend(words)
 
-        rect =
+    candidate =
+      cond do
+        full_map? ->
+          drawn = for i <- 0..(gh - 1), j <- 0..(gw - 1), drawn?.(i, j), do: {i, j}
+          {is, js} = Enum.unzip(drawn)
+
           {Enum.min(js), Enum.min(is), Enum.max(js) - Enum.min(js) + 1,
            Enum.max(is) - Enum.min(is) + 1}
 
-        crop(pdf, page, rect, dir, "map", zone(words), {w, h})
+        first.anchor != nil ->
+          map_rect(content, div(trunc(first.anchor.y * scale), @cell), gw, gh)
+
+        true ->
+          dense_block(content, gw, gh)
+      end
+
+    # La légende, souvent en clair sur le dessin, se lit mal sur la page
+    # entière : seconde lecture du rectangle candidat, plus finement.
+    legend =
+      case candidate && legend_pass(pdf, page, candidate, dir) do
+        %{anchor: a} = second when a != nil ->
+          Enum.max_by([second, first], &String.length(&1.title || ""))
+
+        _ ->
+          first
+      end
+
+    zone = legend.zone || zone(words)
+
+    cond do
+      full_map? ->
+        crop(pdf, page, candidate, dir, "map", zone, {w, h}, legend)
+
+      # Plan sur une partie de la page (texte au-dessous ou à côté) : repéré par
+      # sa légende (« 1 case = 1,5 m », « (Zone E) »).
+      candidate != nil and legend.anchor != nil ->
+        crop(pdf, page, candidate, dir, "map", zone, {w, h}, legend)
 
       true ->
         case largest_rectangle(content, gw, gh) do
@@ -277,6 +309,260 @@ defmodule AtelierMj.Campaigns.Ocr do
             []
         end
     end
+  end
+
+  # --- Légende des plans --------------------------------------------------------------------
+  #
+  #   TEMPLE DE          ← titre (le nom du donjon)
+  #   L'ORACLE
+  #   1 case = 1,5 m     ← échelle (ancre de la légende)
+  #   Gouffre (Zone O)   ← sous-titre (le niveau) et zone des lieux
+  #
+  # Sans échelle, « (Zone E) » sert d'ancre. Une parenthèse du titre
+  # (« LES MINES DE MITHRAL (NIVEAU SUPÉRIEUR) ») est le sous-titre.
+
+  @scale ~r/\b[1lI]\s*(?:case|carr[ée]|carreau|cm|pouce)s?\s*[=:-]\s*\d/iu
+  @zone_re ~r/\(?\s*(?i:zone)\s+([A-Z]{1,2})\s*[)}\]]/u
+  @legend_dpi 300
+  @no_legend %{anchor: nil, title: nil, subtitle: nil, zone: nil}
+
+  @doc false
+  def map_legend(words) do
+    lines =
+      words
+      |> Enum.chunk_by(& &1.key)
+      |> Enum.map(fn ws ->
+        %{
+          text: Enum.map_join(ws, " ", & &1.text),
+          # Mots sûrs du titre : au moins deux lettres, bien reconnus.
+          clean:
+            ws
+            |> Enum.filter(&(&1.conf >= 40 and &1.text =~ ~r/\p{L}.*\p{L}/u))
+            |> Enum.map_join(" ", & &1.text),
+          x: ws |> Enum.map(& &1.x) |> Enum.min(),
+          y: ws |> Enum.map(& &1.y) |> Enum.min(),
+          h: ws |> Enum.map(& &1.h) |> Enum.max()
+        }
+      end)
+
+    scale = Enum.find(lines, &(&1.text =~ @scale))
+    anchor = scale || Enum.find(lines, &(&1.text =~ @zone_re))
+
+    case anchor do
+      nil ->
+        @no_legend
+
+      anchor ->
+        near = fn l -> abs(l.x - anchor.x) < 12 * anchor.h end
+
+        title_lines =
+          lines
+          |> Enum.filter(&(&1.y < anchor.y and near.(&1) and &1.clean != ""))
+          |> Enum.sort_by(& &1.y, :desc)
+          |> Enum.reduce_while({anchor, []}, fn l, {prev, acc} ->
+            gap = prev.y - (l.y + l.h)
+
+            # Écart large : une ligne du titre en très grandes lettres peut manquer.
+            if gap <= 3.5 * max(l.h, prev.h) and capitals?(l.clean),
+              do: {:cont, {l, [l | acc]}},
+              else: {:halt, {prev, acc}}
+          end)
+          |> elem(1)
+
+        {title, in_title} =
+          title_lines
+          |> Enum.map_join(" ", & &1.clean)
+          |> split_parenthesis()
+
+        # Sous-titre : sous l'échelle seulement (« Gouffre (Zone O) »).
+        below =
+          if scale,
+            do:
+              lines
+              |> Enum.filter(&(&1.y > scale.y and &1.y - scale.y < 3 * scale.h and near.(&1)))
+              |> Enum.sort_by(& &1.y),
+            else: []
+
+        legend_text = Enum.map_join([anchor | title_lines] ++ below, " ", & &1.text)
+
+        zone =
+          case Regex.run(@zone_re, legend_text) do
+            [_, z] -> z
+            _ -> nil
+          end
+
+        subtitle =
+          below
+          |> Enum.map_join(" ", & &1.text)
+          |> String.replace(@zone_re, "")
+          |> String.replace(~r/[^\p{L}' ’-]/u, "")
+          |> String.trim()
+
+        %{
+          anchor: anchor,
+          title: title,
+          subtitle: blank_to_nil(in_title) || blank_to_nil(subtitle),
+          zone: zone
+        }
+    end
+  end
+
+  # Ligne de titre : surtout des capitales (le bruit de l'OCR, lui, est mêlé).
+  defp capitals?(text) do
+    letters = String.replace(text, ~r/[^\p{L}]/u, "")
+    upper = String.replace(letters, ~r/[^\p{Lu}]/u, "")
+    String.length(letters) >= 2 and String.length(upper) >= String.length(letters) * 0.5
+  end
+
+  # « LES MINES DE MITHRAL (NIVEAU SUPÉRIEUR) » → {« LES MINES DE MITHRAL », « NIVEAU SUPÉRIEUR »}.
+  defp split_parenthesis(text) do
+    case Regex.run(~r/^(.*?)\s*\(([^)]*)\)?\s*$/u, text) do
+      [_, title, sub] -> {blank_to_nil(String.trim(title)), String.trim(sub)}
+      _ -> {blank_to_nil(String.trim(text)), nil}
+    end
+  end
+
+  defp blank_to_nil(nil), do: nil
+  defp blank_to_nil(""), do: nil
+  defp blank_to_nil(s), do: s
+
+  # Seconde lecture du rectangle (en cellules) à 300 ppp, en texte épars, par
+  # quatre tuiles qui se chevauchent : sur le plan entier, Tesseract se perd
+  # dans le dessin. Sans `--dpi` : la résolution déclarée dégrade ici la lecture.
+  # Puis une lecture centrée sur la légende trouvée. Le plus long titre l'emporte.
+  defp legend_pass(pdf, page, {x, y, w, h}, dir) do
+    f = @legend_dpi / @grid_dpi * @cell
+    {px, py, pw, ph} = {trunc(x * f), trunc(y * f), trunc(w * f), trunc(h * f)}
+    {tw, th} = {trunc(pw * 0.6), trunc(ph * 0.6)}
+
+    tiles =
+      for {ox, i} <- Enum.with_index([px, px + pw - tw]),
+          {oy, j} <- Enum.with_index([py, py + ph - th]) do
+        read_tile(pdf, page, {ox, oy, tw, th}, dir, "legend-#{page}-#{i}#{j}")
+      end
+      |> Enum.filter(& &1.anchor)
+
+    focused =
+      case Enum.max_by(tiles, &String.length(&1.title || ""), fn -> nil end) do
+        nil ->
+          []
+
+        %{anchor: a} ->
+          {ax, ay} = {max(a.x - 25 * a.h, 0), max(a.y - 30 * a.h, 0)}
+          [read_tile(pdf, page, {ax, ay, 50 * a.h, 38 * a.h}, dir, "legend-#{page}-f")]
+      end
+
+    (focused ++ tiles)
+    |> Enum.filter(& &1.anchor)
+    |> Enum.max_by(&String.length(&1.title || ""), fn -> @no_legend end)
+  end
+
+  # Légende d'une découpe ; ses coordonnées sont ramenées à la page (300 ppp).
+  defp read_tile(pdf, page, {ox, oy, tw, th}, dir, name) do
+    base = Path.join([dir, "ocr-tmp", name])
+
+    args =
+      ~w(-r #{@legend_dpi} -gray -f #{page} -l #{page} -x #{ox} -y #{oy} -W #{tw} -H #{th} -singlefile) ++
+        [pdf, base]
+
+    with {:ok, _} <- cmd("pdftoppm", args),
+         {:ok, tsv} <-
+           cmd(
+             "tesseract",
+             [base <> ".pgm", "stdout", "-l", "fra", "--psm", "11"] ++
+               ["-c", "debug_file=/dev/null", "tsv"],
+             env: [{"OMP_THREAD_LIMIT", "1"}]
+           ) do
+      File.rm(base <> ".pgm")
+
+      tsv
+      |> parse_tsv()
+      |> Enum.filter(&(&1.conf >= 30))
+      |> Enum.map(&%{&1 | x: &1.x + ox, y: &1.y + oy})
+      |> map_legend()
+    else
+      _ -> @no_legend
+    end
+  end
+
+  # Rectangle d'un plan à partir d'une rangée : rangées de cellules surtout
+  # dessinées (le texte courant en a peu, ses mots étant exclus), puis colonnes
+  # dessinées sur la plupart de ces rangées.
+  defp map_rect(content, row, gw, gh) do
+    dense? = dense_rows(content, gw, 0.25)
+
+    case Enum.find(
+           Enum.flat_map(0..4, &[row - &1, row + &1]),
+           &(&1 in 0..(gh - 1) and dense?.(&1))
+         ) do
+      nil -> nil
+      seed -> block_at(content, seed, dense?, gw, gh)
+    end
+  end
+
+  # Plus grand bloc de rangées très dessinées (plan sans légende lue sur la page).
+  defp dense_block(content, gw, gh) do
+    dense? = dense_rows(content, gw, 0.5)
+
+    0..(gh - 1)
+    |> Enum.filter(dense?)
+    |> Enum.reduce([], fn i, acc ->
+      case acc do
+        [{a, b} | rest] when i - b <= 3 -> [{a, i} | rest]
+        _ -> [{i, i} | acc]
+      end
+    end)
+    |> Enum.max_by(fn {a, b} -> b - a end, fn -> nil end)
+    |> case do
+      {a, b} when b - a + 1 >= gh * 0.25 ->
+        block_at(content, a, dense_rows(content, gw, 0.25), gw, gh)
+
+      _ ->
+        nil
+    end
+  end
+
+  defp dense_rows(content, gw, ratio) do
+    density =
+      Enum.reduce(content, %{}, fn {i, _j}, acc -> Map.update(acc, i, 1, &(&1 + 1)) end)
+
+    fn i -> Map.get(density, i, 0) >= gw * ratio end
+  end
+
+  defp block_at(content, seed, dense?, gw, gh) do
+    top = extend(seed, -1, dense?, gh)
+    bottom = extend(seed, 1, dense?, gh)
+    rows = bottom - top + 1
+
+    cols =
+      for j <- 0..(gw - 1),
+          Enum.count(top..bottom, &MapSet.member?(content, {&1, j})) >= rows * 0.4,
+          do: j
+
+    case cols do
+      [] ->
+        nil
+
+      _ ->
+        {left, right} = Enum.min_max(cols)
+
+        if rows >= gh * 0.2 and right - left + 1 >= gw * 0.3,
+          do: {left, top, right - left + 1, rows}
+    end
+  end
+
+  # Étend la plage de rangées denses, en sautant jusqu'à deux rangées creuses
+  # (titre ou numéros sur le plan).
+  defp extend(i, step, dense?, gh) do
+    Enum.reduce_while(Stream.iterate(i + step, &(&1 + step)), {i, 0}, fn k, {last, gap} ->
+      cond do
+        k < 0 or k >= gh -> {:halt, {last, gap}}
+        dense?.(k) -> {:cont, {k, 0}}
+        gap < 2 -> {:cont, {last, gap + 1}}
+        true -> {:halt, {last, gap}}
+      end
+    end)
+    |> elem(0)
   end
 
   defp good_word?(w),
@@ -358,7 +644,7 @@ defmodule AtelierMj.Campaigns.Ocr do
   defp pop(stack, _hj, _j, _row, best, start), do: {best, stack, start}
 
   # Découpe en couleur de la zone (en cellules) dans le PDF.
-  defp crop(pdf, page, {x, y, w, h}, dir, role, zone, _ocr_size) do
+  defp crop(pdf, page, {x, y, w, h}, dir, role, zone, _ocr_size, legend \\ @no_legend) do
     f = @crop_dpi / @grid_dpi * @cell
     key = "img-#{pad(page)}-001"
     base = Path.join(dir, key)
@@ -377,7 +663,9 @@ defmodule AtelierMj.Campaigns.Ocr do
             height: trunc(h * f),
             path: base <> ".png",
             role: role,
-            zone: zone
+            zone: zone,
+            title: legend.title,
+            subtitle: legend.subtitle
           }
         ]
 
