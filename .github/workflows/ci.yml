@@ -50,6 +50,9 @@ jobs:
           key: mix-${{ runner.os }}-${{ env.ELIXIR_VERSION }}-${{ env.OTP_VERSION }}-${{ hashFiles('mix.exs', 'mix.lock') }}
           restore-keys: mix-${{ runner.os }}-${{ env.ELIXIR_VERSION }}-${{ env.OTP_VERSION }}-
 
+      - name: Outils PDF (Poppler) pour l'import de campagnes
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils mupdf-tools tesseract-ocr tesseract-ocr-fra
+
       - run: mix deps.get
       - run: mix format --check-formatted
       - run: mix compile --warnings-as-errors
@@ -113,6 +116,10 @@ jobs:
         run: |
           docker compose logs app > app.log 2>&1 || true
           docker compose cp app:/app/data/logs ./app-logs || true
+
+      - name: Erreurs applicatives (en cas d'échec)
+        if: failure()
+        run: grep -E "\[(error|warning)\]" -A12 app.log | tail -n 300 || true
 
       - name: Captures d'écran (pour la description de PR)
         if: always()

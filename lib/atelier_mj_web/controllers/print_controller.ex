@@ -6,7 +6,9 @@ defmodule AtelierMjWeb.PrintController do
   use AtelierMjWeb, :controller
   require Logger
 
-  alias AtelierMj.{Maps, Tokens}
+  alias AtelierMj.{Cards, Maps, Tokens}
+  alias AtelierMj.Printing.Paper
+  alias AtelierMjWeb.CardComponents
 
   def map(conn, %{"id" => id} = params) do
     user = conn.assigns.current_user
@@ -71,5 +73,163 @@ defmodule AtelierMjWeb.PrintController do
           page_title: "Impression — #{sheet.name}"
         )
     end
+  end
+
+  @doc "Cartes D&D : `ids` (séparés par des virgules), `format` (poker, tarot, a6), `paper`."
+  def cards(conn, params) do
+    user = conn.assigns.current_user
+
+    ids =
+      params
+      |> Map.get("ids", "")
+      |> to_string()
+      |> String.split(",", trim: true)
+      |> Enum.flat_map(fn id ->
+        case Integer.parse(id) do
+          {n, ""} -> [n]
+          _ -> []
+        end
+      end)
+      |> Enum.take(300)
+
+    format =
+      if params["format"] in CardComponents.format_keys(), do: params["format"], else: "poker"
+
+    paper = if params["paper"] in Paper.keys(), do: params["paper"], else: "a4"
+    backs = params["backs"] != "0"
+    cards = Cards.get_cards(user, ids)
+
+    Logger.info("Impression de #{length(cards)} carte(s) D&D au format #{format}",
+      event: :cards_printed
+    )
+
+    conn
+    |> put_layout(false)
+    |> put_root_layout(false)
+    |> render(:cards,
+      cards: cards,
+      format: format,
+      fmt: CardComponents.format(format),
+      paper: paper,
+      backs: backs,
+      page: Paper.dimensions(paper, "portrait"),
+      ids: Enum.join(ids, ","),
+      page_title: "Impression — cartes D&D"
+    )
+  end
+
+  @parts ~w(maps tokens npcs items events)
+
+  @doc """
+  Impression d'un donjon : pour chaque étage choisi, une page de garde, les
+  tuiles de la carte, la planche de jetons et les cartes de PNJ / monstres et
+  d'objets magiques (avec leurs dos).
+  """
+  def dungeon(conn, %{"id" => id} = params) do
+    user = conn.assigns.current_user
+
+    case AtelierMj.Dungeons.get_dungeon(user, id) do
+      nil ->
+        conn |> put_status(404) |> text("Donjon introuvable")
+
+      dungeon ->
+        selected_levels =
+          case params["levels"] do
+            list when is_list(list) -> Enum.map(list, &String.to_integer/1)
+            _ -> Enum.map(dungeon.levels, & &1.id)
+          end
+
+        parts =
+          case params["parts"] do
+            list when is_list(list) -> Enum.filter(list, &(&1 in @parts))
+            _ -> @parts
+          end
+
+        format =
+          if params["format"] in CardComponents.format_keys(), do: params["format"], else: "poker"
+
+        backs = params["backs"] != "0"
+        card_page = Paper.dimensions("a4", "portrait")
+
+        levels =
+          for level <- dungeon.levels, level.id in selected_levels do
+            build_level(user, level, parts)
+          end
+
+        sizes =
+          [card_page] ++
+            Enum.flat_map(levels, fn l ->
+              [l.cover_page] ++
+                if(l.plan, do: [l.plan.page], else: []) ++
+                if(l.arrangement, do: [l.arrangement.page_size], else: [])
+            end)
+
+        events = if "events" in parts, do: AtelierMj.Dungeons.list_events(dungeon), else: []
+
+        Logger.info("Impression du donjon « #{dungeon.name} » (#{length(levels)} étage(s))",
+          event: :dungeon_printed
+        )
+
+        conn
+        |> put_layout(false)
+        |> put_root_layout(false)
+        |> render(:dungeon,
+          dungeon: dungeon,
+          levels: levels,
+          parts: parts,
+          events: events,
+          event_cards: CardComponents.event_cards(dungeon, events),
+          gm_card: CardComponents.gm_card(dungeon, events),
+          mini: CardComponents.format("mini"),
+          selected_levels: selected_levels,
+          format: format,
+          fmt: CardComponents.format(format),
+          backs: backs,
+          card_page: card_page,
+          sizes: sizes,
+          page_title: "Impression — #{dungeon.name}"
+        )
+    end
+  end
+
+  defp build_level(user, level, parts) do
+    alias AtelierMj.Dungeons
+
+    plan =
+      with true <- "maps" in parts,
+           %{} = map <- level.map,
+           {:ok, plan} <- Maps.tile_plan(map) do
+        plan
+      else
+        _ -> nil
+      end
+
+    arrangement =
+      if "tokens" in parts do
+        sheet = Dungeons.level_sheet(user, level)
+        layout = Tokens.sheet_layout(user, sheet)
+        if layout.pages != [], do: layout
+      end
+
+    npcs = if "npcs" in parts, do: Dungeons.level_cards(user, level, :npc), else: []
+    items = if "items" in parts, do: Dungeons.level_cards(user, level, :item), else: []
+
+    %{
+      level: level,
+      map: level.map,
+      map_issue:
+        cond do
+          "maps" not in parts -> nil
+          level.map == nil -> "aucune carte"
+          plan == nil -> "carte non calibrée : tuiles non générées"
+          true -> nil
+        end,
+      plan: plan,
+      arrangement: arrangement,
+      cards: npcs ++ items,
+      npcs: npcs,
+      items: items,
+      cover_page: Paper.dimensions("a4", "portrait")
+    }
   end
 end

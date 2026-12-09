@@ -70,5 +70,34 @@ defmodule AtelierMjWeb.TokensLiveTest do
     html = conn |> get(~p"/print/sheets/#{sheet.id}") |> html_response(200)
     assert html =~ "@page { size: 8.5in 11in; margin: 0; }"
     assert length(Regex.scan(~r/data-token=/, html)) == 12
+    refute html =~ ~s(data-side="back")
+
+    # Recto verso : chaque jeton a son verso sur la page suivante.
+    view |> element(~s(#qty-#{token.id} input[type=checkbox])) |> render_click()
+    assert render(view) =~ "dont 12 recto verso"
+    html = conn |> get(~p"/print/sheets/#{sheet.id}") |> html_response(200)
+    assert length(Regex.scan(~r/data-side="back"/, html)) == 12
+    assert html =~ "recto verso"
+
+    # Jeton à plier.
+    view |> form("#sheet-form", sheet: %{double_sided_mode: "fold"}) |> render_change()
+    html = conn |> get(~p"/print/sheets/#{sheet.id}") |> html_response(200)
+    assert length(Regex.scan(~r/data-side="fold"/, html)) == 12
+  end
+
+  test "ajout d'un verso à un jeton", %{conn: conn, user: user} do
+    token = token_fixture(user)
+    {:ok, view, _html} = live(conn, ~p"/tokens")
+
+    view |> element("#pick-back-#{token.id}") |> render_click()
+
+    back =
+      file_input(view, "#back-form-#{token.id}", :back, [
+        %{name: "dos.png", content: TestPNG.solid(20, 20, 30), type: "image/png"}
+      ])
+
+    assert render_upload(back, "dos.png") =~ "Verso enregistré"
+    assert Tokens.get_token(user, token.id).back_image_path
+    assert conn |> get(~p"/files/tokens/#{token.id}/back") |> response(200)
   end
 end

@@ -6,18 +6,29 @@
     <title>{@page_title}</title>
     <link rel="stylesheet" href={~p"/css/print.css"} />
     <style>
-      <%= raw(page_rule(@arrangement.page_size)) %>
+      <%= raw(page_rule(@arrangement.page_size) <> "\n" <> named_page_rules([@arrangement.page_size])) %>
     </style>
   </head>
   <body class="print-body">
     <div class="print-toolbar no-print">
       <a href={~p"/sheets/#{@sheet.id}"} class="btn">← Retour</a>
       <strong>{@sheet.name}</strong>
-      <span>{length(@arrangement.pages)} page(s)</span>
+      <span>
+        {length(@arrangement.pages)} feuille(s){if @arrangement.duplex,
+          do: " recto verso (#{2 * length(@arrangement.pages)} pages)"}
+      </span>
       <button type="button" class="btn btn-primary" onclick="window.print()">Imprimer</button>
       <p class="hint">
         Dans la boîte d'impression : échelle <strong>100 %</strong> (ou « Taille réelle »),
         marges <strong>aucune</strong>, papier {AtelierMj.Printing.Paper.label(@sheet.paper)}.
+      </p>
+      <p :if={@arrangement.duplex} class="hint">
+        Recto verso : activez l'impression <strong>recto verso</strong>
+        et le retournement <strong>{if @sheet.orientation == "landscape", do: "sur le bord court", else: "sur le bord long"}</strong>.
+        Selon l'imprimante, le verso peut être décalé de 1 à 2 mm : un espacement d'au moins 0,1 po aide.
+      </p>
+      <p :if={@arrangement.mode == "fold"} class="hint">
+        Jetons à plier : découpez chaque bloc puis pliez-le sur la ligne pointillée.
       </p>
       <p :if={@arrangement.too_large != []} class="hint warning">
         Trop grands pour la page, non imprimés : {Enum.map_join(
@@ -28,19 +39,6 @@
       </p>
     </div>
 
-    <section
-      :for={page <- @arrangement.pages}
-      class="sheet"
-      style={"width: #{css_in(elem(@arrangement.page_size, 0))}; height: #{css_in(elem(@arrangement.page_size, 1))};"}
-    >
-      <div
-        :for={p <- page}
-        class={["token", "token-#{p.token.shape}"]}
-        data-token={p.token.name}
-        style={"left: #{css_in(@arrangement.margin + p.x)}; top: #{css_in(@arrangement.margin + p.y)}; width: #{css_in(p.width)}; height: #{css_in(p.height)};"}
-      >
-        <img src={~p"/files/tokens/#{p.token.id}"} alt={p.token.name} />
-      </div>
-    </section>
+    <.token_pages arrangement={@arrangement} />
   </body>
 </html>

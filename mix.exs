@@ -19,7 +19,7 @@ defmodule AtelierMj.MixProject do
   def application do
     [
       mod: {AtelierMj.Application, []},
-      extra_applications: [:logger, :runtime_tools]
+      extra_applications: [:logger, :runtime_tools, :inets, :ssl, :public_key]
     ]
   end
 
@@ -34,7 +34,7 @@ defmodule AtelierMj.MixProject do
       {:postgrex, ">= 0.0.0"},
       {:phoenix_html, "~> 4.1"},
       {:phoenix_live_view, "~> 1.0.0"},
-      {:floki, ">= 0.36.0", only: :test},
+      {:floki, ">= 0.36.0"},
       {:pbkdf2_elixir, "~> 2.2"},
       {:jason, "~> 1.4"},
       {:bandit, "~> 1.5"}
@@ -43,7 +43,9 @@ defmodule AtelierMj.MixProject do
 
   defp aliases do
     [
-      setup: ["deps.get", "ecto.setup"],
+      setup: ["deps.get", "assets.setup", "ecto.setup"],
+      # OCR (Tesseract.js) servi depuis priv/static/tesseract.
+      "assets.setup": ["cmd npm --prefix assets ci", "cmd npm --prefix assets run vendor"],
       "ecto.setup": ["ecto.create", "ecto.migrate", "run priv/repo/seeds.exs"],
       "ecto.reset": ["ecto.drop", "ecto.setup"],
       test: ["ecto.create --quiet", "ecto.migrate --quiet", "test"]

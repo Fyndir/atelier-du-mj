@@ -6,56 +6,106 @@ defmodule AtelierMj.Printing.SheetLayout do
   puis posés de gauche à droite ; une nouvelle ligne commence quand la largeur
   est atteinte, une nouvelle page quand la hauteur l'est. Les jetons trop grands
   pour la zone imprimable sont renvoyés dans `:too_large`.
+
+  ## Recto verso
+
+  Chaque entrée peut être marquée recto verso. Deux modes :
+
+  - `"duplex"` : impression recto verso par l'imprimante. Chaque page recto est
+    suivie d'une page verso où les jetons recto verso sont placés en miroir
+    horizontal (retournement autour de l'axe vertical de la page : bord long en
+    portrait, bord court en paysage). Les jetons recto verso sont placés en
+    premier pour limiter le nombre de versos.
+  - `"fold"` : jeton à plier. Le recto et le verso (retourné) sont empilés
+    verticalement dans un seul bloc de hauteur double, avec une ligne de pliure.
   """
 
   alias AtelierMj.Printing.Paper
 
   defmodule Placement do
-    @moduledoc false
-    defstruct [:token, :x, :y, :width, :height]
+    @moduledoc """
+    Jeton placé. `x`/`y` sont relatifs à la zone imprimable. `side` vaut `:front`
+    ou `:back` ; `kind` vaut `:single` ou `:fold` (bloc de hauteur double) ;
+    `double` indique un jeton recto verso.
+    """
+    defstruct [:token, :x, :y, :width, :height, side: :front, kind: :single, double: false]
   end
 
+  @eps 1.0e-9
+
   @doc """
-  `entries` est une liste de `{token, quantité}` ; chaque jeton doit exposer
-  `:width_in` et `:height_in`.
+  `entries` : liste de `{token, quantité}` ou `{token, quantité, recto_verso?}`.
+  Chaque jeton expose `:id`, `:width_in` et `:height_in`.
+
+  Retourne `%{pages: [%{front: [Placement], back: [Placement] | nil}], ...}`.
   """
-  def layout(entries, paper, orientation, margin_in, gap_in) do
+  def layout(entries, paper, orientation, margin_in, gap_in, mode \\ "duplex") do
     {area_w, area_h} = Paper.printable_area(paper, orientation, margin_in)
 
-    {fits, too_large} =
-      entries
-      |> Enum.flat_map(fn {token, qty} -> List.duplicate(token, max(qty, 0)) end)
-      |> Enum.split_with(fn t ->
-        t.width_in <= area_w + 1.0e-9 and t.height_in <= area_h + 1.0e-9
+    units =
+      Enum.flat_map(entries, fn entry ->
+        {token, qty, double?} = normalize(entry)
+        List.duplicate(unit(token, double?, mode), max(qty, 0))
       end)
 
-    pages =
+    {fits, too_large} =
+      Enum.split_with(units, fn u -> u.w <= area_w + @eps and u.h <= area_h + @eps end)
+
+    fronts =
       fits
-      |> Enum.sort_by(&{-&1.height_in, -&1.width_in})
+      |> Enum.sort_by(&{if(&1.double, do: 0, else: 1), -&1.h, -&1.w})
       |> place(area_w, area_h, gap_in)
+
+    any_duplex? = mode == "duplex" and Enum.any?(fits, & &1.double)
+
+    pages =
+      Enum.map(fronts, fn front ->
+        %{front: front, back: if(any_duplex?, do: mirror(front, area_w))}
+      end)
 
     %{
       pages: pages,
-      too_large: Enum.uniq_by(too_large, & &1.id),
+      too_large: too_large |> Enum.map(& &1.token) |> Enum.uniq_by(& &1.id),
       page_size: Paper.dimensions(paper, orientation),
-      margin: margin_in
+      margin: margin_in,
+      mode: mode,
+      duplex: any_duplex?
     }
+  end
+
+  @doc "Nombre de feuilles de papier nécessaires."
+  def sheet_count(%{pages: pages}), do: length(pages)
+
+  defp normalize({token, qty}), do: {token, qty, false}
+  defp normalize({token, qty, double?}), do: {token, qty, double? == true}
+
+  defp unit(token, true, "fold"),
+    do: %{token: token, double: true, fold: true, w: token.width_in, h: 2 * token.height_in}
+
+  defp unit(token, double?, _mode),
+    do: %{token: token, double: double?, fold: false, w: token.width_in, h: token.height_in}
+
+  # Versos : seuls les jetons recto verso, en miroir horizontal.
+  defp mirror(front, area_w) do
+    for %Placement{kind: :single, double: true} = p <- front do
+      %Placement{p | x: area_w - p.x - p.width, side: :back}
+    end
   end
 
   defp place([], _w, _h, _gap), do: []
 
-  defp place(tokens, area_w, area_h, gap) do
+  defp place(units, area_w, area_h, gap) do
     init = %{pages: [], current: [], x: 0.0, y: 0.0, row_h: 0.0}
 
     state =
-      Enum.reduce(tokens, init, fn t, st ->
+      Enum.reduce(units, init, fn u, st ->
         st =
-          if st.x > 0 and st.x + t.width_in > area_w + 1.0e-9,
+          if st.x > 0 and st.x + u.w > area_w + @eps,
             do: %{st | x: 0.0, y: st.y + st.row_h + gap, row_h: 0.0},
             else: st
 
         st =
-          if st.y > 0 and st.y + t.height_in > area_h + 1.0e-9,
+          if st.y > 0 and st.y + u.h > area_h + @eps,
             do: %{
               st
               | pages: [Enum.reverse(st.current) | st.pages],
@@ -66,13 +116,21 @@ defmodule AtelierMj.Printing.SheetLayout do
             },
             else: st
 
-        placement = %Placement{token: t, x: st.x, y: st.y, width: t.width_in, height: t.height_in}
+        placement = %Placement{
+          token: u.token,
+          double: u.double,
+          x: st.x,
+          y: st.y,
+          width: u.token.width_in,
+          height: u.token.height_in,
+          kind: if(u.fold, do: :fold, else: :single)
+        }
 
         %{
           st
           | current: [placement | st.current],
-            x: st.x + t.width_in + gap,
-            row_h: max(st.row_h, t.height_in)
+            x: st.x + u.w + gap,
+            row_h: max(st.row_h, u.h)
         }
       end)
 

@@ -39,6 +39,8 @@ services:
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Commande des boîtes imprimées (clé d'API d'un compte développeur The Game Crafter).
+      TGC_API_KEY_ID: ${TGC_API_KEY_ID:-}
     volumes:
       # Images envoyées et journaux applicatifs (logs/atelier_mj.log).
       - app-data:/app/data

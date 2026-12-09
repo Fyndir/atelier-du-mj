@@ -7,14 +7,21 @@
   // ---------------------------------------------------------------------------
   // Détection de grille
   //
-  // On mesure, pour chaque colonne (resp. ligne), la somme des variations de
-  // luminosité horizontales (resp. verticales). Les lignes d'une grille forment
-  // des pics réguliers dans ces profils ; leur période (autocorrélation) donne
-  // la taille d'une case et leur phase la position d'une ligne de grille.
+  // 1. On repère les pixels qui appartiennent à une ligne fine (plus sombres ou
+  //    plus clairs que leurs deux voisins à 2 px), et on les compte par colonne
+  //    et par ligne. Une grille, même pâle et limitée aux sols, crée des pics
+  //    réguliers dans ces profils ; les contours des dessins, eux, sont irréguliers.
+  // 2. L'autocorrélation de chaque profil révèle la période. On cherche la taille
+  //    de case P qui aligne le mieux un « peigne » P, 2P, 3P… sur les deux axes
+  //    à la fois (cases carrées), puis on vérifie les sous-multiples P/2…P/8
+  //    pour ne pas retenir un multiple de la vraie case.
+  // 3. La phase du peigne donne la position d'une ligne de grille.
   // ---------------------------------------------------------------------------
 
-  const MAX_DIM = 1600;
-  const MIN_CONFIDENCE = 0.3;
+  const MAX_DIM = 3000;
+  const MIN_CELL = 6;
+  const LINE_CONTRAST = 6;
+  const MIN_CONFIDENCE = 0.12;
 
   function grayscale(img) {
     const w0 = img.naturalWidth, h0 = img.naturalHeight;
@@ -31,17 +38,20 @@
     for (let i = 0, j = 0; i < gray.length; i++, j += 4) {
       gray[i] = 0.299 * data[j] + 0.587 * data[j + 1] + 0.114 * data[j + 2];
     }
-    return { gray, w, h, scaleX: w / w0, scaleY: h / h0 };
+    return { gray, w, h, scale: w / w0 };
   }
 
-  function profiles({ gray, w, h }) {
+  // Nombre de pixels « sur une ligne fine » par colonne (cols) et par ligne (rows).
+  function lineProfiles({ gray, w, h }) {
     const cols = new Float64Array(w);
     const rows = new Float64Array(h);
-    for (let y = 1; y < h; y++) {
-      for (let x = 1; x < w; x++) {
-        const v = gray[y * w + x];
-        cols[x] += Math.abs(v - gray[y * w + x - 1]);
-        rows[y] += Math.abs(v - gray[(y - 1) * w + x]);
+    const lineness = (c, a, b) => Math.max(Math.min(a, b) - c, c - Math.max(a, b));
+    for (let y = 0; y < h; y++) {
+      const o = y * w;
+      for (let x = 0; x < w; x++) {
+        const c = gray[o + x];
+        if (x >= 2 && x < w - 2 && lineness(c, gray[o + x - 2], gray[o + x + 2]) > LINE_CONTRAST) cols[x]++;
+        if (y >= 2 && y < h - 2 && lineness(c, gray[o - 2 * w + x], gray[o + 2 * w + x]) > LINE_CONTRAST) rows[y]++;
       }
     }
     return { cols, rows };
@@ -60,66 +70,29 @@
   }
 
   function autocorr(p, maxLag) {
-    const n = p.length, ac = new Float64Array(maxLag + 1);
-    for (let lag = 0; lag <= maxLag; lag++) {
+    const n = p.length, ac = new Float64Array(maxLag + 2);
+    for (let lag = 0; lag < ac.length; lag++) {
       let s = 0;
       for (let i = 0; i + lag < n; i++) s += p[i] * p[i + lag];
       ac[lag] = s / (n - lag);
     }
     const a0 = ac[0] || 1;
-    for (let lag = 0; lag <= maxLag; lag++) ac[lag] /= a0;
+    for (let lag = 0; lag < ac.length; lag++) ac[lag] /= a0;
     return ac;
   }
 
-  // Position d'un pic affinée par interpolation parabolique.
-  function refine(ac, i) {
-    if (i <= 0 || i >= ac.length - 1) return i;
-    const a = ac[i - 1], b = ac[i], c = ac[i + 1];
-    const d = a - 2 * b + c;
-    return d === 0 ? i : i + 0.5 * (a - c) / d;
+  // Score moyen de l'autocorrélation aux multiples de P (interpolation linéaire).
+  function comb(ac, period) {
+    const k = Math.min(12, Math.floor((ac.length - 2) / period));
+    if (k < 3) return -1;
+    let s = 0;
+    for (let i = 1; i <= k; i++) {
+      const x = i * period, j = Math.floor(x), f = x - j;
+      s += ac[j] * (1 - f) + ac[j + 1] * f;
+    }
+    return s / k;
   }
 
-  function localPeak(ac, around, radius) {
-    let best = -1, bestV = -Infinity;
-    for (let i = Math.max(1, Math.floor(around - radius)); i <= Math.min(ac.length - 2, Math.ceil(around + radius)); i++) {
-      if (ac[i] > bestV) { bestV = ac[i]; best = i; }
-    }
-    return best;
-  }
-
-  function findPeriod(profile, minLag) {
-    const n = profile.length;
-    const maxLag = Math.min(Math.floor(n / 3), 600);
-    if (maxLag <= minLag + 2) return null;
-    const p = detrend(profile, 15);
-    const ac = autocorr(p, maxLag);
-
-    const peaks = [];
-    for (let i = minLag; i < maxLag; i++) {
-      if (ac[i] > ac[i - 1] && ac[i] >= ac[i + 1] && ac[i] > 0) peaks.push(i);
-    }
-    if (!peaks.length) return null;
-    const best = Math.max(...peaks.map((i) => ac[i]));
-    // La plus petite période dont le pic est presque aussi fort que le meilleur
-    // (évite de prendre un multiple de la vraie taille de case).
-    const first = peaks.find((i) => ac[i] >= 0.75 * best);
-    let period = refine(ac, first);
-
-    // Affinage : les pics aux multiples de la période donnent plus de précision.
-    let weighted = period, weights = 1;
-    for (let k = 2; k * period < maxLag - 2; k++) {
-      const i = localPeak(ac, k * period, Math.max(2, period * 0.1));
-      if (i > 0 && ac[i] > 0.5 * ac[first]) {
-        // Le pic k-ième est à k × période : Σ positions / Σ k estime la période.
-        weighted += refine(ac, i);
-        weights += k;
-      }
-    }
-    period = weighted / weights;
-    return { period, confidence: ac[first], profile: p };
-  }
-
-  // Phase de la grille : décalage qui aligne le mieux un peigne de période P sur les pics.
   function findPhase(profile, period) {
     let bestPhase = 0, bestScore = -Infinity;
     for (let phase = 0; phase < period; phase += 0.25) {
@@ -132,21 +105,41 @@
 
   function detectGrid(img) {
     const g = grayscale(img);
-    const { cols, rows } = profiles(g);
-    const px = findPeriod(cols, 6);
-    const py = findPeriod(rows, 6);
-    if (!px || !py) return null;
+    const { cols, rows } = lineProfiles(g);
+    const dx = detrend(cols, 15), dy = detrend(rows, 15);
+    const ax = autocorr(dx, Math.min(Math.floor(g.w / 2), 600));
+    const ay = autocorr(dy, Math.min(Math.floor(g.h / 2), 600));
+    const score = (p) => (comb(ax, p) + comb(ay, p)) / 2;
 
-    const confidence = Math.min(px.confidence, py.confidence);
-    const ratio = (px.period / g.scaleX) / (py.period / g.scaleY);
-    const enoughCells = g.w / px.period >= 3 && g.h / py.period >= 3;
-    if (confidence < MIN_CONFIDENCE || ratio < 0.9 || ratio > 1.1 || !enoughCells) return null;
+    const maxCell = Math.min(g.w, g.h) / 4;
+    if (maxCell <= MIN_CELL) return null;
 
+    let best = MIN_CELL, bestScore = -Infinity;
+    for (let p = MIN_CELL; p < maxCell; p += 0.05) {
+      const s = score(p);
+      if (s > bestScore) { bestScore = s; best = p; }
+    }
+    // Une vraie case donne un score proche à ses multiples : on garde la plus petite.
+    let period = best;
+    for (let k = 2; k <= 8 && best / k >= MIN_CELL; k++) {
+      if (score(best / k) >= 0.7 * bestScore) period = best / k;
+    }
+    // Affinage au centième de pixel.
+    let refined = period, refinedScore = score(period);
+    for (let p = period - 0.5; p <= period + 0.5; p += 0.01) {
+      const s = score(p);
+      if (s > refinedScore) { refinedScore = s; refined = p; }
+    }
+
+    const confidence = Math.min(comb(ax, refined), comb(ay, refined));
+    if (!(confidence >= MIN_CONFIDENCE)) return null;
+
+    const cell = refined / g.scale;
     return {
-      cell_w: px.period / g.scaleX,
-      cell_h: py.period / g.scaleY,
-      offset_x: findPhase(px.profile, px.period) / g.scaleX,
-      offset_y: findPhase(py.profile, py.period) / g.scaleY,
+      cell_w: cell,
+      cell_h: cell,
+      offset_x: findPhase(dx, refined) / g.scale,
+      offset_y: findPhase(dy, refined) / g.scale,
       confidence: confidence,
     };
   }
@@ -160,6 +153,624 @@
   }
 
   // ---------------------------------------------------------------------------
+  // Textes et numéros : détection (OCR) puis effacement
+  // ---------------------------------------------------------------------------
+
+  const absolute = (path) => new URL(path, window.location.origin).href;
+
+  let tesseractLoading = null;
+  function loadTesseract() {
+    if (window.Tesseract) return Promise.resolve(window.Tesseract);
+    tesseractLoading =
+      tesseractLoading ||
+      new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = "/tesseract/tesseract.min.js";
+        script.onload = () => resolve(window.Tesseract);
+        script.onerror = () => reject(new Error("tesseract.min.js introuvable"));
+        document.head.appendChild(script);
+      });
+    return tesseractLoading;
+  }
+
+  function collectWords(data) {
+    const words = [];
+    for (const block of data.blocks || [])
+      for (const para of block.paragraphs || [])
+        for (const line of para.lines || [])
+          for (const word of line.words || []) words.push(word);
+    return words;
+  }
+
+  // Garde les mots plausibles : surtout des lettres/chiffres, taille raisonnable.
+  function keepWord(word, scale, imgH) {
+    const text = (word.text || "").trim();
+    const alnum = (text.match(/[0-9A-Za-zÀ-ÿ]/g) || []).length;
+    if (!alnum || alnum / text.length < 0.6) return false;
+    const h = (word.bbox.y1 - word.bbox.y0) / scale;
+    if (h < 5 || h > imgH * 0.2) return false;
+    const numeric = /^[0-9]{1,3}$/.test(text);
+    if (numeric) return word.confidence >= 75;
+    return alnum >= 2 && word.confidence >= 55;
+  }
+
+  function wordZone(word, scale) {
+    const b = word.bbox;
+    let x = b.x0 / scale, y = b.y0 / scale, w = (b.x1 - b.x0) / scale, h = (b.y1 - b.y0) / scale;
+    const text = word.text.trim();
+    if (/^[0-9]{1,3}$/.test(text)) {
+      // Numéro de salle : souvent dans un disque ; on efface un carré qui l'englobe.
+      const side = Math.max(w, h) * 2.3;
+      return { x: x + w / 2 - side / 2, y: y + h / 2 - side / 2, w: side, h: side, text };
+    }
+    const pad = Math.max(2, h * 0.2);
+    return { x: x - pad, y: y - pad, w: w + 2 * pad, h: h + 2 * pad, text };
+  }
+
+  // Fusionne les zones qui se touchent (lettres d'un même titre…).
+  function mergeZones(zones) {
+    const out = zones.slice();
+    let merged = true;
+    while (merged) {
+      merged = false;
+      outer: for (let i = 0; i < out.length; i++) {
+        for (let j = i + 1; j < out.length; j++) {
+          const a = out[i], b = out[j];
+          const m = Math.min(a.h, b.h) * 0.3;
+          if (a.x - m < b.x + b.w && b.x - m < a.x + a.w && a.y - m < b.y + b.h && b.y - m < a.y + a.h) {
+            const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
+            out[i] = {
+              x, y,
+              w: Math.max(a.x + a.w, b.x + b.w) - x,
+              h: Math.max(a.y + a.h, b.y + b.h) - y,
+              text: [a.text, b.text].filter(Boolean).join(" "),
+            };
+            out.splice(j, 1);
+            merged = true;
+            break outer;
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  // Pastilles numérotées (disque clair, contour sombre, chiffres à l'intérieur) :
+  // trop petites pour l'OCR, on les repère par leur forme. Plusieurs seuils de
+  // clarté sont essayés, puis les détections qui se recouvrent sont fusionnées.
+  function detectMarkers(img) {
+    const W = img.naturalWidth, H = img.naturalHeight;
+    const canvas = document.createElement("canvas");
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0);
+    const d = ctx.getImageData(0, 0, W, H).data;
+    const gray = new Float32Array(W * H);
+    const pale = new Uint8Array(W * H);
+    for (let i = 0, j = 0; i < gray.length; i++, j += 4) {
+      gray[i] = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
+      pale[i] = Math.max(d[j], d[j + 1], d[j + 2]) - Math.min(d[j], d[j + 1], d[j + 2]) < 60 ? 1 : 0;
+    }
+    const minD = 8, maxD = Math.max(80, Math.min(W, H) * 0.05);
+    const found = [];
+    const label = new Int32Array(W * H);
+    const stack = new Int32Array(W * H);
+
+    for (const thr of [185, 205, 225]) {
+      label.fill(0);
+      let current = 0;
+      for (let start = 0; start < W * H; start++) {
+        if (label[start] || !pale[start] || gray[start] <= thr) continue;
+        current++;
+        let top = 0, area = 0;
+        let x0 = W, x1 = 0, y0 = H, y1 = 0;
+        stack[top++] = start;
+        label[start] = current;
+        while (top) {
+          const i = stack[--top];
+          const x = i % W, y = (i / W) | 0;
+          area++;
+          if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+          const next = [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, y > 0 ? i - W : -1, y < H - 1 ? i + W : -1];
+          for (const n of next) {
+            if (n >= 0 && !label[n] && pale[n] && gray[n] > thr) { label[n] = current; stack[top++] = n; }
+          }
+        }
+        const w = x1 - x0 + 1, h = y1 - y0 + 1;
+        if (w < minD || h < minD || w > maxD || h > maxD) continue;
+        const ratio = w / h, fill = area / (w * h);
+        if (ratio < 0.8 || ratio > 1.25 || fill < 0.4 || fill > 0.82) continue;
+
+        const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, r = (w + h) / 4;
+        // Clarté du disque (75e centile) et anneau extérieur nettement plus sombre.
+        const disc = [];
+        for (let y = Math.round(cy - r * 0.8); y <= cy + r * 0.8; y++)
+          for (let x = Math.round(cx - r * 0.8); x <= cx + r * 0.8; x++) disc.push(gray[y * W + x]);
+        disc.sort((a, b) => a - b);
+        const discLevel = disc[Math.floor(disc.length * 0.75)];
+        let dark = 0;
+        for (let k = 0; k < 48; k++) {
+          const a = (2 * Math.PI * k) / 48;
+          const x = Math.min(W - 1, Math.max(0, Math.round(cx + (r + 1.5) * Math.cos(a))));
+          const y = Math.min(H - 1, Math.max(0, Math.round(cy + (r + 1.5) * Math.sin(a))));
+          if (gray[y * W + x] < discLevel - 70) dark++;
+        }
+        // Encre (chiffres) au centre.
+        let ink = 0, total = 0;
+        for (let y = Math.round(cy - r * 0.5); y <= cy + r * 0.5; y++)
+          for (let x = Math.round(cx - r * 0.5); x <= cx + r * 0.5; x++) { total++; if (gray[y * W + x] < 120) ink++; }
+        if (dark / 48 >= 0.6 && ink / total > 0.05) found.push({ x: x0, y: y0, w, h });
+      }
+    }
+
+    // Fusion des recouvrements, puis carré englobant l'anneau.
+    const merged = [];
+    for (const f of found.sort((a, b) => b.w * b.h - a.w * a.h)) {
+      const m = merged.find((m) => f.x < m.x + m.w && m.x < f.x + f.w && f.y < m.y + m.h && m.y < f.y + f.h);
+      if (m) {
+        const nx = Math.min(m.x, f.x), ny = Math.min(m.y, f.y);
+        m.w = Math.max(m.x + m.w, f.x + f.w) - nx; m.h = Math.max(m.y + m.h, f.y + f.h) - ny; m.x = nx; m.y = ny;
+      } else merged.push({ ...f });
+    }
+    return merged.map((m) => {
+      const side = Math.max(m.w, m.h) + 6;
+      return { x: m.x + m.w / 2 - side / 2, y: m.y + m.h / 2 - side / 2, w: side, h: side, text: "n°" };
+    });
+  }
+
+  async function detectText(img) {
+    const Tesseract = await loadTesseract();
+    const W = img.naturalWidth, H = img.naturalHeight;
+    // Agrandir les petites images : les numéros de salles font souvent < 15 px.
+    const scale = Math.min(3, Math.max(1, 2400 / Math.max(W, H)));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(W * scale);
+    canvas.height = Math.round(H * scale);
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+    const worker = await Tesseract.createWorker("eng", 1, {
+      workerPath: absolute("/tesseract/worker.min.js"),
+      corePath: absolute("/tesseract/core"),
+      langPath: absolute("/tesseract/lang"),
+      gzip: true,
+    });
+    try {
+      // Mode « texte épars » : adapté aux étiquettes dispersées sur une carte.
+      await worker.setParameters({ tessedit_pageseg_mode: "11" });
+      const { data } = await worker.recognize(canvas, {}, { blocks: true });
+      const markers = detectMarkers(img);
+      const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+      const words = collectWords(data)
+        .filter((w) => keepWord(w, scale, H))
+        .map((w) => wordZone(w, scale))
+        // Un numéro lu par l'OCR dans une pastille : la pastille suffit.
+        .filter((z) => !(/^[0-9]{1,3}$/.test(z.text) && markers.some((m) => overlaps(m, z))));
+      return mergeZones(words.concat(markers).map((z) => clampZone(z, W, H)));
+    } finally {
+      await worker.terminate();
+    }
+  }
+
+  function clampZone(z, W, H) {
+    const x = Math.max(0, z.x), y = Math.max(0, z.y);
+    return { ...z, x, y, w: Math.min(W, z.x + z.w) - x, h: Math.min(H, z.y + z.h) - y };
+  }
+
+  // Remplit les zones masquées. Avec une grille calibrée, chaque pixel reprend
+  // les pixels situés à 1 ou 2 cases de distance (gauche, droite, haut,
+  // bas) hors des zones : lignes de grille et texture des dalles restent
+  // continues. Le reste est complété par diffusion depuis les bords.
+  function inpaint(imageData, zones, cellW, cellH) {
+    const { width: W, height: H, data } = imageData;
+    const mask = new Uint8Array(W * H);
+    for (const z of zones) {
+      const x0 = Math.max(0, Math.floor(z.x)), y0 = Math.max(0, Math.floor(z.y));
+      const x1 = Math.min(W, Math.ceil(z.x + z.w)), y1 = Math.min(H, Math.ceil(z.y + z.h));
+      for (let y = y0; y < y1; y++) mask.fill(1, y * W + x0, y * W + x1);
+    }
+    const known = new Uint8Array(W * H);
+    for (let i = 0; i < known.length; i++) known[i] = mask[i] ? 0 : 1;
+    // Sources : hors des zones élargies de 3 px (évite les bords anticrénelés du texte).
+    const near = new Uint8Array(mask);
+    for (let pass = 0; pass < 3; pass++) {
+      const prev = near.slice();
+      for (let y = 0; y < H; y++)
+        for (let x = 0; x < W; x++) {
+          const i = y * W + x;
+          if (prev[i]) continue;
+          if ((x > 0 && prev[i - 1]) || (x < W - 1 && prev[i + 1]) || (y > 0 && prev[i - W]) || (y < H - 1 && prev[i + W])) near[i] = 1;
+        }
+    }
+
+    // Couleur de fond autour de chaque zone (anneau extérieur), pour arbitrer
+    // entre des sources qui ne concordent pas (texte non détecté à proximité…).
+    const zoneOf = new Int32Array(W * H).fill(-1);
+    const ringColor = zones.map((z, zi) => {
+      const x0 = Math.max(0, Math.floor(z.x)), y0 = Math.max(0, Math.floor(z.y));
+      const x1 = Math.min(W, Math.ceil(z.x + z.w)), y1 = Math.min(H, Math.ceil(z.y + z.h));
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) zoneOf[y * W + x] = zi;
+      const acc = [0, 0, 0];
+      let n = 0;
+      const take = (x, y) => {
+        if (x < 0 || y < 0 || x >= W || y >= H) return;
+        const j = y * W + x;
+        if (near[j]) return;
+        acc[0] += data[4 * j]; acc[1] += data[4 * j + 1]; acc[2] += data[4 * j + 2]; n++;
+      };
+      for (let x = x0 - 4; x < x1 + 4; x++) { take(x, y0 - 4); take(x, y1 + 3); }
+      for (let y = y0 - 4; y < y1 + 4; y++) { take(x0 - 4, y); take(x1 + 3, y); }
+      return n ? acc.map((v) => v / n) : null;
+    });
+    const lum = (r, g, b) => 0.299 * r + 0.587 * g + 0.114 * b;
+
+    if (cellW > 3 && cellH > 3) {
+      const dirs = [[cellW, 0], [-cellW, 0], [0, cellH], [0, -cellH]];
+      const cands = [];
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const i = y * W + x;
+          if (!mask[i]) continue;
+          cands.length = 0;
+          for (const [dx, dy] of dirs) {
+            for (let k = 1; k <= 2; k++) {
+              const sx = Math.round(x + k * dx), sy = Math.round(y + k * dy);
+              if (sx < 0 || sy < 0 || sx >= W || sy >= H) break;
+              const j = sy * W + sx;
+              if (!near[j]) { cands.push(j); break; }
+            }
+          }
+          if (!cands.length) continue;
+          let rgb;
+          if (cands.length >= 3) {
+            rgb = [0, 1, 2].map((c) => median(cands.map((j) => data[4 * j + c])));
+          } else {
+            const ring = ringColor[zoneOf[i]];
+            let best = cands[0];
+            if (cands.length === 2) {
+              const [a, b] = cands;
+              const la = lum(data[4 * a], data[4 * a + 1], data[4 * a + 2]);
+              const lb = lum(data[4 * b], data[4 * b + 1], data[4 * b + 2]);
+              if (Math.abs(la - lb) > 50 && ring) {
+                const lr = lum(ring[0], ring[1], ring[2]);
+                best = Math.abs(la - lr) <= Math.abs(lb - lr) ? a : b;
+                rgb = [data[4 * best], data[4 * best + 1], data[4 * best + 2]];
+              } else {
+                rgb = [0, 1, 2].map((c) => (data[4 * a + c] + data[4 * b + c]) / 2);
+              }
+            } else {
+              const l = lum(data[4 * best], data[4 * best + 1], data[4 * best + 2]);
+              // Source isolée trop différente du fond : on laisse la diffusion décider.
+              if (ring && Math.abs(l - lum(ring[0], ring[1], ring[2])) > 90) continue;
+              rgb = [data[4 * best], data[4 * best + 1], data[4 * best + 2]];
+            }
+          }
+          data[4 * i] = rgb[0]; data[4 * i + 1] = rgb[1]; data[4 * i + 2] = rgb[2]; data[4 * i + 3] = 255;
+          known[i] = 1;
+        }
+      }
+    }
+
+    // Diffusion « pelure d'oignon » pour les pixels restants.
+    let remaining = true;
+    while (remaining) {
+      remaining = false;
+      const fill = [];
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const i = y * W + x;
+          if (known[i]) continue;
+          let r = 0, g = 0, b = 0, n = 0;
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              const xx = x + dx, yy = y + dy;
+              if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+              const j = yy * W + xx;
+              if (known[j]) { r += data[4 * j]; g += data[4 * j + 1]; b += data[4 * j + 2]; n++; }
+            }
+          }
+          if (n) fill.push(i, r / n, g / n, b / n);
+          else remaining = true;
+        }
+      }
+      if (!fill.length) break;
+      for (let f = 0; f < fill.length; f += 4) {
+        const i = fill[f];
+        data[4 * i] = fill[f + 1]; data[4 * i + 1] = fill[f + 2]; data[4 * i + 2] = fill[f + 3]; data[4 * i + 3] = 255;
+        known[i] = 1;
+      }
+    }
+    return imageData;
+  }
+
+  function median(values) {
+    const v = values.slice().sort((a, b) => a - b);
+    const m = v.length >> 1;
+    return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+  }
+
+  async function eraseZones(img, payload) {
+    const canvas = document.createElement("canvas");
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0);
+    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    inpaint(imageData, payload.zones, payload.cell_w || 0, payload.cell_h || 0);
+    ctx.putImageData(imageData, 0, 0);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!blob) throw new Error("export PNG impossible");
+    return new File([blob], "carte-sans-textes.png", { type: "image/png" });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Cartes D&D : mise en page (taille de police, découpage, pagination)
+  // ---------------------------------------------------------------------------
+
+  // Tailles de police (pt) par format : de la plus confortable à la plus petite.
+  const CARD_FONTS = { mini: [6.5, 5], poker: [7.5, 5.6], tarot: [8.5, 6], a6: [10, 7] };
+  const MM = 96 / 25.4; // px CSS par millimètre
+
+  function stagingArea() {
+    let area = document.getElementById("card-staging");
+    if (!area) {
+      area = document.createElement("div");
+      area.id = "card-staging";
+      area.style.cssText = "position:absolute;left:-10000px;top:0;visibility:hidden;";
+      document.body.appendChild(area);
+    }
+    return area;
+  }
+
+  const overflows = (card) => {
+    const body = card.querySelector(".dc-body");
+    return body.scrollHeight > body.clientHeight + 0.5;
+  };
+
+  function fitFont(card, format) {
+    const [max, min] = CARD_FONTS[format] || CARD_FONTS.poker;
+    for (let size = max; size >= min - 1e-6; size -= 0.25) {
+      card.style.fontSize = size + "pt";
+      if (!overflows(card)) return true;
+    }
+    card.style.fontSize = min + "pt";
+    return false;
+  }
+
+  function newCard(source, wMm, hMm, continued) {
+    const card = source.cloneNode(true);
+    card.removeAttribute("id");
+    card.removeAttribute("data-card-source");
+    card.classList.add("dc-sized");
+    card.style.width = wMm + "mm";
+    card.style.height = hMm + "mm";
+    if (continued) {
+      card.querySelector(".dc-body").replaceChildren();
+      const meta = card.querySelector(".dc-meta");
+      if (meta) meta.remove();
+      card.querySelector(".dc-name").textContent = source.dataset.name + " (suite)";
+    }
+    return card;
+  }
+
+  // Coupe le dernier bloc trop long : les derniers mots passent sur la carte suivante.
+  function splitBlock(card, block, nextBody) {
+    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    let last = null;
+    while (walker.nextNode()) if (walker.currentNode.textContent.trim()) last = walker.currentNode;
+    if (!last) return false;
+    const words = last.textContent.split(/(\s+)/);
+    let lo = 1, hi = words.length, best = 0;
+    const original = last.textContent;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      last.textContent = words.slice(0, mid).join("");
+      if (overflows(card)) hi = mid - 1; else { best = mid; lo = mid + 1; }
+    }
+    if (best === 0 || best >= words.length) { last.textContent = original; return false; }
+    last.textContent = words.slice(0, best).join("").trimEnd() + "…";
+    const rest = document.createElement(block.tagName);
+    rest.className = block.className;
+    rest.setAttribute("data-block", "");
+    rest.textContent = "… " + words.slice(best).join("").trimStart();
+    nextBody.prepend(rest);
+    return true;
+  }
+
+  /** Construit les cartes finales (une ou plusieurs) pour une carte source. */
+  function layoutCard(source, format, wMm, hMm) {
+    const area = stagingArea();
+    const cards = [];
+    let card = newCard(source, wMm, hMm, false);
+    area.appendChild(card);
+
+    for (let guard = 0; guard < 20; guard++) {
+      if (fitFont(card, format)) { cards.push(card); break; }
+      const body = card.querySelector(".dc-body");
+      const next = newCard(source, wMm, hMm, true);
+      area.appendChild(next);
+      const nextBody = next.querySelector(".dc-body");
+      // Déplace des blocs entiers tant que la carte déborde.
+      while (overflows(card) && body.children.length > 1) nextBody.prepend(body.lastElementChild);
+      // Un titre de section ne reste pas seul en bas de carte.
+      while (body.children.length > 1 && body.lastElementChild.hasAttribute("data-keep-next"))
+        nextBody.prepend(body.lastElementChild);
+      if (overflows(card)) splitBlock(card, body.lastElementChild, nextBody);
+      fitFont(card, format);
+      cards.push(card);
+      card = next;
+    }
+    cards.forEach((c, i) => {
+      const page = c.querySelector(".dc-page");
+      if (page) page.textContent = cards.length > 1 ? `${i + 1}/${cards.length}` : "";
+    });
+    return cards;
+  }
+
+  function layoutAll(sources, format, wMm, hMm) {
+    const result = [];
+    for (const source of sources) result.push(...layoutCard(source, format, wMm, hMm));
+    return result;
+  }
+
+  function formatOf(wMm) {
+    return wMm >= 100 ? "a6" : wMm >= 69 ? "tarot" : wMm >= 60 ? "poker" : "mini";
+  }
+
+  // Page d'impression : cartes jointives (une coupe sert à deux cartes), centrées.
+  function paginateCards(root) {
+    const w = parseFloat(root.dataset.width), h = parseFloat(root.dataset.height);
+    const pw = parseFloat(root.dataset.pageWidth) * 25.4, ph = parseFloat(root.dataset.pageHeight) * 25.4;
+    const margin = 6;
+    const cols = Math.max(1, Math.floor((pw - 2 * margin) / w));
+    const rows = Math.max(1, Math.floor((ph - 2 * margin) / h));
+    const group = root.closest("[data-card-group]") || document;
+    const sources = group.querySelectorAll(".card-sources [data-card-source]");
+    const cards = layoutAll(sources, formatOf(w), w, h);
+    const perPage = cols * rows;
+    const withBacks = root.dataset.backs === "true";
+    const makeSheet = (side) => {
+      const sheet = document.createElement("section");
+      sheet.className = `sheet card-sheet card-sheet-${side}`;
+      sheet.style.width = pw + "mm";
+      sheet.style.height = ph + "mm";
+      if (root.dataset.pageName) sheet.style.page = root.dataset.pageName;
+      sheet.style.gridTemplateColumns = `repeat(${cols}, ${w}mm)`;
+      sheet.style.gridAutoRows = h + "mm";
+      return sheet;
+    };
+    const backFor = (card) => {
+      const template = group.querySelector(`.card-sources [data-card-back="${card.dataset.cardId}"]`);
+      if (!template) return null;
+      const back = template.cloneNode(true);
+      back.removeAttribute("id");
+      back.classList.add("dc-sized");
+      back.style.width = w + "mm";
+      back.style.height = h + "mm";
+      return back;
+    };
+    root.replaceChildren();
+    // Export pour un imprimeur : une carte par page, avec fond perdu, puis son dos.
+    if (root.dataset.export === "true") {
+      const bleed = parseFloat(root.dataset.bleed || "0");
+      const single = (el, side) => {
+        const sheet = document.createElement("section");
+        sheet.className = `sheet export-sheet export-${side}`;
+        // Exactement la page demandée (fond perdu compris) : pas de page blanche en trop.
+        sheet.style.width = pw + "mm";
+        sheet.style.height = ph + "mm";
+        sheet.style.padding = bleed + "mm";
+        root.appendChild(sheet);
+        sheet.appendChild(el);
+        // Le fond perdu prend la couleur de fond de la carte.
+        const filled = [el, ...el.querySelectorAll("*")].slice(0, 12).find((n) => {
+          const c = getComputedStyle(n).backgroundColor;
+          return c && c !== "transparent" && !/rgba\(.*,\s*0\)$/.test(c);
+        });
+        if (filled) sheet.style.background = getComputedStyle(filled).backgroundColor;
+        el.style.width = w + "mm";
+        el.style.height = h + "mm";
+      };
+      cards.forEach((card) => {
+        single(card, "front");
+        const b = withBacks ? backFor(card) : null;
+        if (b) single(b, "back");
+      });
+      root.dataset.pages = String(root.children.length);
+      root.dataset.ready = "true";
+      return;
+    }
+    for (let i = 0; i < cards.length; i += perPage) {
+      const front = makeSheet("front");
+      const back = withBacks ? makeSheet("back") : null;
+      cards.slice(i, i + perPage).forEach((card, k) => {
+        const row = Math.floor(k / cols) + 1, col = (k % cols) + 1;
+        card.style.gridRow = row;
+        card.style.gridColumn = col;
+        front.appendChild(card);
+        const b = back && backFor(card);
+        if (b) {
+          // Retournement sur le bord long : les colonnes sont inversées.
+          b.style.gridRow = row;
+          b.style.gridColumn = cols - col + 1;
+          back.appendChild(b);
+        }
+      });
+      root.appendChild(front);
+      if (back) root.appendChild(back);
+    }
+    const summary = document.getElementById("cards-summary");
+    if (summary && !document.querySelector("[data-dungeon-print]"))
+      summary.textContent = `${cards.length} carte(s) · ${Math.ceil(cards.length / perPage) * (withBacks ? 2 : 1)} page(s)${withBacks ? " (rectos et dos)" : ""} · ${cols} × ${rows} par page`;
+    root.dataset.ready = "true";
+  }
+
+  // Photo d'un bloc de statistiques : OCR en français, texte brut renvoyé au serveur.
+  async function readStatBlock(file) {
+    const Tesseract = await loadTesseract();
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(3, Math.max(1, 1800 / bitmap.width));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const worker = await Tesseract.createWorker("fra", 1, {
+      workerPath: absolute("/tesseract/worker.min.js"),
+      corePath: absolute("/tesseract/core"),
+      langPath: absolute("/tesseract/lang"),
+      gzip: true,
+    });
+    try {
+      // Colonne de texte unique aux tailles variables.
+      await worker.setParameters({ tessedit_pageseg_mode: "4", preserve_interword_spaces: "1" });
+      const { data } = await worker.recognize(canvas);
+      return data.text || "";
+    } finally {
+      await worker.terminate();
+    }
+  }
+
+  const CardPreview = {
+    mounted() { this.render(); },
+    updated() { this.render(); },
+    render() {
+      const source = this.el.querySelector("[data-card-source]");
+      const out = this.el.querySelector("#card-preview");
+      if (!source || !out) return;
+      const w = parseFloat(this.el.dataset.width), h = parseFloat(this.el.dataset.height);
+      const cards = layoutCard(source, this.el.dataset.format, w, h);
+      out.replaceChildren(...cards);
+      const count = document.getElementById("card-count");
+      if (count)
+        count.textContent = cards.length > 1
+          ? `Texte long : ${cards.length} cartes à ce format.`
+          : "Tient sur une carte à ce format.";
+    },
+  };
+
+  const StatBlockOCR = {
+    mounted() {
+      const input = this.el.querySelector("input[type=file]");
+      input.addEventListener("change", () => {
+        const file = input.files && input.files[0];
+        if (!file) return;
+        this.pushEvent("ocr_started", {});
+        readStatBlock(file)
+          .then((text) => this.pushEvent("ocr_text", { text }))
+          .catch((err) => {
+            console.error("[Atelier du MJ] lecture de la photo impossible", err);
+            this.pushEvent("ocr_failed", {});
+          })
+          .finally(() => (input.value = ""));
+      });
+    },
+  };
+
+  // ---------------------------------------------------------------------------
   // Hook LiveView : détection automatique + tracé manuel de la case étalon.
   // ---------------------------------------------------------------------------
 
@@ -168,7 +779,10 @@
       this.img = this.el.querySelector("#map-image");
       this.layer = this.el.querySelector("#drag-layer");
       this.handleEvent("detect", () => this.runDetect());
-      if (this.el.dataset.detect === "true") this.runDetect();
+      this.handleEvent("ocr", () => this.runOcr());
+      this.handleEvent("erase", (payload) => this.runErase(payload));
+      const detecting = this.el.dataset.detect === "true" ? this.runDetect() : Promise.resolve();
+      if (this.el.dataset.ocr === "true") detecting.then(() => this.runOcr());
 
       this.el.addEventListener("pointerdown", (e) => this.onDown(e));
       this.el.addEventListener("pointermove", (e) => this.onMove(e));
@@ -177,11 +791,37 @@
     },
 
     updated() {
-      if (this.el.dataset.mode !== "manual") this.clearDrag(true);
+      if (!this.drawing()) this.clearDrag(true);
+    },
+
+    drawing() {
+      return this.el.dataset.mode === "manual" || this.el.dataset.mode === "zones";
+    },
+
+    runOcr() {
+      this.pushEvent("ocr_started", {});
+      return whenLoaded(this.img)
+        .then((img) => detectText(img))
+        .then((zones) => this.pushEvent("ocr_done", { zones }))
+        .catch((err) => {
+          console.error("[Atelier du MJ] OCR impossible", err);
+          this.pushEvent("ocr_failed", { reason: String(err && err.message) });
+        });
+    },
+
+    runErase(payload) {
+      // Image servie avec un paramètre de version : on recharge l'originale exacte.
+      return whenLoaded(this.img)
+        .then((img) => eraseZones(img, payload))
+        .then((file) => this.upload("cleaned", [file]))
+        .catch((err) => {
+          console.error("[Atelier du MJ] effacement impossible", err);
+          this.pushEvent("erase_failed", {});
+        });
     },
 
     runDetect() {
-      whenLoaded(this.img)
+      return whenLoaded(this.img)
         .then(() => new Promise((r) => setTimeout(r, 30)))
         .then(() => {
           let result = null;
@@ -204,7 +844,9 @@
     },
 
     onDown(e) {
-      if (this.el.dataset.mode !== "manual" || e.button !== 0) return;
+      if (!this.drawing() || e.button !== 0) return;
+      // Clic sur une zone existante : on laisse passer (retrait de la zone).
+      if (e.target.closest && e.target.closest(".text-zone")) return;
       e.preventDefault();
       this.el.setPointerCapture(e.pointerId);
       this.start = this.toNatural(e);
@@ -223,7 +865,12 @@
       const end = this.toNatural(e);
       const rect = this.rect(this.start, end);
       this.start = null;
-      this.pushEvent("manual_rect", rect);
+      if (this.el.dataset.mode === "zones") {
+        this.layer.replaceChildren();
+        this.pushEvent("add_zone", rect);
+      } else {
+        this.pushEvent("manual_rect", rect);
+      }
     },
 
     rect(a, b) {
@@ -252,14 +899,22 @@
     },
   };
 
-  window.AtelierMJ = { detectGrid };
+  window.AtelierMJ = { detectGrid, detectText, detectMarkers, inpaint, layoutCard, readStatBlock };
 
   window.addEventListener("DOMContentLoaded", () => {
+    const printRoots = document.querySelectorAll("[data-card-print]");
+    if (printRoots.length) {
+      // Attendre les polices pour mesurer juste.
+      (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => {
+        printRoots.forEach((root) => paginateCards(root));
+        document.body.dataset.cardsReady = "true";
+      });
+    }
     const meta = document.querySelector("meta[name='csrf-token']");
     if (!meta || !window.LiveView) return;
     const liveSocket = new LiveView.LiveSocket("/live", Phoenix.Socket, {
       params: { _csrf_token: meta.getAttribute("content") },
-      hooks: { GridCalibrator },
+      hooks: { GridCalibrator, CardPreview, StatBlockOCR },
     });
     liveSocket.connect();
     window.liveSocket = liveSocket;

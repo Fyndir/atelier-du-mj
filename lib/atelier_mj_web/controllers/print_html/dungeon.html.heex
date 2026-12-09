@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{@page_title}</title>
+    <link rel="stylesheet" href={~p"/css/print.css"} />
+    <link rel="stylesheet" href={~p"/css/cards.css"} />
+    <style>
+      <%= raw(page_rule(@card_page) <> "\n" <> named_page_rules(@sizes)) %>
+    </style>
+    <script defer src={~p"/js/app.js"}>
+    </script>
+  </head>
+  <body class="print-body" data-dungeon-print>
+    <div class="print-toolbar no-print">
+      <a href={~p"/dungeons/#{@dungeon.id}"} class="btn">← {@dungeon.name}</a>
+      <form
+        method="get"
+        action={~p"/print/dungeons/#{@dungeon.id}"}
+        class="print-options"
+        id="dungeon-print-options"
+      >
+        <fieldset>
+          <legend>Étages</legend>
+          <label :for={l <- @dungeon.levels}>
+            <input
+              type="checkbox"
+              name="levels[]"
+              value={l.id}
+              checked={l.id in @selected_levels}
+            />
+            {l.name}
+          </label>
+        </fieldset>
+        <fieldset>
+          <legend>Contenu</legend>
+          <label :for={
+            {key, label} <- [
+              {"maps", "Tuiles"},
+              {"tokens", "Jetons"},
+              {"npcs", "PNJ / monstres"},
+              {"items", "Objets"}
+            ]
+          }>
+            <input type="checkbox" name="parts[]" value={key} checked={key in @parts} /> {label}
+          </label>
+        </fieldset>
+        <select name="format" aria-label="Format des cartes">
+          <option
+            :for={{label, key} <- AtelierMjWeb.CardComponents.format_options()}
+            value={key}
+            selected={key == @format}
+          >
+            {label}
+          </option>
+        </select>
+        <select name="backs" aria-label="Dos des cartes">
+          <option value="1" selected={@backs}>Cartes avec dos</option>
+          <option value="0" selected={!@backs}>Cartes sans dos</option>
+        </select>
+        <button type="submit" class="btn">Mettre à jour</button>
+      </form>
+      <button type="button" class="btn btn-primary" onclick="window.print()">Imprimer</button>
+      <p class="hint">
+        Échelle <strong>100 %</strong>, marges <strong>aucune</strong>. Chaque partie garde son format de papier.
+        <span :if={@backs}>
+          Document prévu pour le <strong>recto verso (bord long)</strong>
+          : des versos blancs sont insérés
+          derrière les tuiles et les pages simples.
+        </span>
+      </p>
+    </div>
+
+    <%= for l <- @levels do %>
+      <section
+        class="sheet level-cover"
+        data-level={l.level.id}
+        style={"width: #{css_in(elem(l.cover_page, 0))}; height: #{css_in(elem(l.cover_page, 1))}; page: #{page_name(l.cover_page)};"}
+      >
+        <p class="cover-dungeon">{@dungeon.name}</p>
+        <h1 class="cover-level">{l.level.name}</h1>
+        <p :if={@dungeon.notes && l == hd(@levels)} class="cover-notes">{@dungeon.notes}</p>
+        <dl class="cover-contents">
+          <dt :if={"maps" in @parts}>Carte</dt>
+          <dd :if={"maps" in @parts}>
+            {if l.map, do: l.map.name, else: "—"}
+            <span :if={l.plan}>
+              · {length(l.plan.tiles)} tuile(s) ({l.plan.cols} × {l.plan.rows})
+            </span>
+            <em :if={l.map_issue} class="cover-warning">· {l.map_issue}</em>
+          </dd>
+          <dt :if={"tokens" in @parts}>Jetons</dt>
+          <dd :if={"tokens" in @parts}>
+            {if l.arrangement,
+              do:
+                "#{l.arrangement.pages |> Enum.map(&length(&1.front)) |> Enum.sum()} jeton(s), #{length(l.arrangement.pages)} planche(s)",
+              else: "—"}
+          </dd>
+          <dt :if={"npcs" in @parts}>PNJ et monstres</dt>
+          <dd :if={"npcs" in @parts}>
+            {if l.npcs == [], do: "—", else: Enum.map_join(l.npcs, ", ", & &1.name)}
+          </dd>
+          <dt :if={"items" in @parts}>Objets magiques</dt>
+          <dd :if={"items" in @parts}>
+            {if l.items == [], do: "—", else: Enum.map_join(l.items, ", ", & &1.name)}
+          </dd>
+        </dl>
+      </section>
+      <.blank_page :if={@backs} page={l.cover_page} />
+
+      <.map_tiles :if={l.plan} map={l.map} plan={l.plan} duplex={@backs} />
+      <.token_pages :if={l.arrangement} arrangement={l.arrangement} duplex={@backs} />
+      <.card_group
+        :if={l.cards != []}
+        cards={l.cards}
+        fmt={@fmt}
+        backs={@backs}
+        page={@card_page}
+      />
+    <% end %>
+
+    <%= if @events != [] do %>
+      <section
+        class="sheet level-cover"
+        data-events-cover
+        style={"width: #{css_in(elem(@card_page, 0))}; height: #{css_in(elem(@card_page, 1))}; page: #{page_name(@card_page)};"}
+      >
+        <p class="cover-dungeon">{@dungeon.name}</p>
+        <h1 class="cover-level">Événements</h1>
+        <p>
+          Carte récapitulative du MJ (format mini) puis {length(@events)} carte(s) événement numérotée(s).
+        </p>
+      </section>
+      <.blank_page :if={@backs} page={@card_page} />
+      <.card_group cards={[@gm_card]} fmt={@mini} backs={@backs} page={@card_page} />
+      <.card_group cards={@event_cards} fmt={@fmt} backs={@backs} page={@card_page} />
+    <% end %>
+
+    <p :if={@levels == [] and @events == []} class="no-print empty-print">
+      Aucun étage sélectionné.
+    </p>
+  </body>
+</html>

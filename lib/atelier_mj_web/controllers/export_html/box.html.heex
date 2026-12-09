@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <title>Export — boîte</title>
+    <style>
+      <%= raw(page_rule(@page_in)) %>
+      html, body { margin: 0; padding: 0; }
+      .box-top { position: relative; overflow: hidden;
+        width: <%= inch(elem(@page_in, 0)) %>; height: <%= inch(elem(@page_in, 1)) %>;
+        background: radial-gradient(circle at 50% 35%, #5b3a1e 0%, #2b1a0e 70%, #160d07 100%);
+        color: #f3e6c8; font-family: Georgia, "Times New Roman", serif; }
+      .box-top img { position: absolute; inset: 0; width: 100%; height: 100%; }
+      /* Couverture entière, sur un fond flouté de la même image (formats différents). */
+      .box-top img.bg { object-fit: cover; filter: blur(0.3in) brightness(0.7); transform: scale(1.15); }
+      .box-top img.fg { object-fit: contain; }
+      .box-title { position: absolute; left: 0; right: 0; bottom: 0.6in; padding: 0.35in 0.6in;
+        background: linear-gradient(transparent, rgba(10, 6, 3, 0.85) 30%);
+        text-align: center; font-size: 0.55in; font-weight: bold; letter-spacing: 0.02em;
+        text-shadow: 0 0.03in 0.06in #000; }
+      .box-sub { display: block; font-size: 0.22in; font-weight: normal; margin-top: 0.12in; opacity: 0.85; }
+      .box-emblem { position: absolute; left: 50%; top: 32%; transform: translate(-50%, -50%);
+        width: 3.2in; height: 3.2in; border: 0.08in solid #c9a35a; border-radius: 50%;
+        display: flex; align-items: center; justify-content: center; font-size: 1.6in; color: #c9a35a; }
+    </style>
+  </head>
+  <body>
+    <section class="box-top">
+      <img :if={@cover} class="bg" src={@cover} alt="" />
+      <img :if={@cover} class="fg" src={@cover} alt="" />
+      <div :if={!@cover} class="box-emblem">⚔</div>
+      <div :if={!@cover} class="box-title">
+        {@order.name}<span class="box-sub">L'Atelier du MJ</span>
+      </div>
+    </section>
+  </body>
+</html>

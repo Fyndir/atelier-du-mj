@@ -9,3 +9,5 @@ priv/uploads
 e2e
 *.ez
 erl_crash.dump
+assets/node_modules
+priv/static/tesseract

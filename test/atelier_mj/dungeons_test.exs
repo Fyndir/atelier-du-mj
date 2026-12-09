@@ -1,0 +1,123 @@
+defmodule AtelierMj.DungeonsTest do
+  use AtelierMj.DataCase, async: true
+
+  alias AtelierMj.{Cards, Dungeons, Tokens}
+
+  setup do
+    %{user: user_fixture(), other: user_fixture()}
+  end
+
+  test "création avec N étages, chacun avec sa planche", %{user: user, other: other} do
+    {:ok, d} = Dungeons.create_dungeon(user, %{"name" => "Crypte", "levels" => "3"})
+    assert Enum.map(d.levels, & &1.name) == ["Étage 1", "Étage 2", "Étage 3"]
+    assert Enum.all?(d.levels, &is_integer(&1.sheet_id))
+    assert Tokens.get_sheet(user, hd(d.levels).sheet_id).name == "Crypte — Étage 1"
+
+    refute Dungeons.get_dungeon(other, d.id)
+    assert {:error, _} = Dungeons.create_dungeon(user, %{"name" => "", "levels" => "2"})
+  end
+
+  test "étages : ajout, déplacement, suppression avec renumérotation", %{user: user} do
+    {:ok, d} = Dungeons.create_dungeon(user, %{"name" => "Tour", "levels" => "2"})
+    {:ok, _} = Dungeons.add_level(user, d)
+    d = Dungeons.get_dungeon(user, d.id)
+    [l1, l2, l3] = d.levels
+
+    {:ok, _} = Dungeons.rename_level(l3, "Toit")
+    {:ok, _} = Dungeons.move_level(Dungeons.get_level(user, d.id, l3.id), -1)
+
+    assert Enum.map(Dungeons.get_dungeon(user, d.id).levels, & &1.name) == [
+             "Étage 1",
+             "Toit",
+             "Étage 2"
+           ]
+
+    {:ok, _} = Dungeons.delete_level(user, Dungeons.get_level(user, d.id, l1.id))
+    levels = Dungeons.get_dungeon(user, d.id).levels
+    assert Enum.map(levels, & &1.position) == [1, 2]
+    refute Tokens.get_sheet(user, l1.sheet_id)
+    assert l2.id in Enum.map(levels, & &1.id)
+  end
+
+  test "contenu d'un étage : carte, PNJ, objets, jeton depuis une fiche", %{
+    user: user,
+    other: other
+  } do
+    {:ok, d} = Dungeons.create_dungeon(user, %{"name" => "Mine", "levels" => "1"})
+    [level] = d.levels
+    map = map_fixture(user)
+    foreign_map = map_fixture(other)
+
+    {:ok, level} = Dungeons.set_map(user, level, map.id)
+    assert level.map_id == map.id
+    assert {:error, :not_found} = Dungeons.set_map(user, level, foreign_map.id)
+
+    {:ok, ogre} =
+      Cards.create_card(user, %{
+        kind: "monster",
+        name: "Ogre des mines",
+        data: %{"meta" => "Géant de taille G, Chaotique mauvais"}
+      })
+
+    {:ok, ring} = Cards.create_card(user, %{kind: "item", name: "Anneau de lumière", data: %{}})
+    {:ok, theirs} = Cards.create_card(other, %{kind: "npc", name: "Espion", data: %{}})
+
+    {:ok, level} = Dungeons.add_card(user, level, ogre.id, :npc)
+    # Une seule carte par fiche.
+    {:ok, level} = Dungeons.add_card(user, level, ogre.id, :npc)
+    {:ok, level} = Dungeons.add_card(user, level, ring.id, :item)
+    assert {:error, :not_found} = Dungeons.add_card(user, level, theirs.id, :npc)
+    assert Enum.map(Dungeons.level_cards(user, level, :npc), & &1.name) == ["Ogre des mines"]
+    assert Enum.map(Dungeons.level_cards(user, level, :item), & &1.name) == ["Anneau de lumière"]
+
+    # Jeton généré : initiales, taille G = 2 po ; un 2e ajout augmente la quantité.
+    {:ok, _} = Dungeons.add_token_from_card(user, level, ogre.id)
+    {:ok, sheet} = Dungeons.add_token_from_card(user, level, ogre.id)
+    assert [%{quantity: 2, token_id: token_id}] = sheet.items
+    token = Tokens.get_token(user, token_id)
+    assert token.width_in == 2.0
+    assert token.shape == "circle"
+    assert token.content_type == "image/svg+xml"
+    assert {:ok, path} = AtelierMj.Storage.absolute_path(token.image_path)
+    assert File.read!(path) =~ ">OM</text>"
+
+    {:ok, level} = Dungeons.remove_card(user, level, ogre.id, :npc)
+    assert level.card_ids == []
+  end
+
+  test "taille du jeton d'après la fiche" do
+    assert Tokens.size_from_meta("Dragon de taille Gig, Chaotique mauvais") == 4.0
+    assert Tokens.size_from_meta("Bête de taille TG, Sans alignement") == 3.0
+    assert Tokens.size_from_meta("Humanoïde de taille M ou P, Neutre") == 1.0
+  end
+
+  test "jeton depuis une fiche illustrée : l'illustration est reprise", %{user: user} do
+    {:ok, card} = Cards.create_card(user, %{kind: "npc", name: "Garde", data: %{}})
+    {:ok, card} = Cards.set_image(card, tmp_png(AtelierMj.TestPNG.solid(30, 30)))
+    {:ok, token} = Tokens.create_token_from_card(user, card)
+    assert token.content_type == "image/png"
+    refute token.image_path == card.image_path
+  end
+
+  test "événements numérotés, renumérotés à la suppression", %{user: user} do
+    {:ok, d} = Dungeons.create_dungeon(user, %{"name" => "Crypte", "levels" => "2"})
+    {:ok, e1} = Dungeons.add_event(d, %{"title" => "Éboulement"})
+    {:ok, e2} = Dungeons.add_event(d)
+
+    {:ok, e3} =
+      Dungeons.add_event(d, %{
+        "title" => "Le gardien s'éveille",
+        "trigger" => "Quand on ouvre le sarcophage"
+      })
+
+    assert {e1.number, e2.number, e3.number} == {1, 2, 3}
+    assert e2.title == "Événement 2"
+
+    {:ok, e3} = Dungeons.update_event(e3, %{"number" => "99", "level_id" => hd(d.levels).id})
+    assert e3.number == 3
+    {:ok, _} = Dungeons.delete_event(e2)
+
+    assert Enum.map(Dungeons.list_events(d), &{&1.number, &1.title}) ==
+             [{1, "Éboulement"}, {2, "Le gardien s'éveille"}]
+  end
+end

@@ -1,0 +1,161 @@
+defmodule AtelierMj.CampaignImportTest do
+  use AtelierMj.DataCase, async: true
+
+  alias AtelierMj.{Campaigns, Cards, Dungeons, Tokens}
+  alias AtelierMj.Campaigns.{Analyzer, PdfExtractor}
+
+  @pdf Path.expand("../fixtures/campagne-test.pdf", __DIR__)
+
+  @moduletag :poppler
+
+  test "analyse du livre de test : donjons, niveaux, plans, créatures, fiches, objets" do
+    {:ok, lines} = PdfExtractor.lines(@pdf)
+    dir = Path.join(System.tmp_dir!(), "pdfimg-#{System.unique_integer([:positive])}")
+    {:ok, images} = PdfExtractor.images(@pdf, dir)
+    a = Analyzer.analyze(lines, images)
+
+    assert a["title"] == "La Lanterne des Brumes"
+    assert [crypt, tower] = a["dungeons"]
+    assert crypt["name"] == "La Crypte des Tisserands"
+
+    assert [
+             %{
+               "map" => "img-003-000",
+               "locations" => ["C1. Entrée", "C2. Ossuaire", "C3. Salle des métiers"]
+             }
+           ] =
+             crypt["levels"]
+
+    creatures = Map.new(hd(crypt["levels"])["creatures"], &{&1["name"], &1})
+    assert creatures["squelette"]["count"] == 4
+    assert creatures["nuée de rats"]["count"] == 2
+    assert creatures["Tisserande spectrale"]["statblock"]
+
+    assert Enum.map(tower["levels"], & &1["name"]) == ["Rez-de-chaussée", "Étage"]
+    assert Enum.map(tower["levels"], & &1["map"]) == ["img-005-002", nil]
+    [ground, upper] = tower["levels"]
+    gobelours = Enum.find(ground["creatures"], &(&1["name"] == "gobelours des brumes"))
+    assert gobelours["count"] == 2
+    # Bloc de stats de l'annexe rattaché à la créature citée.
+    assert gobelours["statblock"]
+    assert [%{"name" => "krakoulibou", "statblock" => nil}] = upper["creatures"]
+
+    names = Enum.map(a["statblocks"], &{&1["name"], &1["kind"]})
+
+    assert names == [
+             {"Odile Varenne", "npc"},
+             {"Tisserande spectrale", "monster"},
+             {"Gobelours des brumes", "monster"}
+           ]
+
+    tisserande = Enum.at(a["statblocks"], 1)
+    assert tisserande["image"] == "img-004-001"
+
+    assert Enum.map(a["items"], & &1["name"]) == [
+             "Lanterne des brumes",
+             "Fuseau d'argent",
+             "Anneau des corbeaux"
+           ]
+
+    assert a["loose"] == %{"statblocks" => ["sb1"], "items" => ["it1"]}
+  end
+
+  test "import complet : analyse puis génération de la campagne" do
+    user = user_fixture()
+    {:ok, import} = Campaigns.create_import(user, @pdf, "campagne-test.pdf")
+    import = Campaigns.get_import(user, import.id)
+    assert import.status == "ready"
+    assert length(import.analysis["dungeons"]) == 2
+
+    {:ok, _} =
+      Campaigns.generate(user, import, %{
+        "name" => "Brumes",
+        "dungeons" => ["d1", "d2"],
+        "loose" => true
+      })
+
+    import = Campaigns.get_import(user, import.id)
+    assert import.status == "generated"
+
+    campaign = Campaigns.get_campaign(user, import.campaign_id)
+    assert campaign.name == "Brumes"
+    # Couverture du livre gardée pour la boîte (bande du filigrane retirée).
+    assert {:ok, cover} = AtelierMj.Storage.absolute_path(campaign.cover_path)
+    assert {:ok, %{height: h}} = AtelierMj.ImageInfo.read(cover)
+    assert h < 1169
+
+    assert Enum.map(campaign.dungeons, & &1.name) == [
+             "La Crypte des Tisserands",
+             "La Tour Effondrée"
+           ]
+
+    # Fiches hors donjon : Odile (PNJ) et la Lanterne (objet).
+    assert campaign |> then(&Campaigns.campaign_cards(user, &1)) |> Enum.map(&{&1.name, &1.kind}) ==
+             [{"Odile Varenne", "npc"}, {"Lanterne des brumes", "item"}]
+
+    [crypt, tower] = Enum.map(campaign.dungeons, &Dungeons.get_dungeon(user, &1.id))
+    [crypt_level] = crypt.levels
+    assert crypt_level.name == "Lieux de la crypte"
+    assert crypt_level.map.width_px == 1200
+
+    npcs = Dungeons.level_cards(user, crypt_level, :npc)
+
+    assert Enum.map(npcs, & &1.name) |> Enum.sort() == [
+             "Nuée de rats",
+             "Squelette",
+             "Tisserande spectrale"
+           ]
+
+    tisserande = Enum.find(npcs, &(&1.name == "Tisserande spectrale"))
+    assert tisserande.data["ac"] == "13"
+    assert tisserande.image_path
+
+    assert Enum.find(npcs, &(&1.name == "Squelette")).source_url =~
+             "aidedd.org/monster/fr/squelette"
+
+    # Jetons : 4 squelettes, 2 nuées, 1 tisserande.
+    sheet = Tokens.get_sheet(user, crypt_level.sheet_id)
+    quantities = for i <- sheet.items, do: {Tokens.get_token(user, i.token_id).name, i.quantity}
+
+    assert Enum.sort(quantities) == [
+             {"Nuée de rats", 2},
+             {"Squelette", 4},
+             {"Tisserande spectrale", 1}
+           ]
+
+    assert Enum.map(Dungeons.level_cards(user, crypt_level, :item), & &1.name) == [
+             "Fuseau d'argent"
+           ]
+
+    [ground, upper] = tower.levels
+    assert ground.map
+    refute upper.map
+
+    assert Enum.map(Dungeons.level_cards(user, ground, :npc), & &1.name) |> Enum.sort() ==
+             ["Gobelours des brumes", "Ogre"]
+
+    assert Dungeons.level_cards(user, upper, :npc) == []
+
+    # Créature introuvable : avertissement ; fiches du livre faute de version 2024 : signalées.
+    assert [warning, book] = import.warnings
+    assert warning =~ "krakoulibou"
+    assert warning =~ "La Tour Effondrée — T3. Nid"
+    assert book =~ "Pas de version 2024"
+    assert book =~ "Gobelours des brumes" or book =~ "gobelours des brumes"
+
+    # La fiche du gobelours (annexe) n'est créée qu'une fois.
+    assert user |> Cards.list_cards() |> Enum.count(&(&1.name == "Gobelours des brumes")) == 1
+  end
+
+  test "un fichier qui n'est pas un PDF est refusé" do
+    user = user_fixture()
+    path = Path.join(System.tmp_dir!(), "faux-#{System.unique_integer([:positive])}.pdf")
+    File.write!(path, "pas un pdf")
+    assert {:error, :not_a_pdf} = Campaigns.create_import(user, path, "faux.pdf")
+  end
+
+  test "nom AideDD : slug" do
+    assert Cards.AideDD.slugify("Nuée de rats") == "nuee-de-rats"
+    assert Cards.AideDD.slugify("Bec de hache géant") == "bec-de-hache-geant"
+  end
+end

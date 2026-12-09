@@ -4,6 +4,7 @@
 #
 # - grid-map.png    : carte de donjon avec grille de 70 px (décalée de 23 / 41 px)
 # - no-grid-map.png : illustration sans grille (calibrage manuel)
+# - painted-map.png : grille pâle limitée aux sols, comme une carte illustrée
 # - token-*.png     : visuels de jetons
 
 defmodule Fixture do
@@ -60,6 +61,30 @@ no_grid =
   end)
 
 File.write!(Path.join(dir, "no-grid-map.png"), no_grid)
+
+# Carte « illustrée » : grille pâle (contraste ~12) tracée seulement sur les sols,
+# contours épais et irréguliers, fond texturé. Cases de 24 px, grille décalée de 9 / 5 px.
+{c2, ox2, oy2} = {24, 9, 5}
+caves = [{150, 130, 110}, {400, 200, 140}, {260, 420, 120}, {520, 470, 90}]
+
+dist = fn x, y ->
+  caves |> Enum.map(fn {cx, cy, r} -> :math.sqrt(:math.pow(x - cx, 2) + :math.pow(y - cy, 2)) - r end) |> Enum.min()
+end
+
+painted =
+  Fixture.png(640, 600, fn x, y ->
+    d = dist.(x, y) + 8 * :math.sin(x / 11) * :math.cos(y / 13)
+    on_line = rem(x - ox2 + 100 * c2, c2) == 0 or rem(y - oy2 + 100 * c2, c2) == 0
+
+    cond do
+      d < -4 and on_line -> 160 + Fixture.noise(x, y) / 2
+      d < -4 -> 172 + Fixture.noise(x, y) / 2
+      d < 4 -> 30
+      true -> 95 + 25 * :math.sin(x / 47 + y / 31) + Fixture.noise(x, y)
+    end
+  end)
+
+File.write!(Path.join(dir, "painted-map.png"), painted)
 
 for {name, shade} <- [{"goblin", 90}, {"dragon", 160}] do
   token =

@@ -18,6 +18,14 @@ defmodule AtelierMjWeb.TokenLive.Index do
        preview_ppi: @preview_ppi
      )
      |> load_tokens()
+     |> assign(verso_for: nil)
+     |> allow_upload(:back,
+       accept: ~w(.png .jpg .jpeg .webp .gif),
+       max_entries: 1,
+       auto_upload: true,
+       progress: &handle_back_progress/3,
+       max_file_size: Application.fetch_env!(:atelier_mj, :max_upload_bytes)
+     )
      |> allow_upload(:tokens,
        accept: ~w(.png .jpg .jpeg .webp .gif),
        max_entries: 30,
@@ -86,6 +94,49 @@ defmodule AtelierMjWeb.TokenLive.Index do
       {:ok, _} = Tokens.delete_token(token)
       {:noreply, socket |> put_flash(:info, "Jeton supprimé.") |> load_tokens()}
     end)
+  end
+
+  # --- Verso -------------------------------------------------------------------
+
+  def handle_event("pick_back", %{"id" => id}, socket) do
+    {:noreply, assign(socket, verso_for: String.to_integer(id))}
+  end
+
+  def handle_event("cancel_back", _params, socket) do
+    socket =
+      Enum.reduce(socket.assigns.uploads.back.entries, socket, &cancel_upload(&2, :back, &1.ref))
+
+    {:noreply, assign(socket, verso_for: nil)}
+  end
+
+  def handle_event("validate_back", _params, socket), do: {:noreply, socket}
+
+  def handle_event("remove_back", %{"id" => id}, socket) do
+    with_token(socket, id, fn token ->
+      {:ok, _} = Tokens.remove_back_image(token)
+      {:noreply, socket |> put_flash(:info, "Verso retiré.") |> load_tokens()}
+    end)
+  end
+
+  defp handle_back_progress(:back, entry, socket) do
+    if entry.done? do
+      token = Tokens.get_token(socket.assigns.current_user, socket.assigns.verso_for || 0)
+
+      result =
+        consume_uploaded_entry(socket, entry, fn %{path: path} ->
+          {:ok, if(token, do: Tokens.set_back_image(token, path), else: {:error, :not_found})}
+        end)
+
+      socket =
+        case result do
+          {:ok, _} -> put_flash(socket, :info, "Verso enregistré.")
+          _ -> put_flash(socket, :error, "Image de verso refusée.")
+        end
+
+      {:noreply, socket |> assign(verso_for: nil) |> load_tokens()}
+    else
+      {:noreply, socket}
+    end
   end
 
   defp with_token(socket, id, fun) do
@@ -165,12 +216,57 @@ defmodule AtelierMjWeb.TokenLive.Index do
     <div class="token-grid" id="tokens">
       <article :for={t <- @tokens} class="card token-card" id={"token-#{t.id}"}>
         <div class="token-preview">
-          <img
-            src={~p"/files/tokens/#{t.id}"}
-            alt={t.name}
-            class={"token-#{t.shape}"}
-            style={"width: #{min(t.width_in * @preview_ppi, 192)}px; height: #{min(t.height_in * @preview_ppi, 192)}px;"}
-          />
+          <figure>
+            <img
+              src={token_src(t)}
+              alt={t.name}
+              class={"token-#{t.shape}"}
+              style={"width: #{min(t.width_in * @preview_ppi, 160)}px; height: #{min(t.height_in * @preview_ppi, 160)}px;"}
+            />
+            <figcaption>Recto</figcaption>
+          </figure>
+          <figure :if={t.back_image_path} class="token-back-preview">
+            <img
+              src={token_src(t, :back)}
+              alt={"Verso de #{t.name}"}
+              class={"token-#{t.shape}"}
+              style={"width: #{min(t.width_in * @preview_ppi, 160)}px; height: #{min(t.height_in * @preview_ppi, 160)}px;"}
+            />
+            <figcaption>Verso</figcaption>
+          </figure>
+        </div>
+        <div class="verso-row">
+          <%= if @verso_for == t.id do %>
+            <form id={"back-form-#{t.id}"} phx-change="validate_back" class="verso-form">
+              <label class="dropzone dropzone-small" phx-drop-target={@uploads.back.ref}>
+                <.live_file_input upload={@uploads.back} />
+                <span>Image du verso</span>
+              </label>
+              <p :for={err <- upload_errors(@uploads.back)} class="field-error">
+                {AtelierMjWeb.MapLive.Index.upload_error(err)}
+              </p>
+              <button type="button" class="btn btn-small" phx-click="cancel_back">Annuler</button>
+            </form>
+          <% else %>
+            <button
+              type="button"
+              class="btn btn-small"
+              phx-click="pick_back"
+              phx-value-id={t.id}
+              id={"pick-back-#{t.id}"}
+            >
+              {if t.back_image_path, do: "Changer le verso", else: "Ajouter un verso"}
+            </button>
+            <button
+              :if={t.back_image_path}
+              type="button"
+              class="btn btn-small btn-danger"
+              phx-click="remove_back"
+              phx-value-id={t.id}
+            >
+              Retirer le verso
+            </button>
+          <% end %>
         </div>
         <.form
           for={to_form(Tokens.change_token(t), as: :token)}

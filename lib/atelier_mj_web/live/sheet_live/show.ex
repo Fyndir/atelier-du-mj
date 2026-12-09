@@ -34,19 +34,25 @@ defmodule AtelierMjWeb.SheetLive.Show do
   end
 
   def handle_event("qty", %{"token_id" => tid, "qty" => qty}, socket) do
-    set_qty(socket, tid, parse_int(qty))
+    update_item(socket, tid, %{quantity: parse_int(qty)})
   end
 
   def handle_event("inc", %{"token_id" => tid, "by" => by}, socket) do
-    current = Map.get(socket.assigns.quantities, String.to_integer(tid), 0)
-    set_qty(socket, tid, current + String.to_integer(by))
+    current = socket.assigns.items |> Map.get(String.to_integer(tid), %{quantity: 0})
+    update_item(socket, tid, %{quantity: current.quantity + String.to_integer(by)})
   end
 
-  defp set_qty(socket, tid, qty) do
+  # Bascule recto verso (la case reflète toujours l'état enregistré).
+  def handle_event("double", %{"token_id" => tid}, socket) do
+    current = double?(socket.assigns.items, String.to_integer(tid))
+    update_item(socket, tid, %{double_sided: not current})
+  end
+
+  defp update_item(socket, tid, changes) do
     token_id = String.to_integer(tid)
 
     if Enum.any?(socket.assigns.tokens, &(&1.id == token_id)) do
-      {:ok, sheet} = Tokens.set_quantity(socket.assigns.sheet, token_id, max(qty, 0))
+      {:ok, sheet} = Tokens.set_item(socket.assigns.sheet, token_id, changes)
       {:noreply, assign_sheet(socket, sheet)}
     else
       {:noreply, socket}
@@ -59,7 +65,7 @@ defmodule AtelierMjWeb.SheetLive.Show do
     assign(socket,
       sheet: sheet,
       form: to_form(Tokens.change_sheet(sheet)),
-      quantities: Map.new(sheet.items, &{&1.token_id, &1.quantity}),
+      items: Map.new(sheet.items, &{&1.token_id, &1}),
       arrangement: Tokens.sheet_layout(user, sheet)
     )
   end
@@ -71,6 +77,18 @@ defmodule AtelierMjWeb.SheetLive.Show do
     end
   end
 
+  defp qty(items, id), do: (items[id] && items[id].quantity) || 0
+  defp double?(items, id), do: (items[id] && items[id].double_sided) || false
+  defp total(items), do: items |> Map.values() |> Enum.map(& &1.quantity) |> Enum.sum()
+
+  defp double_count(items),
+    do:
+      items
+      |> Map.values()
+      |> Enum.filter(& &1.double_sided)
+      |> Enum.map(& &1.quantity)
+      |> Enum.sum()
+
   defp px(inches, ppi), do: "#{Float.round(inches * ppi * 1.0, 2)}px"
 
   @impl true
@@ -79,7 +97,8 @@ defmodule AtelierMjWeb.SheetLive.Show do
     <.header>
       {@sheet.name}
       <:subtitle>
-        {length(@arrangement.pages)} page(s) · {Enum.sum(Map.values(@quantities))} jeton(s)
+        {length(@arrangement.pages)} feuille(s) · {total(@items)} jeton(s)
+        <span :if={double_count(@items) > 0}>· dont {double_count(@items)} recto verso</span>
       </:subtitle>
       <:actions>
         <.link navigate={~p"/sheets"} class="btn">← Planches</.link>
@@ -107,20 +126,45 @@ defmodule AtelierMjWeb.SheetLive.Show do
           Ajoutez des jetons à droite pour remplir la planche.
         </p>
         <div class="sheet-previews" id="sheet-preview">
-          <div
-            :for={{page, i} <- Enum.with_index(@arrangement.pages, 1)}
-            class="sheet-preview"
-            style={"width: #{px(elem(@arrangement.page_size, 0), @ppi)}; height: #{px(elem(@arrangement.page_size, 1), @ppi)};"}
-          >
-            <span class="page-num">Page {i}</span>
-            <img
-              :for={p <- page}
-              src={~p"/files/tokens/#{p.token.id}"}
-              alt={p.token.name}
-              class={"token-#{p.token.shape}"}
-              style={"left: #{px(@arrangement.margin + p.x, @ppi)}; top: #{px(@arrangement.margin + p.y, @ppi)}; width: #{px(p.width, @ppi)}; height: #{px(p.height, @ppi)};"}
-            />
-          </div>
+          <%= for {page, i} <- Enum.with_index(@arrangement.pages, 1),
+                  {side, placements} <- [{:front, page.front}, {:back, page.back}],
+                  placements != nil do %>
+            <div
+              class={["sheet-preview", side == :back && "sheet-preview-back"]}
+              data-side={side}
+              style={"width: #{px(elem(@arrangement.page_size, 0), @ppi)}; height: #{px(elem(@arrangement.page_size, 1), @ppi)};"}
+            >
+              <span class="page-num">
+                Feuille {i} · {if side == :back, do: "verso", else: "recto"}
+              </span>
+              <%= for p <- placements do %>
+                <%= if p.kind == :fold do %>
+                  <div
+                    class="preview-fold"
+                    style={"left: #{px(@arrangement.margin + p.x, @ppi)}; top: #{px(@arrangement.margin + p.y, @ppi)}; width: #{px(p.width, @ppi)}; height: #{px(2 * p.height, @ppi)};"}
+                  >
+                    <img
+                      src={token_src(p.token, :front)}
+                      alt={p.token.name}
+                      class={"token-#{p.token.shape}"}
+                    />
+                    <img
+                      src={token_src(p.token, :back)}
+                      alt=""
+                      class={"flipped token-#{p.token.shape}"}
+                    />
+                  </div>
+                <% else %>
+                  <img
+                    src={token_src(p.token, p.side)}
+                    alt={p.token.name}
+                    class={"token-#{p.token.shape}"}
+                    style={"left: #{px(@arrangement.margin + p.x, @ppi)}; top: #{px(@arrangement.margin + p.y, @ppi)}; width: #{px(p.width, @ppi)}; height: #{px(p.height, @ppi)};"}
+                  />
+                <% end %>
+              <% end %>
+            </div>
+          <% end %>
         </div>
       </section>
 
@@ -135,6 +179,12 @@ defmodule AtelierMjWeb.SheetLive.Show do
               type="select"
               label="Orientation"
               options={Paper.orientation_options()}
+            />
+            <.input
+              field={@form[:double_sided_mode]}
+              type="select"
+              label="Jetons recto verso"
+              options={AtelierMj.Tokens.Sheet.double_sided_modes()}
             />
             <div class="field-row">
               <.input
@@ -162,41 +212,62 @@ defmodule AtelierMjWeb.SheetLive.Show do
           <p :if={@tokens == []} class="muted">
             Aucun jeton. <.link navigate={~p"/tokens"}>Importez des images</.link> d'abord.
           </p>
+          <p :if={@tokens != []} class="hint">
+            Indiquez le nombre d'exemplaires de chaque jeton et cochez « Recto verso »
+            pour imprimer aussi son dos (son image de verso, ou à défaut la même image).
+          </p>
           <ul class="qty-list" id="qty-list">
-            <li :for={t <- @tokens} id={"qty-#{t.id}"}>
-              <img src={~p"/files/tokens/#{t.id}"} alt="" class={"thumb token-#{t.shape}"} />
+            <li :for={t <- @tokens} id={"qty-#{t.id}"} class={qty(@items, t.id) > 0 && "selected"}>
+              <img src={token_src(t)} alt="" class={"thumb token-#{t.shape}"} />
               <span class="qty-name">
-                {t.name}<br /><small class="muted">{num(t.width_in)} × {num(t.height_in)} po</small>
+                {t.name}<br />
+                <small class="muted">
+                  {num(t.width_in)} × {num(t.height_in)} po{if t.back_image_path, do: " · verso"}
+                </small>
               </span>
-              <button
-                type="button"
-                class="btn btn-small"
-                phx-click="inc"
-                phx-value-token_id={t.id}
-                phx-value-by="-1"
-              >
-                −
-              </button>
-              <form phx-change="qty" phx-submit="qty" class="qty-form">
-                <input type="hidden" name="token_id" value={t.id} />
-                <input
-                  type="number"
-                  name="qty"
-                  min="0"
-                  max="500"
-                  value={Map.get(@quantities, t.id, 0)}
-                  aria-label={"Quantité #{t.name}"}
-                />
-              </form>
-              <button
-                type="button"
-                class="btn btn-small"
-                phx-click="inc"
-                phx-value-token_id={t.id}
-                phx-value-by="1"
-              >
-                +
-              </button>
+              <div class="qty-controls">
+                <button
+                  type="button"
+                  class="btn btn-small"
+                  phx-click="inc"
+                  phx-value-token_id={t.id}
+                  phx-value-by="-1"
+                  aria-label={"Retirer un #{t.name}"}
+                >
+                  −
+                </button>
+                <form phx-change="qty" phx-submit="qty" class="qty-form">
+                  <input type="hidden" name="token_id" value={t.id} />
+                  <input
+                    type="number"
+                    name="qty"
+                    min="0"
+                    max="500"
+                    value={qty(@items, t.id)}
+                    aria-label={"Quantité #{t.name}"}
+                    phx-debounce="300"
+                  />
+                </form>
+                <button
+                  type="button"
+                  class="btn btn-small"
+                  phx-click="inc"
+                  phx-value-token_id={t.id}
+                  phx-value-by="1"
+                  aria-label={"Ajouter un #{t.name}"}
+                >
+                  +
+                </button>
+                <label class="double-toggle">
+                  <input
+                    type="checkbox"
+                    phx-click="double"
+                    phx-value-token_id={t.id}
+                    value="true"
+                    checked={double?(@items, t.id)}
+                  /> Recto verso
+                </label>
+              </div>
             </li>
           </ul>
         </section>

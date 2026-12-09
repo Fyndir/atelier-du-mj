@@ -11,6 +11,8 @@ defmodule AtelierMj.Application do
     children = [
       AtelierMj.Repo,
       {Phoenix.PubSub, name: AtelierMj.PubSub},
+      # Tâches de fond (analyse et génération des imports PDF).
+      {Task.Supervisor, name: AtelierMj.TaskSupervisor},
       AtelierMjWeb.Endpoint
     ]
 

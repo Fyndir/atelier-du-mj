@@ -86,22 +86,25 @@ defmodule AtelierMj.PrintingTest do
     end
   end
 
-  describe "SheetLayout.layout/5" do
+  describe "SheetLayout.layout/6" do
     defp token(id, w, h \\ nil), do: %{id: id, name: "t#{id}", width_in: w, height_in: h || w}
+    defp fronts(layout), do: Enum.map(layout.pages, & &1.front)
 
     test "range les jetons par lignes" do
       layout = SheetLayout.layout([{token(1, 1.0), 10}], "a4", "portrait", 0.25, 0.1)
-      assert [page] = layout.pages
+      assert [page] = fronts(layout)
       assert length(page) == 10
       # 7 jetons de 1 po par ligne de 7,77 po (espacement 0,1 po).
       assert Enum.count(page, &(&1.y == 0.0)) == 7
       assert Enum.at(page, 7).y == 1.1
+      refute layout.duplex
+      assert [%{back: nil}] = layout.pages
     end
 
     test "passe à la page suivante quand la page est pleine" do
       layout = SheetLayout.layout([{token(1, 2.0), 20}], "a4", "portrait", 0.25, 0.1)
       # 3 par ligne × 5 lignes = 15 par page.
-      assert Enum.map(layout.pages, &length/1) == [15, 5]
+      assert Enum.map(fronts(layout), &length/1) == [15, 5]
     end
 
     test "les grands jetons passent en premier, les trop grands sont signalés" do
@@ -114,9 +117,42 @@ defmodule AtelierMj.PrintingTest do
           0.1
         )
 
-      assert [[first | _]] = layout.pages
+      assert [[first | _]] = fronts(layout)
       assert first.token.id == 2
       assert [%{id: 3}] = layout.too_large
+    end
+
+    test "recto verso par l'imprimante : versos en miroir, chaque recto a son verso" do
+      entries = [{token(1, 1.0), 2}, {token(2, 2.0), 1, true}, {token(3, 1.0), 80}]
+      layout = SheetLayout.layout(entries, "a4", "portrait", 0.25, 0.1, "duplex")
+
+      assert layout.duplex
+      assert length(layout.pages) == 2
+      # Les jetons recto verso sont placés en premier.
+      [%{front: [first | _], back: back} | _] = layout.pages
+      assert first.token.id == 2 and first.double
+      assert [verso] = back
+      assert verso.side == :back
+      {area_w, _} = AtelierMj.Printing.Paper.printable_area("a4", "portrait", 0.25)
+      assert_in_delta verso.x, area_w - first.x - first.width, 1.0e-9
+      assert verso.y == first.y
+      # La dernière feuille garde un verso (vide) pour rester alignée en recto verso.
+      assert List.last(layout.pages).back == []
+    end
+
+    test "jeton à plier : bloc de hauteur double, pas de page verso" do
+      layout =
+        SheetLayout.layout([{token(1, 1.0), 3, true}], "a4", "portrait", 0.25, 0.1, "fold")
+
+      refute layout.duplex
+      assert [%{front: page, back: nil}] = layout.pages
+      assert Enum.all?(page, &(&1.kind == :fold and &1.height == 1.0))
+    end
+
+    test "un jeton à plier trop haut pour la page est signalé" do
+      layout = SheetLayout.layout([{token(1, 6.0), 1, true}], "a4", "portrait", 0.25, 0.1, "fold")
+      assert layout.pages == [%{front: [], back: nil}] or layout.pages == []
+      assert [%{id: 1}] = layout.too_large
     end
   end
 end

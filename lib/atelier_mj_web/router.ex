@@ -13,6 +13,23 @@ defmodule AtelierMjWeb.Router do
     plug :fetch_current_user
   end
 
+  # Pages d'export lues par le navigateur de rendu des commandes (lien signé).
+  pipeline :export do
+    plug :accepts, ["html"]
+    plug :fetch_session
+    plug :put_secure_browser_headers
+    plug AtelierMjWeb.Export
+  end
+
+  scope "/export", AtelierMjWeb do
+    pipe_through :export
+
+    get "/cards", ExportController, :cards
+    get "/maps/:id", ExportController, :map
+    get "/tokens", ExportController, :tokens
+    get "/box", ExportController, :box
+  end
+
   # Sonde de santé pour Docker / orchestrateurs.
   scope "/", AtelierMjWeb do
     get "/health", HealthController, :show
@@ -33,9 +50,15 @@ defmodule AtelierMjWeb.Router do
 
     get "/files/maps/:id", FileController, :map
     get "/files/tokens/:id", FileController, :token
+    get "/files/tokens/:id/back", FileController, :token_back
+    get "/files/cards/:id", FileController, :card
+    get "/files/imports/:id/:key", FileController, :import_image
+    get "/files/campaigns/:id/cover", FileController, :campaign_cover
 
     get "/print/maps/:id", PrintController, :map
     get "/print/sheets/:id", PrintController, :sheet
+    get "/print/cards", PrintController, :cards
+    get "/print/dungeons/:id", PrintController, :dungeon
 
     live_session :authenticated, on_mount: [{AtelierMjWeb.UserAuth, :ensure_authenticated}] do
       live "/", MapLive.Index, :index
@@ -43,6 +66,13 @@ defmodule AtelierMjWeb.Router do
       live "/tokens", TokenLive.Index, :index
       live "/sheets", SheetLive.Index, :index
       live "/sheets/:id", SheetLive.Show, :show
+      live "/cards", CardLive.Index, :index
+      live "/cards/:id", CardLive.Show, :show
+      live "/campaigns", CampaignLive.Index, :index
+      live "/campaigns/:id", CampaignLive.Show, :show
+      live "/imports/:id", CampaignLive.Import, :show
+      live "/dungeons", DungeonLive.Index, :index
+      live "/dungeons/:id", DungeonLive.Show, :show
       live "/account", AccountLive, :edit
     end
   end

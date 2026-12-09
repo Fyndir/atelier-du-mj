@@ -1,0 +1,24 @@
+defmodule AtelierMjWeb.ImageURL do
+  @moduledoc """
+  URL des images envoyées. Le paramètre `v` dérive du chemin du fichier stocké
+  (nouveau nom à chaque nouvelle image) : le navigateur ne garde jamais une
+  ancienne image en cache.
+  """
+
+  @doc "Image d'un jeton : `:front` (recto) ou `:back` (verso, ou recto s'il n'y en a pas)."
+  def token_src(token, side \\ :front)
+
+  def token_src(%{id: id, back_image_path: back}, :back) when is_binary(back),
+    do: "/files/tokens/#{id}/back?v=#{version(back)}"
+
+  def token_src(%{id: id, image_path: path}, _side), do: "/files/tokens/#{id}?v=#{version(path)}"
+
+  def card_image_src(%{id: id, image_path: path}) when is_binary(path),
+    do: "/files/cards/#{id}?v=#{version(path)}"
+
+  def card_image_src(_), do: nil
+
+  def map_src(%{id: id, image_path: path}), do: "/files/maps/#{id}?v=#{version(path)}"
+
+  defp version(path), do: path |> :erlang.phash2() |> Integer.to_string(36)
+end

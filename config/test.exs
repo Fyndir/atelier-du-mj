@@ -16,6 +16,17 @@ config :atelier_mj, AtelierMjWeb.Endpoint,
   secret_key_base: "test-only-secret-key-base-test-only-secret-key-base-test-only-key",
   server: false
 
+# Pas d'accès réseau à AideDD pendant les tests.
+config :atelier_mj,
+  aidedd_fetcher: AtelierMj.FakeAideDD,
+  image_search_client: AtelierMj.FakeImageSearch,
+  # Imprimeur et rendu simulés (aucun appel à The Game Crafter ni à Chromium).
+  printer: AtelierMj.FakePrinter,
+  renderer: AtelierMj.FakeRenderer,
+  tgc_api_key_id: "cle-de-test",
+  # Tâches de fond exécutées immédiatement (tests déterministes).
+  sync_jobs: true
+
 config :atelier_mj, upload_dir: Path.expand("../tmp/test_uploads", __DIR__)
 
 config :logger, level: :warning

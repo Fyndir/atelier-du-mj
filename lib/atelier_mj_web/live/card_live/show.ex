@@ -1,0 +1,500 @@
+defmodule AtelierMjWeb.CardLive.Show do
+  @moduledoc "Édition d'une carte D&D avec aperçu en direct au format choisi."
+  use AtelierMjWeb, :live_view
+
+  alias AtelierMj.Cards
+  alias AtelierMj.Cards.{Card, ImageSearch}
+  alias AtelierMjWeb.CardComponents
+
+  @monster_fields [
+    {"meta", "Taille, type, alignement"},
+    {"ac", "CA"},
+    {"initiative", "Initiative"},
+    {"hp", "Points de vie"},
+    {"speed", "Vitesse"},
+    {"skills", "Compétences"},
+    {"vulnerabilities", "Vulnérabilités"},
+    {"resistances", "Résistances"},
+    {"immunities", "Immunités"},
+    {"gear", "Équipement"},
+    {"senses", "Sens"},
+    {"languages", "Langues"},
+    {"cr", "FP"}
+  ]
+
+  @spell_fields [
+    {"meta", "Niveau, école (classes)"},
+    {"casting_time", "Temps d'incantation"},
+    {"range", "Portée"},
+    {"components", "Composantes"},
+    {"duration", "Durée"}
+  ]
+
+  @impl true
+  def mount(%{"id" => id}, _session, socket) do
+    case Cards.get_card(socket.assigns.current_user, id) do
+      nil ->
+        {:ok, socket |> put_flash(:error, "Carte introuvable.") |> push_navigate(to: ~p"/cards")}
+
+      card ->
+        {:ok,
+         socket
+         |> assign(card: card, page_title: card.name, format: "poker", errors: [])
+         |> assign(
+           search_form: to_form(%{"q" => card.name}, as: :search),
+           search_results: nil,
+           searching: false,
+           picking: nil
+         )
+         |> allow_upload(:art,
+           accept: ~w(.png .jpg .jpeg .webp .gif),
+           max_entries: 1,
+           auto_upload: true,
+           progress: &handle_art_progress/3,
+           max_file_size: Application.fetch_env!(:atelier_mj, :max_upload_bytes)
+         )}
+    end
+  end
+
+  @impl true
+  def handle_event("save", %{"card" => attrs}, socket) do
+    case Cards.update_card(socket.assigns.card, attrs) do
+      {:ok, card} ->
+        {:noreply, assign(socket, card: card, page_title: card.name, errors: [])}
+
+      {:error, cs} ->
+        {:noreply,
+         assign(socket,
+           errors: Enum.map(cs.errors, fn {f, e} -> "#{f} #{translate_error(e)}" end)
+         )}
+    end
+  end
+
+  def handle_event("format", %{"format" => format}, socket) do
+    format = if format in CardComponents.format_keys(), do: format, else: "poker"
+    {:noreply, assign(socket, format: format)}
+  end
+
+  def handle_event("add_section", _params, socket) do
+    card = socket.assigns.card
+    used = Enum.map(card.data["sections"] || [], & &1["title"])
+    title = Enum.find(Card.section_titles(), "Actions", &(&1 not in used))
+
+    sections =
+      (card.data["sections"] || []) ++ [%{"title" => title, "text" => "Nom. Description."}]
+
+    save_data(socket, Map.put(card.data, "sections", sections))
+  end
+
+  def handle_event("remove_section", %{"index" => index}, socket) do
+    card = socket.assigns.card
+    sections = List.delete_at(card.data["sections"] || [], String.to_integer(index))
+    save_data(socket, Map.put(card.data, "sections", sections))
+  end
+
+  def handle_event("validate_art", _params, socket), do: {:noreply, socket}
+
+  # --- Illustrations libres (Openverse) ------------------------------------------
+
+  def handle_event("search_images", %{"search" => %{"q" => q}}, socket) do
+    {:noreply,
+     socket
+     |> assign(searching: true, search_form: to_form(%{"q" => q}, as: :search))
+     |> start_async(:image_search, fn -> ImageSearch.search(q) end)}
+  end
+
+  def handle_event("pick_image", %{"id" => id}, socket) do
+    case Enum.find(socket.assigns.search_results || [], &(&1.id == id)) do
+      nil ->
+        {:noreply, socket}
+
+      result ->
+        card = socket.assigns.card
+
+        {:noreply,
+         socket
+         |> assign(picking: id)
+         |> start_async(:image_pick, fn -> Cards.set_image_from_search(card, result) end)}
+    end
+  end
+
+  def handle_event("close_search", _params, socket),
+    do: {:noreply, assign(socket, search_results: nil)}
+
+  def handle_event("remove_image", _params, socket) do
+    {:ok, card} = Cards.remove_image(socket.assigns.card)
+    {:noreply, socket |> assign(card: card) |> put_flash(:info, "Illustration retirée.")}
+  end
+
+  def handle_event("duplicate", _params, socket) do
+    {:ok, copy} = Cards.duplicate_card(socket.assigns.current_user, socket.assigns.card)
+
+    {:noreply,
+     socket |> put_flash(:info, "Carte dupliquée.") |> push_navigate(to: ~p"/cards/#{copy.id}")}
+  end
+
+  def handle_event("delete", _params, socket) do
+    {:ok, _} = Cards.delete_card(socket.assigns.card)
+    {:noreply, socket |> put_flash(:info, "Carte supprimée.") |> push_navigate(to: ~p"/cards")}
+  end
+
+  @impl true
+  def handle_async(:image_search, {:ok, {:ok, results}}, socket) do
+    {:noreply, assign(socket, searching: false, search_results: results)}
+  end
+
+  def handle_async(:image_search, _result, socket) do
+    {:noreply,
+     socket
+     |> assign(searching: false, search_results: nil)
+     |> put_flash(:error, "Recherche d'images indisponible pour le moment.")}
+  end
+
+  def handle_async(:image_pick, {:ok, {:ok, card}}, socket) do
+    {:noreply,
+     socket
+     |> assign(card: card, picking: nil, search_results: nil)
+     |> put_flash(:info, "Illustration ajoutée (crédit indiqué au dos).")}
+  end
+
+  def handle_async(:image_pick, _result, socket) do
+    {:noreply,
+     socket
+     |> assign(picking: nil)
+     |> put_flash(:error, "Téléchargement de l'image impossible, essayez-en une autre.")}
+  end
+
+  defp handle_art_progress(:art, entry, socket) do
+    if entry.done? do
+      card = socket.assigns.card
+
+      result =
+        consume_uploaded_entry(socket, entry, fn %{path: path} ->
+          {:ok, Cards.set_image(card, path)}
+        end)
+
+      case result do
+        {:ok, card} ->
+          {:noreply,
+           socket |> assign(card: card) |> put_flash(:info, "Illustration enregistrée.")}
+
+        _ ->
+          {:noreply, put_flash(socket, :error, "Image refusée.")}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
+  defp save_data(socket, data) do
+    card = socket.assigns.card
+
+    {:ok, card} =
+      Cards.update_card(card, %{"kind" => card.kind, "name" => card.name, "data" => data})
+
+    {:noreply, assign(socket, card: card)}
+  end
+
+  @impl true
+  def render(assigns) do
+    assigns =
+      assign(assigns,
+        d: assigns.card.data,
+        fields:
+          case assigns.card.kind do
+            "monster" -> @monster_fields
+            "spell" -> @spell_fields
+            _ -> [{"meta", "Type, rareté, harmonisation"}]
+          end,
+        fmt: CardComponents.format(assigns.format)
+      )
+
+    ~H"""
+    <.header>
+      {@card.name}
+      <:subtitle>{Card.kind_label(@card.kind)}</:subtitle>
+      <:actions>
+        <.link navigate={~p"/cards"} class="btn">← Cartes</.link>
+        <a
+          href={~p"/print/cards?#{[ids: @card.id, format: @format]}"}
+          target="_blank"
+          class="btn btn-primary"
+          id="print-card"
+        >
+          Imprimer
+        </a>
+      </:actions>
+    </.header>
+
+    <div class="workspace card-workspace">
+      <section class="stage-wrap">
+        <form phx-change="format" id="preview-format" class="inline-form">
+          <label for="format-select" class="small">Format</label>
+          <select name="format" id="format-select">
+            <option
+              :for={{label, key} <- CardComponents.format_options()}
+              value={key}
+              selected={@format == key}
+            >
+              {label}
+            </option>
+          </select>
+        </form>
+        <div class="card-preview-pair">
+          <figure>
+            <figcaption>Recto</figcaption>
+            <div
+              id="card-preview-wrap"
+              phx-hook="CardPreview"
+              data-width={@fmt.w}
+              data-height={@fmt.h}
+              data-format={@format}
+            >
+              <div class="card-sources" aria-hidden="true">
+                <CardComponents.card_source card={@card} id="card-source" />
+              </div>
+              <div id="card-preview" class="card-preview-out" phx-update="ignore"></div>
+            </div>
+          </figure>
+          <figure>
+            <figcaption>Dos</figcaption>
+            <CardComponents.card_back
+              card={@card}
+              id="card-back-preview"
+              width={@fmt.w}
+              height={@fmt.h}
+            />
+          </figure>
+        </div>
+        <p class="hint" id="card-count"></p>
+        <p :if={@card.source_url} class="hint">
+          Fiche d'origine :
+          <a href={@card.source_url} target="_blank" rel="noopener noreferrer">{@card.source_url}</a>
+        </p>
+      </section>
+
+      <aside class="panel">
+        <section class="panel-block">
+          <p :for={e <- @errors} class="field-error">{e}</p>
+          <form id="card-form" phx-change="save" phx-submit="save">
+            <%= if Card.stat_block?(@card.kind) do %>
+              <div class="field">
+                <label for="card_kind">Type</label>
+                <select name="card[kind]" id="card_kind">
+                  <option value="monster" selected={@card.kind == "monster"}>Monstre</option>
+                  <option value="npc" selected={@card.kind == "npc"}>PNJ</option>
+                </select>
+              </div>
+            <% else %>
+              <input type="hidden" name="card[kind]" value={@card.kind} />
+            <% end %>
+            <div :if={@card.image_path} class="field">
+              <label for="card_image_fit">Cadrage de l'illustration</label>
+              <select name="card[image_fit]" id="card_image_fit">
+                <option value="cover" selected={@card.image_fit == "cover"}>
+                  Remplir la carte (recadrée)
+                </option>
+                <option value="contain" selected={@card.image_fit == "contain"}>Image entière</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="card_name">Nom</label>
+              <input
+                type="text"
+                name="card[name]"
+                id="card_name"
+                value={@card.name}
+                phx-debounce="400"
+              />
+            </div>
+            <div :for={{key, label} <- @fields} class="field">
+              <label for={"card_data_#{key}"}>{label}</label>
+              <input
+                type="text"
+                name={"card[data][#{key}]"}
+                id={"card_data_#{key}"}
+                value={@d[key]}
+                phx-debounce="400"
+              />
+            </div>
+
+            <%= if Card.stat_block?(@card.kind) do %>
+              <table class="abilities-edit">
+                <tr>
+                  <th></th>
+                  <th>Valeur</th>
+                  <th>Mod</th>
+                  <th>JdS</th>
+                </tr>
+                <tr :for={key <- Card.abilities()}>
+                  <th>{String.upcase(key)}</th>
+                  <td :for={f <- ~w(score mod save)}>
+                    <input
+                      type="text"
+                      name={"card[data][abilities][#{key}][#{f}]"}
+                      id={"card_ab_#{key}_#{f}"}
+                      value={get_in(@d, ["abilities", key, f])}
+                      phx-debounce="400"
+                      aria-label={"#{String.upcase(key)} #{f}"}
+                    />
+                  </td>
+                </tr>
+              </table>
+              <div :for={{section, i} <- Enum.with_index(@d["sections"] || [])} class="section-edit">
+                <div class="field-row">
+                  <div class="field">
+                    <label for={"card_section_#{i}_title"}>Section</label>
+                    <input
+                      type="text"
+                      name={"card[data][sections][#{i}][title]"}
+                      id={"card_section_#{i}_title"}
+                      value={section["title"]}
+                      list="section-titles"
+                      phx-debounce="400"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    class="btn btn-small btn-danger"
+                    phx-click="remove_section"
+                    phx-value-index={i}
+                  >
+                    Retirer
+                  </button>
+                </div>
+                <textarea
+                  name={"card[data][sections][#{i}][text]"}
+                  id={"card_section_#{i}_text"}
+                  rows="6"
+                  phx-debounce="600"
+                >{section["text"]}</textarea>
+              </div>
+              <datalist id="section-titles">
+                <option :for={t <- Card.section_titles()} value={t} />
+              </datalist>
+              <p class="hint">Une entrée par ligne : « Nom. Description ».</p>
+              <button type="button" class="btn btn-small" phx-click="add_section" id="add-section">
+                Ajouter une section
+              </button>
+            <% end %>
+
+            <%= if @card.kind in ["spell", "item"] do %>
+              <div class="field">
+                <label for="card_data_text">Description</label>
+                <textarea name="card[data][text]" id="card_data_text" rows="10" phx-debounce="600">{@d["text"]}</textarea>
+              </div>
+            <% end %>
+            <div :if={@card.kind == "spell"} class="field">
+              <label for="card_data_higher_levels">Aux niveaux supérieurs</label>
+              <textarea
+                name="card[data][higher_levels]"
+                id="card_data_higher_levels"
+                rows="3"
+                phx-debounce="600"
+              >{@d["higher_levels"]}</textarea>
+            </div>
+            <div class="field">
+              <label for="card_data_source">Source</label>
+              <input
+                type="text"
+                name="card[data][source]"
+                id="card_data_source"
+                value={@d["source"]}
+                phx-debounce="400"
+              />
+            </div>
+          </form>
+        </section>
+        <section class="panel-block" id="art-panel">
+          <h2>Illustration du dos</h2>
+          <p class="hint">
+            Votre propre image du {String.downcase(Card.kind_label(@card.kind))}. Sans illustration,
+            le dos affiche un motif qui indique le type de carte.
+          </p>
+          <form id="art-form" phx-change="validate_art">
+            <label class="dropzone dropzone-small" phx-drop-target={@uploads.art.ref}>
+              <.live_file_input upload={@uploads.art} />
+              <span>
+                {if @card.image_path, do: "Remplacer l'illustration", else: "Choisir une image"}
+              </span>
+            </label>
+            <p :for={err <- upload_errors(@uploads.art)} class="field-error">
+              {AtelierMjWeb.MapLive.Index.upload_error(err)}
+            </p>
+          </form>
+          <button
+            :if={@card.image_path}
+            type="button"
+            class="btn btn-small btn-danger"
+            phx-click="remove_image"
+            id="remove-image"
+          >
+            Retirer l'illustration
+          </button>
+          <p :if={@card.image_credit} class="hint" id="image-credit">
+            Crédit : {@card.image_credit}
+            <a
+              :if={@card.image_source_url}
+              href={@card.image_source_url}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              (source)
+            </a>
+          </p>
+
+          <h3 class="subhead">Chercher une illustration libre</h3>
+          <p class="hint">
+            Images sous licence libre (Creative Commons, domaine public) de Wikimedia Commons,
+            Flickr… via Openverse. Les termes anglais donnent souvent plus de résultats.
+          </p>
+          <.form
+            for={@search_form}
+            id="image-search-form"
+            phx-submit="search_images"
+            class="inline-form"
+          >
+            <input type="text" name="search[q]" value={@search_form[:q].value} aria-label="Recherche" />
+            <button type="submit" class="btn btn-small" disabled={@searching}>
+              {if @searching, do: "Recherche…", else: "Chercher"}
+            </button>
+          </.form>
+          <div :if={@search_results} class="image-results" id="image-results">
+            <p :if={@search_results == []} class="muted">
+              Aucune image trouvée : essayez d'autres mots.
+            </p>
+            <figure
+              :for={r <- @search_results}
+              class={["image-result", @picking == r.id && "picking"]}
+            >
+              <button
+                type="button"
+                phx-click="pick_image"
+                phx-value-id={r.id}
+                disabled={@picking != nil}
+                title={"Utiliser : #{r.title}"}
+              >
+                <img src={r.thumbnail} alt={r.title || "Illustration"} loading="lazy" />
+              </button>
+              <figcaption>
+                <span class="lic">{ImageSearch.license_label(r.license)}</span>
+                {r.creator}
+                <a :if={r.landing_url} href={r.landing_url} target="_blank" rel="noopener noreferrer">
+                  ↗
+                </a>
+              </figcaption>
+            </figure>
+            <button type="button" class="btn btn-small" phx-click="close_search">Fermer</button>
+          </div>
+        </section>
+        <section class="panel-block btn-row">
+          <.button phx-click="duplicate">Dupliquer</.button>
+          <.button class="btn-danger" phx-click="delete" data-confirm="Supprimer cette carte ?">
+            Supprimer
+          </.button>
+        </section>
+      </aside>
+    </div>
+    """
+  end
+end

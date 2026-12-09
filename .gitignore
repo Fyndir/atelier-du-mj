@@ -8,6 +8,10 @@ erl_crash.dump
 *.ez
 /tmp/
 
+# Fichiers tiers générés (npm --prefix assets run vendor)
+/assets/node_modules/
+/priv/static/tesseract/
+
 # Données locales (images envoyées, journaux)
 /priv/uploads/
 /logs/

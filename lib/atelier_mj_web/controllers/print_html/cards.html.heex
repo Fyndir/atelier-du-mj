@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{@page_title}</title>
+    <link rel="stylesheet" href={~p"/css/print.css"} />
+    <link rel="stylesheet" href={~p"/css/cards.css"} />
+    <style>
+      <%= raw(page_rule(@page) <> "\n" <> named_page_rules([@page])) %>
+    </style>
+    <script defer src={~p"/js/app.js"}>
+    </script>
+  </head>
+  <body class="print-body">
+    <div class="print-toolbar no-print">
+      <a href={~p"/cards"} class="btn">← Cartes</a>
+      <strong>{length(@cards)} carte(s)</strong>
+      <form method="get" action={~p"/print/cards"} class="print-options">
+        <input type="hidden" name="ids" value={@ids} />
+        <select name="format" onchange="this.form.submit()" aria-label="Format">
+          <option
+            :for={{label, key} <- AtelierMjWeb.CardComponents.format_options()}
+            value={key}
+            selected={key == @format}
+          >
+            {label}
+          </option>
+        </select>
+        <select
+          name="backs"
+          onchange="this.form.submit()"
+          aria-label="Dos des cartes"
+          id="backs-option"
+        >
+          <option value="1" selected={@backs}>Avec les dos (recto verso)</option>
+          <option value="0" selected={!@backs}>Sans les dos</option>
+        </select>
+        <select name="paper" onchange="this.form.submit()" aria-label="Papier">
+          <option
+            :for={{label, key} <- AtelierMj.Printing.Paper.options()}
+            value={key}
+            selected={key == @paper}
+          >
+            {label}
+          </option>
+        </select>
+      </form>
+      <span id="cards-summary"></span>
+      <button type="button" class="btn btn-primary" onclick="window.print()">Imprimer</button>
+      <p class="hint">
+        Échelle <strong>100 %</strong>, marges <strong>aucune</strong>. Découpez le long des traits fins.
+        Les textes longs sont réduits, puis répartis sur plusieurs cartes (1/2, 2/2…).
+      </p>
+      <p :if={@backs} class="hint">
+        Dos : chaque page de cartes est suivie de la page de leurs dos. Imprimez en <strong>recto verso, retournement sur le bord long</strong>.
+      </p>
+    </div>
+
+    <div id="card-print-root">
+      <.card_group cards={@cards} fmt={@fmt} backs={@backs} page={@page} />
+    </div>
+  </body>
+</html>

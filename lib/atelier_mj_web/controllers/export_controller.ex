@@ -1,0 +1,138 @@
+defmodule AtelierMjWeb.ExportController do
+  @moduledoc """
+  Pages d'export pour l'imprimeur : une pièce par page, aux dimensions exactes
+  demandées (`pw` × `ph` pixels à 300 ppp, fond perdu compris). Elles sont
+  imprimées en PDF par le navigateur de rendu puis converties en PNG.
+  """
+  use AtelierMjWeb, :controller
+
+  alias AtelierMj.{Cards, Maps, Orders, Tokens}
+
+  @dpi 300
+  @bleed_in 0.125
+
+  def cards(conn, params) do
+    user = conn.assigns.current_user
+    {pw, ph} = size(params)
+    cards = Cards.get_cards(user, ids(params["ids"]))
+    events = Orders.event_cards(user, ids(params["events"]), :events)
+    gm = Orders.event_cards(user, ids(params["gm"]), :gm)
+    # Taille finie de la carte = page moins le fond perdu, en mm.
+    w = (pw / @dpi - 2 * @bleed_in) * 25.4
+    h = (ph / @dpi - 2 * @bleed_in) * 25.4
+
+    render_export(conn, :cards,
+      cards: cards ++ events ++ gm,
+      fmt: %{w: Float.round(w, 2), h: Float.round(h, 2)},
+      bleed: @bleed_in * 25.4,
+      page_in: {pw / @dpi, ph / @dpi}
+    )
+  end
+
+  def map(conn, %{"id" => id} = params) do
+    user = conn.assigns.current_user
+
+    case Maps.get_map(user, id) do
+      %{cell_w_px: cw} = map when is_number(cw) ->
+        {pw, ph} = size(params)
+        {mw, mh} = Orders.map_size_in(map)
+        cols = int(params["cols"], 0)
+        rows = int(params["rows"], 0)
+
+        pages =
+          if cols > 0 and rows > 0 do
+            # Plateaux de 10 po : chaque page montre sa part du plan.
+            for r <- 0..(rows - 1),
+                c <- 0..(cols - 1),
+                do: %{
+                  left: -c * 10 + @bleed_in,
+                  top: -r * 10 + @bleed_in,
+                  rotate: false,
+                  center: false
+                }
+          else
+            [%{rotate: params["rotate"] == "1", center: true}]
+          end
+
+        render_export(conn, :map,
+          map: map,
+          map_in: {mw, mh},
+          pages: pages,
+          page_in: {pw / @dpi, ph / @dpi}
+        )
+
+      _ ->
+        conn |> put_status(404) |> text("Plan introuvable ou non calibré")
+    end
+  end
+
+  def tokens(conn, params) do
+    user = conn.assigns.current_user
+    {pw, ph} = size(params)
+
+    tokens =
+      params["ids"]
+      |> ids()
+      |> Enum.map(&Tokens.get_token(user, &1))
+      |> Enum.reject(&is_nil/1)
+
+    render_export(conn, :tokens, tokens: tokens, page_in: {pw / @dpi, ph / @dpi})
+  end
+
+  def box(conn, params) do
+    user = conn.assigns.current_user
+    {pw, ph} = size(params)
+
+    case Orders.get_order(user, params["order"]) do
+      nil ->
+        conn |> put_status(404) |> text("Commande introuvable")
+
+      order ->
+        cover =
+          case Orders.contents(user, order.subject, order.subject_id) do
+            {:ok, %{cover: rel}} when is_binary(rel) and order.subject == "campaign" ->
+              "/files/campaigns/#{order.subject_id}/cover"
+
+            {:ok, %{cover: rel, dungeons: [%{campaign_id: cid} | _]}} when is_binary(rel) ->
+              "/files/campaigns/#{cid}/cover"
+
+            _ ->
+              nil
+          end
+
+        render_export(conn, :box, order: order, cover: cover, page_in: {pw / @dpi, ph / @dpi})
+    end
+  end
+
+  defp render_export(conn, template, assigns) do
+    conn
+    |> put_layout(false)
+    |> put_root_layout(false)
+    |> put_view(AtelierMjWeb.ExportHTML)
+    |> render(template, assigns)
+  end
+
+  defp size(params), do: {int(params["pw"], 825), int(params["ph"], 1125)}
+
+  defp int(v, default) do
+    case Integer.parse(to_string(v)) do
+      {n, ""} when n > 0 and n < 20_000 -> n
+      _ -> default
+    end
+  end
+
+  defp ids(nil), do: []
+
+  defp ids(str) do
+    str
+    |> to_string()
+    |> String.split(",", trim: true)
+    |> Enum.flat_map(fn s ->
+      case Integer.parse(s) do
+        {n, ""} -> [n]
+        _ -> []
+      end
+    end)
+    |> Enum.take(500)
+  end
+end
