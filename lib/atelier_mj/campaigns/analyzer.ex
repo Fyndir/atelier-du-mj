@@ -80,8 +80,12 @@ defmodule AtelierMj.Campaigns.Analyzer do
         }
       end)
 
-    statblocks = attach_art(statblocks, images)
-    by_name = Map.new(statblocks, &{normalize_name(&1["name"]), &1["id"]})
+    statblocks = statblocks |> attach_art(images) |> mark_characters(capitalization(lines))
+
+    by_name =
+      statblocks
+      |> Map.new(&{normalize_name(&1["name"]), &1["id"]})
+      |> Map.put(:characters, character_index(statblocks))
 
     dungeons =
       chapters
@@ -542,14 +546,14 @@ defmodule AtelierMj.Campaigns.Analyzer do
           end
 
         for {n, singular} <- refs ++ aligned do
-          %{"name" => singular, "count" => n, "location" => location}
+          resolve_mention(%{"name" => singular, "count" => n, "location" => location}, by_name)
         end
       end)
 
     # Blocs de stats placés dans la section (ex. : créature unique d'une salle).
     inline =
       for sb <- statblocks, sb["index"] >= section.from and sb["index"] <= section.to do
-        %{"name" => sb["name"], "count" => 1, "location" => nil}
+        %{"name" => sb["name"], "count" => 1, "location" => nil, "statblock" => sb["id"]}
       end
 
     (mentioned ++ inline)
@@ -557,9 +561,127 @@ defmodule AtelierMj.Campaigns.Analyzer do
     |> Enum.map(fn {key, [first | _] = all} ->
       first
       |> Map.put("count", all |> Enum.map(& &1["count"]) |> Enum.max())
-      |> Map.put("statblock", by_name[key])
+      |> Map.put("statblock", Enum.find_value(all, & &1["statblock"]) || by_name[key])
     end)
     |> Enum.sort_by(& &1["name"])
+  end
+
+  # --- Personnages du livre -----------------------------------------------------------------
+  #
+  # Les personnages nommés du livre (« Commandant Gaius », « Pythor, dieu des
+  # batailles », « Stéros le jancan ») ont leur fiche en annexe, mais le texte les
+  # cite par leur seul nom, souvent dans une phrase : « un soldat en armure lourde
+  # dénommé Gaius (voir annexe B) », « le roi Pythor », « l'artisan s'appelle
+  # Stéros ». On relie ces mentions à la fiche du personnage.
+
+  @titles ~w(roi reine commandant commandante capitaine seigneur dame sire général générale
+             prince princesse duc duchesse baron baronne chef maître maîtresse dieu déesse
+             lord lady oncle tante père mère frère sœur)
+  @naming ~r/^.*?\b(?:dénommée?|nommée?|appelée?|surnommée?|s['’]appelle|du nom d['’e]\s*)\s*(?=\p{Lu})/iu
+
+  # Mot écrit avec une majuscule là où il n'ouvre pas une phrase : compte par mot
+  # normalisé des emplois en majuscule et en minuscule dans tout le livre.
+  defp capitalization(lines) do
+    Enum.reduce(lines, %{}, fn {l, _}, acc ->
+      ~r/(?<=[\p{L}\d,;’'»)]\s)(\p{L}[\p{L}’'-]*)/u
+      |> Regex.scan(l.text, capture: :all_but_first)
+      |> Enum.reduce(acc, fn [w], acc ->
+        cap? = w =~ ~r/^\p{Lu}/u
+
+        Map.update(acc, normalize_name(w), {b2i(cap?), b2i(!cap?)}, fn {c, m} ->
+          {c + b2i(cap?), m + b2i(!cap?)}
+        end)
+      end)
+    end)
+  end
+
+  defp b2i(true), do: 1
+  defp b2i(false), do: 0
+
+  # Un bloc dont le nom porte un nom propre (« Gaius », « Pythor ») est celui d'un
+  # personnage du livre : un PNJ, même quand c'est un dieu ou un géant.
+  defp mark_characters(statblocks, caps) do
+    Enum.map(statblocks, fn sb ->
+      case proper_words(sb["name"], caps) do
+        [] -> sb
+        words -> sb |> Map.put("character", words) |> Map.put("kind", "npc")
+      end
+    end)
+  end
+
+  # Le nom doit commencer par un nom propre : « Bras de Kentimane » est une
+  # créature, pas le personnage Kentimane.
+  defp proper_words(name, caps) do
+    proper? = fn w ->
+      {cap, low} = Map.get(caps, w, {0, 0})
+      String.length(w) >= 3 and not title?(w) and cap >= 2 and low * 5 <= cap
+    end
+
+    words =
+      name
+      |> character_core()
+      |> String.split(~r/\s+/u, trim: true)
+      |> Enum.map(&normalize_name/1)
+
+    case words do
+      [first | _] -> if proper?.(first), do: Enum.filter(words, proper?), else: []
+      [] -> []
+    end
+  end
+
+  # « Pythor, dieu des batailles » → « Pythor » ; « Stéros le jancan » → « Stéros » ;
+  # « Commandant gaius » → « gaius ».
+  defp character_core(name) do
+    name
+    |> String.split(",", parts: 2)
+    |> hd()
+    |> String.split(~r/\s+(?:le|la|les|l['’])\s*(?=\p{L})/iu, parts: 2)
+    |> hd()
+    |> String.split(~r/\s+/u, trim: true)
+    |> Enum.drop_while(&title?(normalize_name(&1)))
+    |> Enum.join(" ")
+  end
+
+  defp title?(word), do: word in Enum.map(@titles, &normalize_name/1)
+
+  defp character_index(statblocks) do
+    # Premier bloc d'un nom gardé (le personnage précède ses variantes).
+    for sb <- Enum.reverse(statblocks), w <- sb["character"] || [], into: %{}, do: {w, sb}
+  end
+
+  # Mention d'un personnage du livre : rattachée à sa fiche, sous son nom.
+  # « armure lourde dénommé Gaius » → Commandant Gaius ; « roi Pythor » → Pythor.
+  defp resolve_mention(%{"name" => name} = mention, by_name) do
+    characters = Map.get(by_name, :characters, %{})
+
+    cond do
+      Map.has_key?(by_name, normalize_name(name)) ->
+        mention
+
+      sb = mentioned_character(name, characters) ->
+        %{mention | "name" => sb["name"], "count" => 1} |> Map.put("statblock", sb["id"])
+
+      name =~ @naming ->
+        %{mention | "name" => String.replace(name, @naming, ""), "count" => 1}
+
+      true ->
+        mention
+    end
+  end
+
+  # Nom propre de la mention qui est celui d'un personnage, sauf en complément
+  # (« l'Ordre de Sydon » n'est pas Sydon).
+  defp mentioned_character(name, characters) do
+    ~r/(?:^|(\S+)\s+)(\p{Lu}[\p{L}’'-]*)/u
+    |> Regex.scan(name)
+    |> Enum.find_value(fn
+      [_, before, word] ->
+        if normalize_name(before) not in ["de", "d", "du", "des"],
+          do: characters[normalize_name(word)]
+
+      [_, word] ->
+        characters[normalize_name(word)]
+    end)
   end
 
   defp location_texts(lines, section) do
