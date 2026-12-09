@@ -304,7 +304,9 @@ defmodule AtelierMj.Campaigns.Analyzer do
       zones
       |> Enum.with_index()
       |> Enum.map(fn {{zone, locs}, n} ->
-        from = if n == 0, do: ch.from, else: Enum.at(starts, n)
+        from =
+          if n == 0, do: intro_start(lines, levels, ch.from, hd(starts)), else: Enum.at(starts, n)
+
         to = if n == length(zones) - 1, do: ch.to, else: Enum.at(starts, n + 1) - 1
         prev = if n == 0, do: ch.from, else: Enum.at(starts, n - 1)
         name = zone_name(lines, levels, prev, Enum.at(starts, n), zone, ch.name)
@@ -325,6 +327,33 @@ defmodule AtelierMj.Campaigns.Analyzer do
       List.wrap(
         build_dungeon(ch, ch_lines, locations, lines, levels, statblocks, items, images, by_name)
       )
+    end
+  end
+
+  # Début d'un donjon dans un long chapitre (signets du PDF) : le dernier grand
+  # titre qui précède son premier lieu (« LE TEMPLE | DE L'ORACLE »), en sautant
+  # « RÉSUMÉ DES ÉVÉNEMENTS » ou « POINTS D'INTÉRÊT ». Un titre sur deux colonnes
+  # commence à sa première moitié.
+  defp intro_start(lines, levels, from, first_loc) do
+    arr = List.to_tuple(lines)
+
+    heading =
+      Enum.find((first_loc - 1)..from//-1, fn i ->
+        {l, _} = elem(arr, i)
+        levels[i] == 1 and zone_title?(l.text) and not (l.text =~ @generic_heading)
+      end)
+
+    case heading do
+      nil ->
+        from
+
+      h ->
+        {hl, _} = elem(arr, h)
+
+        Enum.find(from..h//1, h, fn i ->
+          {l, _} = elem(arr, i)
+          levels[i] == 1 and l.page == hl.page and abs(l.y - hl.y) < 30
+        end)
     end
   end
 
