@@ -96,6 +96,7 @@ defmodule AtelierMjWeb.PrintController do
       if params["format"] in CardComponents.format_keys(), do: params["format"], else: "poker"
 
     paper = if params["paper"] in Paper.keys(), do: params["paper"], else: "a4"
+    backs = params["backs"] != "0"
     cards = Cards.get_cards(user, ids)
 
     Logger.info("Impression de #{length(cards)} carte(s) D&D au format #{format}",
@@ -110,6 +111,7 @@ defmodule AtelierMjWeb.PrintController do
       format: format,
       fmt: CardComponents.format(format),
       paper: paper,
+      backs: backs,
       page: Paper.dimensions(paper, "portrait"),
       ids: Enum.join(ids, ","),
       page_title: "Impression — cartes D&D"

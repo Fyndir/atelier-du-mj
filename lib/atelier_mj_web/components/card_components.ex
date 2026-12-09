@@ -55,6 +55,7 @@ defmodule AtelierMjWeb.CardComponents do
       id={@id}
       class={["dnd-card", "dnd-card-#{@card.kind}"]}
       data-card-source
+      data-card-id={@card.id}
       data-name={@card.name}
     >
       <header class="dc-head">
@@ -63,7 +64,7 @@ defmodule AtelierMjWeb.CardComponents do
       </header>
       <div class="dc-body">
         <%= case @card.kind do %>
-          <% "monster" -> %>
+          <% kind when kind in ["monster", "npc"] -> %>
             <.monster d={@d} />
           <% "spell" -> %>
             <.spell d={@d} />
@@ -76,6 +77,103 @@ defmodule AtelierMjWeb.CardComponents do
         <span class="dc-page"></span>
       </footer>
     </article>
+    """
+  end
+
+  attr :card, :map, required: true
+  attr :id, :string, default: nil
+  attr :width, :any, default: nil, doc: "largeur en mm (aperçu)"
+  attr :height, :any, default: nil, doc: "hauteur en mm (aperçu)"
+
+  @doc """
+  Dos de carte : l'illustration de la carte si elle existe, sinon un dos
+  générique (cadre ornementé et emblème) qui indique le type de carte.
+  """
+  def card_back(assigns) do
+    assigns =
+      assign(assigns,
+        src: AtelierMjWeb.ImageURL.card_image_src(assigns.card),
+        style: if(assigns.width, do: "width: #{assigns.width}mm; height: #{assigns.height}mm;")
+      )
+
+    ~H"""
+    <article
+      id={@id}
+      class={["dnd-card", "dc-back", "dnd-card-#{@card.kind}", @src && "dc-back-has-art"]}
+      data-card-back={@card.id}
+      data-back-kind={if @src, do: "art", else: @card.kind}
+      style={@style}
+    >
+      <%= if @src do %>
+        <div class="dc-back-art">
+          <img src={@src} alt={@card.name} class={"fit-#{@card.image_fit || "cover"}"} />
+        </div>
+      <% else %>
+        <div class="dc-back-frame">
+          <span class="dc-corner dc-corner-tl"></span>
+          <span class="dc-corner dc-corner-tr"></span>
+          <span class="dc-corner dc-corner-bl"></span>
+          <span class="dc-corner dc-corner-br"></span>
+          <.emblem kind={@card.kind} />
+          <p class="dc-back-label">{AtelierMj.Cards.Card.kind_label(@card.kind)}</p>
+        </div>
+      <% end %>
+    </article>
+    """
+  end
+
+  attr :kind, :string, required: true
+
+  # Emblèmes originaux, dessinés pour l'application.
+  defp emblem(%{kind: "monster"} = assigns) do
+    ~H"""
+    <svg class="dc-emblem" viewBox="0 0 100 100" aria-hidden="true">
+      <circle cx="50" cy="50" r="40" class="ring" />
+      <circle cx="50" cy="50" r="34" class="ring thin" />
+      <path d="M30 22 Q52 46 38 82 Q44 50 30 22Z" />
+      <path d="M45 19 Q67 45 53 84 Q59 49 45 19Z" />
+      <path d="M60 22 Q80 46 67 81 Q72 50 60 22Z" />
+    </svg>
+    """
+  end
+
+  defp emblem(%{kind: "npc"} = assigns) do
+    ~H"""
+    <svg class="dc-emblem" viewBox="0 0 100 100" aria-hidden="true">
+      <circle cx="50" cy="50" r="40" class="ring" />
+      <circle cx="50" cy="50" r="34" class="ring thin" />
+      <path d="M50 20 Q66 22 68 42 Q68 54 60 58 L40 58 Q32 54 32 42 Q34 22 50 20Z" />
+      <circle cx="50" cy="42" r="9" class="hole" />
+      <path d="M26 80 Q28 62 50 60 Q72 62 74 80Z" />
+    </svg>
+    """
+  end
+
+  defp emblem(%{kind: "spell"} = assigns) do
+    ~H"""
+    <svg class="dc-emblem" viewBox="0 0 100 100" aria-hidden="true">
+      <circle cx="50" cy="50" r="40" class="ring" />
+      <circle cx="50" cy="50" r="34" class="ring thin" />
+      <polygon points="50,18 56,40 78,32 62,50 78,68 56,60 50,82 44,60 22,68 38,50 22,32 44,40" />
+      <circle cx="50" cy="50" r="6" class="hole" />
+      <circle
+        :for={a <- 0..7}
+        cx={50 + 37 * :math.cos(a * :math.pi() / 4 + 0.39)}
+        cy={50 + 37 * :math.sin(a * :math.pi() / 4 + 0.39)}
+        r="1.6"
+      />
+    </svg>
+    """
+  end
+
+  defp emblem(assigns) do
+    ~H"""
+    <svg class="dc-emblem" viewBox="0 0 100 100" aria-hidden="true">
+      <circle cx="50" cy="50" r="40" class="ring" />
+      <circle cx="50" cy="50" r="34" class="ring thin" />
+      <path d="M50 22 L72 38 L50 80 L28 38Z" />
+      <path d="M28 38 L72 38 M39 38 L50 22 L61 38 M39 38 L50 80 L61 38" class="facet" />
+    </svg>
     """
   end
 

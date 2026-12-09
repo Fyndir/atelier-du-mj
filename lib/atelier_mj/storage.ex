@@ -15,7 +15,7 @@ defmodule AtelierMj.Storage do
   Copie un fichier temporaire dans le stockage après avoir vérifié que c'est
   bien une image. Retourne le chemin relatif et les informations de l'image.
   """
-  def store_image(tmp_path, user_id, kind) when kind in [:maps, :tokens] do
+  def store_image(tmp_path, user_id, kind) when kind in [:maps, :tokens, :cards] do
     with {:ok, info} <- ImageInfo.read(tmp_path) do
       rel = Path.join([to_string(user_id), to_string(kind), random_name() <> "." <> info.ext])
       dest = Path.join(root(), rel)

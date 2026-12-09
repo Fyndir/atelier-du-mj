@@ -3,7 +3,7 @@ defmodule AtelierMj.Cards do
   import Ecto.Query
   require Logger
 
-  alias AtelierMj.Repo
+  alias AtelierMj.{Repo, Storage}
   alias AtelierMj.Cards.Card
 
   def list_cards(user, kind \\ nil) do
@@ -36,14 +36,45 @@ defmodule AtelierMj.Cards do
 
   def update_card(card, attrs), do: card |> Card.changeset(attrs) |> Repo.update()
 
-  def delete_card(card), do: Repo.delete(card)
+  def delete_card(card) do
+    with {:ok, card} <- Repo.delete(card) do
+      if card.image_path, do: Storage.delete(card.image_path)
+      {:ok, card}
+    end
+  end
+
+  @doc "Ajoute ou remplace l'illustration du dos de la carte."
+  def set_image(%Card{} = card, tmp_path) do
+    with {:ok, rel, info} <- Storage.store_image(tmp_path, card.user_id, :cards),
+         {:ok, updated} <-
+           card
+           |> Card.image_changeset(%{image_path: rel, image_content_type: info.content_type})
+           |> Repo.update() do
+      if card.image_path, do: Storage.delete(card.image_path)
+      Logger.info("Illustration ajoutée à « #{card.name} »", event: :card_image_set)
+      {:ok, updated}
+    end
+  end
+
+  def remove_image(%Card{image_path: nil} = card), do: {:ok, card}
+
+  def remove_image(%Card{} = card) do
+    with {:ok, updated} <-
+           card
+           |> Card.image_changeset(%{image_path: nil, image_content_type: nil})
+           |> Repo.update() do
+      Storage.delete(card.image_path)
+      {:ok, updated}
+    end
+  end
 
   def duplicate_card(user, card) do
     create_card(user, %{
       kind: card.kind,
       name: "#{card.name} (copie)",
       data: card.data,
-      source_url: card.source_url
+      source_url: card.source_url,
+      image_fit: card.image_fit
     })
   end
 end

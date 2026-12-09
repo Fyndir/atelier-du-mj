@@ -27,6 +27,15 @@
             {label}
           </option>
         </select>
+        <select
+          name="backs"
+          onchange="this.form.submit()"
+          aria-label="Dos des cartes"
+          id="backs-option"
+        >
+          <option value="1" selected={@backs}>Avec les dos (recto verso)</option>
+          <option value="0" selected={!@backs}>Sans les dos</option>
+        </select>
         <select name="paper" onchange="this.form.submit()" aria-label="Papier">
           <option
             :for={{label, key} <- AtelierMj.Printing.Paper.options()}
@@ -43,10 +52,14 @@
         Échelle <strong>100 %</strong>, marges <strong>aucune</strong>. Découpez le long des traits fins.
         Les textes longs sont réduits, puis répartis sur plusieurs cartes (1/2, 2/2…).
       </p>
+      <p :if={@backs} class="hint">
+        Dos : chaque page de cartes est suivie de la page de leurs dos. Imprimez en <strong>recto verso, retournement sur le bord long</strong>.
+      </p>
     </div>
 
     <div class="card-sources" aria-hidden="true">
       <AtelierMjWeb.CardComponents.card_source :for={card <- @cards} card={card} />
+      <AtelierMjWeb.CardComponents.card_back :for={card <- @cards} :if={@backs} card={card} />
     </div>
 
     <div
@@ -56,6 +69,7 @@
       data-height={@fmt.h}
       data-page-width={elem(@page, 0)}
       data-page-height={elem(@page, 1)}
+      data-backs={to_string(@backs)}
     >
     </div>
   </body>

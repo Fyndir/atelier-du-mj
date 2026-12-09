@@ -87,6 +87,17 @@ defmodule AtelierMjWeb.CardsLiveTest do
     refute html =~ "Rôdeur ancien"
   end
 
+  test "nouvelle carte vierge de chaque type", %{conn: conn, user: user} do
+    for kind <- ~w(monster npc spell item) do
+      {:ok, view, _html} = live(conn, ~p"/cards")
+      view |> element("button[phx-value-kind=#{kind}]") |> render_click()
+      assert {_path, _flash} = assert_redirect(view)
+    end
+
+    assert user |> Cards.list_cards() |> Enum.map(& &1.kind) |> Enum.sort() ==
+             Enum.sort(~w(monster npc spell item))
+  end
+
   test "nouvelle carte vierge et sélection à imprimer", %{conn: conn, user: user} do
     {:ok, view, _html} = live(conn, ~p"/cards")
     view |> element("button[phx-value-kind=item]") |> render_click()
@@ -99,5 +110,53 @@ defmodule AtelierMjWeb.CardsLiveTest do
     view |> form("#card-format", %{format: "tarot"}) |> render_change()
     assert view |> element("#print-cards") |> render() =~ "format=tarot"
     assert view |> element("#print-cards") |> render() =~ "ids=#{card.id}"
+  end
+
+  test "dos : motif générique selon le type, puis illustration", %{conn: conn, user: user} do
+    {:ok, card} =
+      Cards.create_card(user, %{kind: "monster", name: "Vouivre", data: %{"ac" => "15"}})
+
+    {:ok, view, html} = live(conn, ~p"/cards/#{card.id}")
+    assert html =~ ~s(data-back-kind="monster")
+    assert view |> element("#card-back-preview") |> render() =~ "Monstre"
+
+    # Passage en PNJ : le dos générique change.
+    view |> form("#card-form", card: %{kind: "npc"}) |> render_change()
+    assert view |> element("#card-back-preview") |> render() =~ ~s(data-back-kind="npc")
+    assert Cards.get_card(user, card.id).kind == "npc"
+
+    # Illustration envoyée : elle remplace le motif.
+    art =
+      file_input(view, "#art-form", :art, [
+        %{name: "vouivre.png", content: AtelierMj.TestPNG.solid(40, 60, 90), type: "image/png"}
+      ])
+
+    assert render_upload(art, "vouivre.png") =~ "Illustration enregistrée"
+    card = Cards.get_card(user, card.id)
+    assert card.image_path
+    assert view |> element("#card-back-preview") |> render() =~ ~s(data-back-kind="art")
+    assert conn |> get(~p"/files/cards/#{card.id}") |> response(200)
+
+    view |> form("#card-form", card: %{image_fit: "contain"}) |> render_change()
+    assert view |> element("#card-back-preview img") |> render() =~ "fit-contain"
+
+    # Impression avec ou sans les dos.
+    html = conn |> get(~p"/print/cards?ids=#{card.id}") |> html_response(200)
+    assert html =~ ~s(data-backs="true")
+    assert html =~ ~s(data-card-back="#{card.id}")
+    html = conn |> get(~p"/print/cards?ids=#{card.id}&backs=0") |> html_response(200)
+    assert html =~ ~s(data-backs="false")
+    refute html =~ ~s(data-card-back=)
+
+    # Retrait de l'illustration : retour au motif.
+    view |> element("#remove-image") |> render_click()
+    refute Cards.get_card(user, card.id).image_path
+  end
+
+  test "l'illustration d'une autre personne n'est pas servie", %{conn: conn} do
+    other = user_fixture()
+    {:ok, card} = Cards.create_card(other, %{kind: "item", name: "Anneau", data: %{}})
+    {:ok, _} = Cards.set_image(card, tmp_png(AtelierMj.TestPNG.solid(10, 10)))
+    assert conn |> get(~p"/files/cards/#{card.id}") |> response(404)
   end
 end

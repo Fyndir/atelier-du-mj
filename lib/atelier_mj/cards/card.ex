@@ -10,10 +10,12 @@ defmodule AtelierMj.Cards.Card do
   use Ecto.Schema
   import Ecto.Changeset
 
-  @kinds ~w(monster spell item)
+  @kinds ~w(monster npc spell item)
 
   @fields %{
     "monster" =>
+      ~w(meta ac initiative hp speed skills vulnerabilities resistances immunities gear senses languages cr source),
+    "npc" =>
       ~w(meta ac initiative hp speed skills vulnerabilities resistances immunities gear senses languages cr source),
     "spell" => ~w(meta casting_time range components duration text higher_levels source),
     "item" => ~w(meta text source)
@@ -35,6 +37,9 @@ defmodule AtelierMj.Cards.Card do
     field :name, :string
     field :data, :map, default: %{}
     field :source_url, :string
+    field :image_path, :string
+    field :image_content_type, :string
+    field :image_fit, :string, default: "cover"
 
     belongs_to :user, AtelierMj.Accounts.User
 
@@ -42,8 +47,15 @@ defmodule AtelierMj.Cards.Card do
   end
 
   def kinds, do: @kinds
-  def kind_options, do: [{"Monstre", "monster"}, {"Sort", "spell"}, {"Objet magique", "item"}]
+
+  def kind_options,
+    do: [{"Monstre", "monster"}, {"PNJ", "npc"}, {"Sort", "spell"}, {"Objet magique", "item"}]
+
+  @doc "Les PNJ utilisent la mise en page d'un monstre."
+  def stat_block?(kind), do: kind in ["monster", "npc"]
+
   def kind_label("monster"), do: "Monstre"
+  def kind_label("npc"), do: "PNJ"
   def kind_label("spell"), do: "Sort"
   def kind_label("item"), do: "Objet magique"
   def kind_label(_), do: "Carte"
@@ -52,13 +64,17 @@ defmodule AtelierMj.Cards.Card do
   def abilities, do: @abilities
   def section_titles, do: @section_titles
 
+  def image_changeset(card, attrs),
+    do: cast(card, attrs, [:image_path, :image_content_type])
+
   def changeset(card, attrs) do
     card
-    |> cast(attrs, [:kind, :name, :source_url])
+    |> cast(attrs, [:kind, :name, :source_url, :image_fit])
     |> validate_required([:kind, :name], message: "obligatoire")
     |> validate_inclusion(:kind, @kinds)
     |> validate_length(:name, max: 160)
     |> validate_length(:source_url, max: 500)
+    |> validate_inclusion(:image_fit, ~w(cover contain))
     |> put_data(attrs)
   end
 
@@ -84,7 +100,7 @@ defmodule AtelierMj.Cards.Card do
         {field, text(raw[field] || raw[String.to_atom(field)])}
       end
 
-    if kind == "monster" do
+    if stat_block?(kind) do
       base
       |> Map.put("abilities", normalize_abilities(raw["abilities"] || raw[:abilities] || %{}))
       |> Map.put("sections", normalize_sections(raw["sections"] || raw[:sections] || []))

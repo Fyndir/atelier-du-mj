@@ -13,6 +13,11 @@ defmodule AtelierMjWeb.ImageURL do
 
   def token_src(%{id: id, image_path: path}, _side), do: "/files/tokens/#{id}?v=#{version(path)}"
 
+  def card_image_src(%{id: id, image_path: path}) when is_binary(path),
+    do: "/files/cards/#{id}?v=#{version(path)}"
+
+  def card_image_src(_), do: nil
+
   def map_src(%{id: id, image_path: path}), do: "/files/maps/#{id}?v=#{version(path)}"
 
   defp version(path), do: path |> :erlang.phash2() |> Integer.to_string(36)

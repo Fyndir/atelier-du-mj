@@ -45,3 +45,46 @@
 /* Impression : cartes jointives, traits de coupe fins */
 .card-sheet { display: grid; justify-content: center; align-content: start; padding-top: 6mm; }
 .card-sheet .dnd-card { border-radius: 0; outline: 0.2mm dashed #9a9a9a; outline-offset: 0; }
+
+/* --- Types --- */
+.dnd-card-npc { --dc-accent: #2f5d3a; }
+
+/* --- Dos de carte --- */
+.dc-back { padding: 0; position: relative; }
+.dc-back-frame {
+  position: absolute; inset: 2.2mm; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 3mm;
+  border: 0.5mm solid var(--dc-accent); outline: 0.25mm solid var(--dc-accent); outline-offset: -1.4mm;
+  color: var(--dc-accent);
+  background:
+    radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.85) 0 28%, transparent 62%),
+    repeating-linear-gradient(45deg, transparent 0 2.2mm, color-mix(in srgb, var(--dc-accent) 9%, transparent) 2.2mm 2.5mm),
+    repeating-linear-gradient(-45deg, transparent 0 2.2mm, color-mix(in srgb, var(--dc-accent) 9%, transparent) 2.2mm 2.5mm),
+    var(--dc-paper);
+}
+.dc-corner { position: absolute; width: 4mm; height: 4mm; background: var(--dc-accent); transform: rotate(45deg); }
+.dc-corner-tl { top: -2mm; left: -2mm; }
+.dc-corner-tr { top: -2mm; right: -2mm; }
+.dc-corner-bl { bottom: -2mm; left: -2mm; }
+.dc-corner-br { bottom: -2mm; right: -2mm; }
+.dc-emblem { width: 55%; max-width: 60mm; fill: currentColor; }
+.dc-emblem .ring { fill: none; stroke: currentColor; stroke-width: 2.2; }
+.dc-emblem .ring.thin { stroke-width: 0.8; }
+.dc-emblem .hole { fill: var(--dc-paper); }
+.dc-emblem .facet { fill: none; stroke: var(--dc-paper); stroke-width: 1.4; }
+.dc-back-label {
+  margin: 0; font-variant: small-caps; letter-spacing: 0.18em; font-weight: bold;
+  font-size: 13pt; border-top: 0.3mm solid currentColor; border-bottom: 0.3mm solid currentColor; padding: 0.4mm 3mm;
+}
+.dnd-card[style*="width: 63mm"] .dc-back-label, .dc-sized[style*="width: 63mm"] .dc-back-label { font-size: 11pt; }
+.dc-back-art { position: absolute; inset: 0; background: var(--dc-paper); display: flex; }
+.dc-back-art img { width: 100%; height: 100%; display: block; }
+.dc-back-art img.fit-cover { object-fit: cover; }
+.dc-back-art img.fit-contain { object-fit: contain; padding: 2mm; }
+.dc-back-has-art { border-color: var(--dc-accent); }
+
+/* Aperçu recto / verso */
+.card-preview-pair { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-start; }
+.card-preview-pair figure { margin: 0; display: flex; flex-direction: column; gap: .3rem; }
+.card-preview-pair figcaption { font-size: .8rem; color: #6d665c; }
+.card-preview-pair .dnd-card { box-shadow: 0 2px 8px rgba(0, 0, 0, .25); }

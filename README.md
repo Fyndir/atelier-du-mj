@@ -97,7 +97,7 @@ administrateurs créent des comptes.
 | --- | --- |
 | ![Jetons](docs/screenshots/07-jetons.png) | ![Planche](docs/screenshots/08-planche.png) |
 
-### Cartes D&D 2024 (monstres, sorts, objets magiques)
+### Cartes D&D 2024 (monstres, PNJ, sorts, objets magiques)
 
 - **Import depuis AideDD** : collez l'adresse d'une fiche (monstre, sort ou objet) ;
   le serveur lit cette seule page, à votre demande, et remplit la carte. L'adresse
@@ -114,6 +114,14 @@ administrateurs créent des comptes.
   **A6 105 × 148 mm**, sur le papier de votre choix : la police est réduite pour
   que tout tienne, puis le texte est réparti sur plusieurs cartes numérotées
   (1/2, 2/2) si besoin ; cartes jointives avec traits de coupe.
+
+- **Dos de carte** : l'illustration de la carte (image envoyée, cadrage « remplir »
+  ou « image entière »), sinon un dos générique qui indique le type : Monstre, PNJ,
+  Sort, Objet magique. À l'impression, chaque page de rectos est suivie de la page
+  des dos, colonnes inversées pour tomber pile en recto verso (retournement sur le
+  bord long) ; option « sans les dos ».
+
+![Dos génériques](docs/screenshots/17-dos-generiques.png)
 
 Le contenu des fiches reste la propriété de ses ayants droit (Wizards of the Coast,
 traductions AideDD) : ces cartes sont destinées à votre usage personnel à la table.
@@ -268,7 +276,7 @@ Chaque requête porte son `request_id` et l'utilisateur connecté (`user_id`). L
 | `user_created`, `user_deleted`, `password_changed`, `password_reset`, `forbidden`, `admin_missing` | comptes et accès |
 | `map_uploaded`, `grid_detected`, `grid_not_found`, `map_calibrated`, `map_printed`, `map_deleted` | cartes |
 | `text_detected`, `text_detection_failed`, `map_cleaned`, `map_restored` | effacement des textes |
-| `card_imported`, `card_import_failed`, `card_created`, `cards_printed` | cartes D&D |
+| `card_imported`, `card_import_failed`, `card_created`, `card_image_set`, `cards_printed` | cartes D&D |
 | `token_uploaded`, `token_back_set`, `token_deleted`, `sheet_created`, `sheet_printed` | jetons et planches |
 
 ```bash

@@ -629,20 +629,49 @@
     const sources = document.querySelectorAll(".card-sources [data-card-source]");
     const cards = layoutAll(sources, formatOf(w), w, h);
     const perPage = cols * rows;
-    root.replaceChildren();
-    for (let i = 0; i < cards.length; i += perPage) {
+    const withBacks = root.dataset.backs === "true";
+    const makeSheet = (side) => {
       const sheet = document.createElement("section");
-      sheet.className = "sheet card-sheet";
+      sheet.className = `sheet card-sheet card-sheet-${side}`;
       sheet.style.width = pw + "mm";
       sheet.style.height = ph + "mm";
       sheet.style.gridTemplateColumns = `repeat(${cols}, ${w}mm)`;
       sheet.style.gridAutoRows = h + "mm";
-      cards.slice(i, i + perPage).forEach((c) => sheet.appendChild(c));
-      root.appendChild(sheet);
+      return sheet;
+    };
+    const backFor = (card) => {
+      const template = document.querySelector(`.card-sources [data-card-back="${card.dataset.cardId}"]`);
+      if (!template) return null;
+      const back = template.cloneNode(true);
+      back.removeAttribute("id");
+      back.classList.add("dc-sized");
+      back.style.width = w + "mm";
+      back.style.height = h + "mm";
+      return back;
+    };
+    root.replaceChildren();
+    for (let i = 0; i < cards.length; i += perPage) {
+      const front = makeSheet("front");
+      const back = withBacks ? makeSheet("back") : null;
+      cards.slice(i, i + perPage).forEach((card, k) => {
+        const row = Math.floor(k / cols) + 1, col = (k % cols) + 1;
+        card.style.gridRow = row;
+        card.style.gridColumn = col;
+        front.appendChild(card);
+        const b = back && backFor(card);
+        if (b) {
+          // Retournement sur le bord long : les colonnes sont inversées.
+          b.style.gridRow = row;
+          b.style.gridColumn = cols - col + 1;
+          back.appendChild(b);
+        }
+      });
+      root.appendChild(front);
+      if (back) root.appendChild(back);
     }
     const summary = document.getElementById("cards-summary");
     if (summary)
-      summary.textContent = `${cards.length} carte(s) imprimée(s) · ${Math.ceil(cards.length / perPage)} page(s) · ${cols} × ${rows} par page`;
+      summary.textContent = `${cards.length} carte(s) · ${Math.ceil(cards.length / perPage) * (withBacks ? 2 : 1)} page(s)${withBacks ? " (rectos et dos)" : ""} · ${cols} × ${rows} par page`;
     root.dataset.ready = "true";
   }
 

@@ -37,7 +37,16 @@ defmodule AtelierMjWeb.CardLive.Show do
         {:ok, socket |> put_flash(:error, "Carte introuvable.") |> push_navigate(to: ~p"/cards")}
 
       card ->
-        {:ok, assign(socket, card: card, page_title: card.name, format: "poker", errors: [])}
+        {:ok,
+         socket
+         |> assign(card: card, page_title: card.name, format: "poker", errors: [])
+         |> allow_upload(:art,
+           accept: ~w(.png .jpg .jpeg .webp .gif),
+           max_entries: 1,
+           auto_upload: true,
+           progress: &handle_art_progress/3,
+           max_file_size: Application.fetch_env!(:atelier_mj, :max_upload_bytes)
+         )}
     end
   end
 
@@ -77,6 +86,13 @@ defmodule AtelierMjWeb.CardLive.Show do
     save_data(socket, Map.put(card.data, "sections", sections))
   end
 
+  def handle_event("validate_art", _params, socket), do: {:noreply, socket}
+
+  def handle_event("remove_image", _params, socket) do
+    {:ok, card} = Cards.remove_image(socket.assigns.card)
+    {:noreply, socket |> assign(card: card) |> put_flash(:info, "Illustration retirée.")}
+  end
+
   def handle_event("duplicate", _params, socket) do
     {:ok, copy} = Cards.duplicate_card(socket.assigns.current_user, socket.assigns.card)
 
@@ -87,6 +103,28 @@ defmodule AtelierMjWeb.CardLive.Show do
   def handle_event("delete", _params, socket) do
     {:ok, _} = Cards.delete_card(socket.assigns.card)
     {:noreply, socket |> put_flash(:info, "Carte supprimée.") |> push_navigate(to: ~p"/cards")}
+  end
+
+  defp handle_art_progress(:art, entry, socket) do
+    if entry.done? do
+      card = socket.assigns.card
+
+      result =
+        consume_uploaded_entry(socket, entry, fn %{path: path} ->
+          {:ok, Cards.set_image(card, path)}
+        end)
+
+      case result do
+        {:ok, card} ->
+          {:noreply,
+           socket |> assign(card: card) |> put_flash(:info, "Illustration enregistrée.")}
+
+        _ ->
+          {:noreply, put_flash(socket, :error, "Image refusée.")}
+      end
+    else
+      {:noreply, socket}
+    end
   end
 
   defp save_data(socket, data) do
@@ -143,17 +181,31 @@ defmodule AtelierMjWeb.CardLive.Show do
             </option>
           </select>
         </form>
-        <div
-          id="card-preview-wrap"
-          phx-hook="CardPreview"
-          data-width={@fmt.w}
-          data-height={@fmt.h}
-          data-format={@format}
-        >
-          <div class="card-sources" aria-hidden="true">
-            <CardComponents.card_source card={@card} id="card-source" />
-          </div>
-          <div id="card-preview" class="card-preview-out" phx-update="ignore"></div>
+        <div class="card-preview-pair">
+          <figure>
+            <figcaption>Recto</figcaption>
+            <div
+              id="card-preview-wrap"
+              phx-hook="CardPreview"
+              data-width={@fmt.w}
+              data-height={@fmt.h}
+              data-format={@format}
+            >
+              <div class="card-sources" aria-hidden="true">
+                <CardComponents.card_source card={@card} id="card-source" />
+              </div>
+              <div id="card-preview" class="card-preview-out" phx-update="ignore"></div>
+            </div>
+          </figure>
+          <figure>
+            <figcaption>Dos</figcaption>
+            <CardComponents.card_back
+              card={@card}
+              id="card-back-preview"
+              width={@fmt.w}
+              height={@fmt.h}
+            />
+          </figure>
         </div>
         <p class="hint" id="card-count"></p>
         <p :if={@card.source_url} class="hint">
@@ -166,7 +218,26 @@ defmodule AtelierMjWeb.CardLive.Show do
         <section class="panel-block">
           <p :for={e <- @errors} class="field-error">{e}</p>
           <form id="card-form" phx-change="save" phx-submit="save">
-            <input type="hidden" name="card[kind]" value={@card.kind} />
+            <%= if Card.stat_block?(@card.kind) do %>
+              <div class="field">
+                <label for="card_kind">Type</label>
+                <select name="card[kind]" id="card_kind">
+                  <option value="monster" selected={@card.kind == "monster"}>Monstre</option>
+                  <option value="npc" selected={@card.kind == "npc"}>PNJ</option>
+                </select>
+              </div>
+            <% else %>
+              <input type="hidden" name="card[kind]" value={@card.kind} />
+            <% end %>
+            <div :if={@card.image_path} class="field">
+              <label for="card_image_fit">Cadrage de l'illustration</label>
+              <select name="card[image_fit]" id="card_image_fit">
+                <option value="cover" selected={@card.image_fit == "cover"}>
+                  Remplir la carte (recadrée)
+                </option>
+                <option value="contain" selected={@card.image_fit == "contain"}>Image entière</option>
+              </select>
+            </div>
             <div class="field">
               <label for="card_name">Nom</label>
               <input
@@ -188,7 +259,7 @@ defmodule AtelierMjWeb.CardLive.Show do
               />
             </div>
 
-            <%= if @card.kind == "monster" do %>
+            <%= if Card.stat_block?(@card.kind) do %>
               <table class="abilities-edit">
                 <tr>
                   <th></th>
@@ -274,6 +345,33 @@ defmodule AtelierMjWeb.CardLive.Show do
               />
             </div>
           </form>
+        </section>
+        <section class="panel-block" id="art-panel">
+          <h2>Illustration du dos</h2>
+          <p class="hint">
+            Votre propre image du {String.downcase(Card.kind_label(@card.kind))}. Sans illustration,
+            le dos affiche un motif qui indique le type de carte.
+          </p>
+          <form id="art-form" phx-change="validate_art">
+            <label class="dropzone dropzone-small" phx-drop-target={@uploads.art.ref}>
+              <.live_file_input upload={@uploads.art} />
+              <span>
+                {if @card.image_path, do: "Remplacer l'illustration", else: "Choisir une image"}
+              </span>
+            </label>
+            <p :for={err <- upload_errors(@uploads.art)} class="field-error">
+              {AtelierMjWeb.MapLive.Index.upload_error(err)}
+            </p>
+          </form>
+          <button
+            :if={@card.image_path}
+            type="button"
+            class="btn btn-small btn-danger"
+            phx-click="remove_image"
+            id="remove-image"
+          >
+            Retirer l'illustration
+          </button>
         </section>
         <section class="panel-block btn-row">
           <.button phx-click="duplicate">Dupliquer</.button>

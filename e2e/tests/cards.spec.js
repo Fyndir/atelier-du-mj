@@ -113,3 +113,76 @@ test("texte trop long : réparti sur plusieurs cartes", async ({ page, browser, 
   await page.locator("#format-select").selectOption("a6");
   await expect.poll(() => page.locator("#card-preview .dnd-card").count()).toBeLessThan(n);
 });
+
+test("dos des cartes : illustration ou motif du type, en miroir", async ({ page, browser, context }) => {
+  test.setTimeout(90_000);
+  const user = await createUser(browser);
+  await login(page, user.email, user.password);
+
+  // Une carte de monstre avec illustration, un sort sans.
+  for (const [kind, name] of [["monster", "Vouivre des brumes"], ["spell", "Voile d'ombre"]]) {
+    await page.goto("/cards");
+    await waitForLiveView(page);
+    await page.locator(`button[phx-value-kind=${kind}]`).click();
+    await expect(page).toHaveURL(/\/cards\/\d+$/);
+    await waitForLiveView(page);
+    await page.locator("#card_name").fill(name);
+    await page.locator("#card_name").blur();
+    await expect(page.locator("h1")).toContainText(name);
+    await expect(page.locator("#card-back-preview")).toHaveAttribute("data-back-kind", kind);
+
+    if (kind === "monster") {
+      // Illustration originale dessinée pour le test.
+      const art = await page.evaluate(() => {
+        const c = document.createElement("canvas");
+        c.width = 300; c.height = 420;
+        const g = c.getContext("2d");
+        const grad = g.createLinearGradient(0, 0, 0, 420);
+        grad.addColorStop(0, "#2a4d69"); grad.addColorStop(1, "#4b86b4");
+        g.fillStyle = grad; g.fillRect(0, 0, 300, 420);
+        g.fillStyle = "#e7eff6";
+        g.beginPath(); g.ellipse(150, 230, 90, 130, 0, 0, 2 * Math.PI); g.fill();
+        g.fillStyle = "#2a4d69";
+        g.beginPath(); g.arc(120, 190, 12, 0, 2 * Math.PI); g.arc(180, 190, 12, 0, 2 * Math.PI); g.fill();
+        return c.toDataURL("image/png");
+      });
+      await page.locator("#art-form input[type=file]").setInputFiles({
+        name: "vouivre.png", mimeType: "image/png", buffer: Buffer.from(art.split(",")[1], "base64"),
+      });
+      await expect(page.getByText("Illustration enregistrée.")).toBeVisible();
+      await expect(page.locator("#card-back-preview")).toHaveAttribute("data-back-kind", "art");
+      await shot(page, "15-carte-illustration");
+    }
+  }
+
+  await page.goto("/cards");
+  await waitForLiveView(page);
+  await page.locator("#select-all").click();
+  const [print] = await Promise.all([context.waitForEvent("page"), page.locator("#print-cards").click()]);
+  await print.waitForLoadState();
+  await expect(print.locator("#card-print[data-ready=true]")).toBeAttached();
+
+  // Une page de rectos puis une page de dos.
+  await expect(print.locator(".card-sheet-front")).toHaveCount(1);
+  await expect(print.locator(".card-sheet-back")).toHaveCount(1);
+  const backs = print.locator(".card-sheet-back .dc-back");
+  await expect(backs).toHaveCount(2);
+  await expect(print.locator('.card-sheet-back [data-back-kind="art"]')).toHaveCount(1);
+  await expect(print.locator('.card-sheet-back [data-back-kind="spell"]')).toContainText("Sort");
+
+  // Chaque dos est le symétrique de son recto par rapport au centre de la page.
+  const frontSheet = await print.locator(".card-sheet-front").boundingBox();
+  const backSheet = await print.locator(".card-sheet-back").boundingBox();
+  const fronts = print.locator(".card-sheet-front .dnd-card");
+  for (let i = 0; i < 2; i++) {
+    const f = await fronts.nth(i).boundingBox();
+    const id = await fronts.nth(i).getAttribute("data-card-id");
+    const b = await print.locator(`.card-sheet-back [data-card-back="${id}"]`).boundingBox();
+    if (!f || !b || !frontSheet || !backSheet) throw new Error("éléments absents");
+    const fx = f.x - frontSheet.x, bx = b.x - backSheet.x;
+    expect(Math.abs(fx - (backSheet.width - bx - b.width))).toBeLessThan(1.5);
+    expect(Math.abs((f.y - frontSheet.y) - (b.y - backSheet.y))).toBeLessThan(1.5);
+  }
+  await print.locator(".card-sheet-back").scrollIntoViewIfNeeded();
+  await shot(print, "16-impression-dos");
+});

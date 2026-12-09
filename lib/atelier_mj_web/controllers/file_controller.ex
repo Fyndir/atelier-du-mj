@@ -2,7 +2,7 @@ defmodule AtelierMjWeb.FileController do
   @moduledoc "Sert les images envoyées, uniquement à leur propriétaire."
   use AtelierMjWeb, :controller
 
-  alias AtelierMj.{Maps, Storage, Tokens}
+  alias AtelierMj.{Cards, Maps, Storage, Tokens}
 
   def map(conn, %{"id" => id}) do
     serve(conn, Maps.get_map(conn.assigns.current_user, id))
@@ -10,6 +10,16 @@ defmodule AtelierMjWeb.FileController do
 
   def token(conn, %{"id" => id}) do
     serve(conn, Tokens.get_token(conn.assigns.current_user, id))
+  end
+
+  def card(conn, %{"id" => id}) do
+    case Cards.get_card(conn.assigns.current_user, id) do
+      %{image_path: rel, image_content_type: type} when is_binary(rel) ->
+        serve(conn, %{image_path: rel, content_type: type})
+
+      _ ->
+        serve(conn, nil)
+    end
   end
 
   def token_back(conn, %{"id" => id}) do
