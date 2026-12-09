@@ -18,6 +18,9 @@ test("donjon : étages, carte, jetons, PNJ, objets, impression complète", async
 
   // Nouveau donjon de 2 étages.
   await page.getByRole("link", { name: "Donjons" }).click();
+  // Navigation LiveView : attendre la nouvelle page avant de remplir le formulaire.
+  await expect(page).toHaveURL(/\/dungeons$/);
+  await expect(page.getByLabel("Nombre d'étages")).toBeVisible();
   await waitForLiveView(page);
   await page.getByLabel("Nom", { exact: true }).fill("Crypte du roi-sorcier");
   await page.getByLabel("Nombre d'étages").fill("2");

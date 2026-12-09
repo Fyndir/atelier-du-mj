@@ -18,6 +18,9 @@ test("commande de la boîte imprimée : contenu prévu et formulaire", async ({ 
 
   // … sur l'étage d'un donjon.
   await page.getByRole("link", { name: "Donjons" }).click();
+  // Navigation LiveView : attendre la nouvelle page avant de remplir le formulaire.
+  await expect(page).toHaveURL(/\/dungeons$/);
+  await expect(page.getByLabel("Nombre d'étages")).toBeVisible();
   await waitForLiveView(page);
   await page.getByLabel("Nom", { exact: true }).fill("Boîte de test");
   await page.getByLabel("Nombre d'étages").fill("1");
