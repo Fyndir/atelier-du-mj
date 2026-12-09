@@ -20,6 +20,8 @@ defmodule AtelierMj.Tokens.Token do
     field :width_in, :float, default: 1.0
     field :height_in, :float, default: 1.0
     field :shape, :string, default: "square"
+    field :back_image_path, :string
+    field :back_content_type, :string
 
     belongs_to :user, AtelierMj.Accounts.User
 
@@ -35,6 +37,8 @@ defmodule AtelierMj.Tokens.Token do
     |> validate_required([:name, :image_path, :content_type])
     |> validate_common()
   end
+
+  def back_changeset(token, attrs), do: cast(token, attrs, [:back_image_path, :back_content_type])
 
   def changeset(token, attrs) do
     token

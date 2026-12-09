@@ -59,6 +59,7 @@ defmodule AtelierMjWeb do
       import Phoenix.HTML
       import AtelierMjWeb.CoreComponents
       import AtelierMjWeb.Format
+      import AtelierMjWeb.ImageURL
 
       alias Phoenix.LiveView.JS
 

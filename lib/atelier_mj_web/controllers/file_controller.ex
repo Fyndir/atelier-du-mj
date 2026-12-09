@@ -12,6 +12,16 @@ defmodule AtelierMjWeb.FileController do
     serve(conn, Tokens.get_token(conn.assigns.current_user, id))
   end
 
+  def token_back(conn, %{"id" => id}) do
+    case Tokens.get_token(conn.assigns.current_user, id) do
+      %{back_image_path: rel, back_content_type: type} when is_binary(rel) ->
+        serve(conn, %{image_path: rel, content_type: type})
+
+      _ ->
+        serve(conn, nil)
+    end
+  end
+
   defp serve(conn, nil), do: conn |> send_resp(404, "Introuvable") |> halt()
 
   defp serve(conn, %{image_path: rel, content_type: type}) do

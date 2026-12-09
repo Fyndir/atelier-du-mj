@@ -33,6 +33,7 @@ defmodule AtelierMjWeb.Router do
 
     get "/files/maps/:id", FileController, :map
     get "/files/tokens/:id", FileController, :token
+    get "/files/tokens/:id/back", FileController, :token_back
 
     get "/print/maps/:id", PrintController, :map
     get "/print/sheets/:id", PrintController, :sheet

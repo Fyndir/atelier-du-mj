@@ -63,8 +63,15 @@ administrateurs créent des comptes.
 - Import de plusieurs images à la fois, avec taille et forme (carré / rond) par défaut.
 - Taille de chaque jeton **en pouces** (de 0,25 à 10 po), saisie libre ou boutons
   rapides ½, 1, 2, 3, 4 po (tailles de créatures usuelles). Équivalent en cm affiché.
-- Planches : choix des jetons et des quantités, papier, orientation, marges et
-  espacement ; aperçu des pages en direct ; les plus grands jetons sont placés en premier.
+- Image de **verso** facultative par jeton (sinon le verso reprend le recto).
+- Planches : pour chaque jeton, **nombre d'exemplaires** et case **recto verso** ;
+  papier, orientation, marges et espacement ; aperçu des pages en direct (rectos et
+  versos) ; les plus grands jetons sont placés en premier.
+- Deux modes pour les jetons recto verso :
+  - **par l'imprimante** : chaque feuille est suivie de sa page verso, où les jetons
+    sont placés en miroir (imprimer en recto verso, retournement sur le bord long en
+    portrait, sur le bord court en paysage) ;
+  - **à plier** : recto et verso (retourné) empilés avec une ligne de pliure.
 
 | Jetons | Planche |
 | --- | --- |
@@ -216,7 +223,7 @@ Chaque requête porte son `request_id` et l'utilisateur connecté (`user_id`). L
 | `login_success`, `login_failure`, `logout` | connexions (échecs avec IP) |
 | `user_created`, `user_deleted`, `password_changed`, `password_reset`, `forbidden`, `admin_missing` | comptes et accès |
 | `map_uploaded`, `grid_detected`, `grid_not_found`, `map_calibrated`, `map_printed`, `map_deleted` | cartes |
-| `token_uploaded`, `token_deleted`, `sheet_created`, `sheet_printed` | jetons et planches |
+| `token_uploaded`, `token_back_set`, `token_deleted`, `sheet_created`, `sheet_printed` | jetons et planches |
 
 ```bash
 docker compose exec app grep "event=login_failure" /app/data/logs/atelier_mj.log

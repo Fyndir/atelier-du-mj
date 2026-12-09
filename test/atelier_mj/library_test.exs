@@ -55,15 +55,26 @@ defmodule AtelierMj.LibraryTest do
     {:ok, sheet} = Tokens.set_quantity(sheet, goblin.id, 6)
     {:ok, sheet} = Tokens.set_quantity(sheet, ogre.id, 1)
 
-    assert Enum.sort(Enum.map(Tokens.sheet_entries(user, sheet), fn {t, q} -> {t.id, q} end)) ==
+    assert Enum.sort(Enum.map(Tokens.sheet_entries(user, sheet), fn {t, q, _} -> {t.id, q} end)) ==
              Enum.sort([{goblin.id, 6}, {ogre.id, 1}])
 
     {:ok, sheet} = Tokens.set_quantity(sheet, goblin.id, 0)
-    assert [{%{id: id}, 1}] = Tokens.sheet_entries(user, sheet)
+    assert [{%{id: id}, 1, false}] = Tokens.sheet_entries(user, sheet)
     assert id == ogre.id
+
+    {:ok, sheet} = Tokens.set_item(sheet, ogre.id, %{double_sided: true})
+    assert [{_, 1, true}] = Tokens.sheet_entries(user, sheet)
 
     # Les jetons d'un autre utilisateur ne sont jamais utilisés.
     assert [] = Tokens.sheet_entries(other, sheet)
-    assert %{pages: [[_]]} = Tokens.sheet_layout(user, sheet)
+    assert %{pages: [%{front: [_], back: [_]}]} = Tokens.sheet_layout(user, sheet)
+
+    # Verso : image dédiée, puis retrait.
+    {:ok, ogre} = Tokens.set_back_image(ogre, tmp_png(AtelierMj.TestPNG.solid(16, 16)))
+    assert {:ok, back_path} = Storage.absolute_path(ogre.back_image_path)
+    assert File.exists?(back_path)
+    {:ok, ogre} = Tokens.remove_back_image(ogre)
+    refute ogre.back_image_path
+    refute File.exists?(back_path)
   end
 end

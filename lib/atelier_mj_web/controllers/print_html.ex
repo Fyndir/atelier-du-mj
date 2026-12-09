@@ -15,6 +15,47 @@ defmodule AtelierMjWeb.PrintHTML do
       "left: #{css_in(-tile.src_x * scale_x)}; top: #{css_in(-tile.src_y * scale_y)};"
   end
 
+  attr :placement, :map, required: true
+  attr :margin, :float, required: true
+
+  @doc "Jeton imprimé : simple (recto ou verso) ou bloc à plier."
+  def placed_token(%{placement: %{kind: :fold}} = assigns) do
+    ~H"""
+    <div
+      class="token-fold"
+      data-token={@placement.token.name}
+      data-side="fold"
+      style={"left: #{css_in(@margin + @placement.x)}; top: #{css_in(@margin + @placement.y)}; width: #{css_in(@placement.width)}; height: #{css_in(2 * @placement.height)};"}
+    >
+      <div
+        class={["token-half", "token-#{@placement.token.shape}"]}
+        style={"height: #{css_in(@placement.height)};"}
+      >
+        <img src={token_src(@placement.token, :front)} alt={@placement.token.name} />
+      </div>
+      <div
+        class={["token-half", "token-half-back", "token-#{@placement.token.shape}"]}
+        style={"height: #{css_in(@placement.height)};"}
+      >
+        <img src={token_src(@placement.token, :back)} alt="" />
+      </div>
+    </div>
+    """
+  end
+
+  def placed_token(assigns) do
+    ~H"""
+    <div
+      class={["token", "token-#{@placement.token.shape}"]}
+      data-token={@placement.token.name}
+      data-side={@placement.side}
+      style={"left: #{css_in(@margin + @placement.x)}; top: #{css_in(@margin + @placement.y)}; width: #{css_in(@placement.width)}; height: #{css_in(@placement.height)};"}
+    >
+      <img src={token_src(@placement.token, @placement.side)} alt={@placement.token.name} />
+    </div>
+    """
+  end
+
   def grid_style(map) do
     size = css_in(map.cell_size_in)
     "background-size: #{size} #{size};"
