@@ -7,14 +7,21 @@
   // ---------------------------------------------------------------------------
   // Détection de grille
   //
-  // On mesure, pour chaque colonne (resp. ligne), la somme des variations de
-  // luminosité horizontales (resp. verticales). Les lignes d'une grille forment
-  // des pics réguliers dans ces profils ; leur période (autocorrélation) donne
-  // la taille d'une case et leur phase la position d'une ligne de grille.
+  // 1. On repère les pixels qui appartiennent à une ligne fine (plus sombres ou
+  //    plus clairs que leurs deux voisins à 2 px), et on les compte par colonne
+  //    et par ligne. Une grille, même pâle et limitée aux sols, crée des pics
+  //    réguliers dans ces profils ; les contours des dessins, eux, sont irréguliers.
+  // 2. L'autocorrélation de chaque profil révèle la période. On cherche la taille
+  //    de case P qui aligne le mieux un « peigne » P, 2P, 3P… sur les deux axes
+  //    à la fois (cases carrées), puis on vérifie les sous-multiples P/2…P/8
+  //    pour ne pas retenir un multiple de la vraie case.
+  // 3. La phase du peigne donne la position d'une ligne de grille.
   // ---------------------------------------------------------------------------
 
-  const MAX_DIM = 1600;
-  const MIN_CONFIDENCE = 0.3;
+  const MAX_DIM = 3000;
+  const MIN_CELL = 6;
+  const LINE_CONTRAST = 6;
+  const MIN_CONFIDENCE = 0.12;
 
   function grayscale(img) {
     const w0 = img.naturalWidth, h0 = img.naturalHeight;
@@ -31,17 +38,20 @@
     for (let i = 0, j = 0; i < gray.length; i++, j += 4) {
       gray[i] = 0.299 * data[j] + 0.587 * data[j + 1] + 0.114 * data[j + 2];
     }
-    return { gray, w, h, scaleX: w / w0, scaleY: h / h0 };
+    return { gray, w, h, scale: w / w0 };
   }
 
-  function profiles({ gray, w, h }) {
+  // Nombre de pixels « sur une ligne fine » par colonne (cols) et par ligne (rows).
+  function lineProfiles({ gray, w, h }) {
     const cols = new Float64Array(w);
     const rows = new Float64Array(h);
-    for (let y = 1; y < h; y++) {
-      for (let x = 1; x < w; x++) {
-        const v = gray[y * w + x];
-        cols[x] += Math.abs(v - gray[y * w + x - 1]);
-        rows[y] += Math.abs(v - gray[(y - 1) * w + x]);
+    const lineness = (c, a, b) => Math.max(Math.min(a, b) - c, c - Math.max(a, b));
+    for (let y = 0; y < h; y++) {
+      const o = y * w;
+      for (let x = 0; x < w; x++) {
+        const c = gray[o + x];
+        if (x >= 2 && x < w - 2 && lineness(c, gray[o + x - 2], gray[o + x + 2]) > LINE_CONTRAST) cols[x]++;
+        if (y >= 2 && y < h - 2 && lineness(c, gray[o - 2 * w + x], gray[o + 2 * w + x]) > LINE_CONTRAST) rows[y]++;
       }
     }
     return { cols, rows };
@@ -60,66 +70,29 @@
   }
 
   function autocorr(p, maxLag) {
-    const n = p.length, ac = new Float64Array(maxLag + 1);
-    for (let lag = 0; lag <= maxLag; lag++) {
+    const n = p.length, ac = new Float64Array(maxLag + 2);
+    for (let lag = 0; lag < ac.length; lag++) {
       let s = 0;
       for (let i = 0; i + lag < n; i++) s += p[i] * p[i + lag];
       ac[lag] = s / (n - lag);
     }
     const a0 = ac[0] || 1;
-    for (let lag = 0; lag <= maxLag; lag++) ac[lag] /= a0;
+    for (let lag = 0; lag < ac.length; lag++) ac[lag] /= a0;
     return ac;
   }
 
-  // Position d'un pic affinée par interpolation parabolique.
-  function refine(ac, i) {
-    if (i <= 0 || i >= ac.length - 1) return i;
-    const a = ac[i - 1], b = ac[i], c = ac[i + 1];
-    const d = a - 2 * b + c;
-    return d === 0 ? i : i + 0.5 * (a - c) / d;
+  // Score moyen de l'autocorrélation aux multiples de P (interpolation linéaire).
+  function comb(ac, period) {
+    const k = Math.min(12, Math.floor((ac.length - 2) / period));
+    if (k < 3) return -1;
+    let s = 0;
+    for (let i = 1; i <= k; i++) {
+      const x = i * period, j = Math.floor(x), f = x - j;
+      s += ac[j] * (1 - f) + ac[j + 1] * f;
+    }
+    return s / k;
   }
 
-  function localPeak(ac, around, radius) {
-    let best = -1, bestV = -Infinity;
-    for (let i = Math.max(1, Math.floor(around - radius)); i <= Math.min(ac.length - 2, Math.ceil(around + radius)); i++) {
-      if (ac[i] > bestV) { bestV = ac[i]; best = i; }
-    }
-    return best;
-  }
-
-  function findPeriod(profile, minLag) {
-    const n = profile.length;
-    const maxLag = Math.min(Math.floor(n / 3), 600);
-    if (maxLag <= minLag + 2) return null;
-    const p = detrend(profile, 15);
-    const ac = autocorr(p, maxLag);
-
-    const peaks = [];
-    for (let i = minLag; i < maxLag; i++) {
-      if (ac[i] > ac[i - 1] && ac[i] >= ac[i + 1] && ac[i] > 0) peaks.push(i);
-    }
-    if (!peaks.length) return null;
-    const best = Math.max(...peaks.map((i) => ac[i]));
-    // La plus petite période dont le pic est presque aussi fort que le meilleur
-    // (évite de prendre un multiple de la vraie taille de case).
-    const first = peaks.find((i) => ac[i] >= 0.75 * best);
-    let period = refine(ac, first);
-
-    // Affinage : les pics aux multiples de la période donnent plus de précision.
-    let weighted = period, weights = 1;
-    for (let k = 2; k * period < maxLag - 2; k++) {
-      const i = localPeak(ac, k * period, Math.max(2, period * 0.1));
-      if (i > 0 && ac[i] > 0.5 * ac[first]) {
-        // Le pic k-ième est à k × période : Σ positions / Σ k estime la période.
-        weighted += refine(ac, i);
-        weights += k;
-      }
-    }
-    period = weighted / weights;
-    return { period, confidence: ac[first], profile: p };
-  }
-
-  // Phase de la grille : décalage qui aligne le mieux un peigne de période P sur les pics.
   function findPhase(profile, period) {
     let bestPhase = 0, bestScore = -Infinity;
     for (let phase = 0; phase < period; phase += 0.25) {
@@ -132,21 +105,41 @@
 
   function detectGrid(img) {
     const g = grayscale(img);
-    const { cols, rows } = profiles(g);
-    const px = findPeriod(cols, 6);
-    const py = findPeriod(rows, 6);
-    if (!px || !py) return null;
+    const { cols, rows } = lineProfiles(g);
+    const dx = detrend(cols, 15), dy = detrend(rows, 15);
+    const ax = autocorr(dx, Math.min(Math.floor(g.w / 2), 600));
+    const ay = autocorr(dy, Math.min(Math.floor(g.h / 2), 600));
+    const score = (p) => (comb(ax, p) + comb(ay, p)) / 2;
 
-    const confidence = Math.min(px.confidence, py.confidence);
-    const ratio = (px.period / g.scaleX) / (py.period / g.scaleY);
-    const enoughCells = g.w / px.period >= 3 && g.h / py.period >= 3;
-    if (confidence < MIN_CONFIDENCE || ratio < 0.9 || ratio > 1.1 || !enoughCells) return null;
+    const maxCell = Math.min(g.w, g.h) / 4;
+    if (maxCell <= MIN_CELL) return null;
 
+    let best = MIN_CELL, bestScore = -Infinity;
+    for (let p = MIN_CELL; p < maxCell; p += 0.05) {
+      const s = score(p);
+      if (s > bestScore) { bestScore = s; best = p; }
+    }
+    // Une vraie case donne un score proche à ses multiples : on garde la plus petite.
+    let period = best;
+    for (let k = 2; k <= 8 && best / k >= MIN_CELL; k++) {
+      if (score(best / k) >= 0.7 * bestScore) period = best / k;
+    }
+    // Affinage au centième de pixel.
+    let refined = period, refinedScore = score(period);
+    for (let p = period - 0.5; p <= period + 0.5; p += 0.01) {
+      const s = score(p);
+      if (s > refinedScore) { refinedScore = s; refined = p; }
+    }
+
+    const confidence = Math.min(comb(ax, refined), comb(ay, refined));
+    if (!(confidence >= MIN_CONFIDENCE)) return null;
+
+    const cell = refined / g.scale;
     return {
-      cell_w: px.period / g.scaleX,
-      cell_h: py.period / g.scaleY,
-      offset_x: findPhase(px.profile, px.period) / g.scaleX,
-      offset_y: findPhase(py.profile, py.period) / g.scaleY,
+      cell_w: cell,
+      cell_h: cell,
+      offset_x: findPhase(dx, refined) / g.scale,
+      offset_y: findPhase(dy, refined) / g.scale,
       confidence: confidence,
     };
   }

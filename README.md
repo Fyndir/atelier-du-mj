@@ -49,8 +49,9 @@ administrateurs créent des comptes.
    valeurs restent ajustables au pixel près.
 4. **Réglages d'impression** : papier (A5, A4, A3, A2, US Letter, Legal, Tabloid),
    orientation, marges et taille d'une case imprimée (en pouces, 1 par défaut).
-   L'aperçu montre le découpage, le nombre de pages et suggère l'orientation la
-   plus économe.
+   L'aperçu montre le découpage, le nombre de pages, suggère l'orientation la
+   plus économe et signale une **résolution d'impression trop faible** (pixels par
+   pouce imprimé) quand l'image source est trop petite pour un rendu net.
 5. **Impression** : une page par tuile, dimensionnée en pouces réels. Les tuiles
    sont coupées **le long des lignes de la grille** (nombre entier de cases), avec
    un repère (A1, A2, B1…) pour l'assemblage. Option d'affichage de la grille.
@@ -265,9 +266,15 @@ e2e/                       tests Playwright
 ```
 
 Le découpage et la mise en page sont des fonctions pures, testées unitairement. La
-détection de grille tourne dans le navigateur (canvas) : profils de gradients par
-ligne et colonne, autocorrélation pour trouver la période (taille d'une case), puis
-recherche de phase pour la position de la grille.
+détection de grille tourne dans le navigateur (canvas) :
+
+1. repérage des pixels appartenant à une **ligne fine** (plus sombres ou plus clairs
+   que leurs voisins), comptés par colonne et par ligne ; une grille pâle, même
+   limitée aux sols d'une carte illustrée, produit des pics réguliers ;
+2. autocorrélation des profils, puis recherche de la taille de case qui aligne le
+   mieux un « peigne » de multiples sur les deux axes, en écartant les multiples de
+   la vraie case ;
+3. recherche de phase pour positionner la grille.
 
 ---
 

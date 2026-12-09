@@ -58,6 +58,20 @@ test.describe("Cartes → tuiles", () => {
     await shot(print, "05-impression-tuiles");
   });
 
+  test("carte illustrée : grille pâle limitée aux sols", async ({ page }) => {
+    await upload(page, "painted-map.png");
+    await expect(page.locator("#calib-status")).toContainText("Case étalon détectée");
+    const w = parseFloat(await page.locator("#calib_cell_w").inputValue());
+    expect(Math.abs(w - 24)).toBeLessThan(0.3);
+    const ox = parseFloat(await page.locator("#calib_offset_x").inputValue());
+    expect(Math.min(Math.abs((ox % 24) - 9), Math.abs((ox % 24) - 9 - 24))).toBeLessThan(1.5);
+
+    await page.locator("#save-calibration").click();
+    // 24 px par case imprimée sur 1 pouce : résolution faible signalée.
+    await expect(page.locator("#print-resolution")).toContainText("24 ppp");
+    await expect(page.locator("#print-resolution")).toContainText("faible");
+  });
+
   test("sans grille : la case étalon est placée à la main", async ({ page }) => {
     await upload(page, "no-grid-map.png");
 

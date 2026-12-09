@@ -74,6 +74,8 @@ defmodule AtelierMjWeb.MapsLiveTest do
       |> render_change()
 
     assert html =~ "page(s)"
+    assert html =~ "50 ppp"
+    assert html =~ "faible"
     assert Maps.get_map(user, map.id).paper == "a3"
 
     html = conn |> get(~p"/print/maps/#{map.id}") |> html_response(200)

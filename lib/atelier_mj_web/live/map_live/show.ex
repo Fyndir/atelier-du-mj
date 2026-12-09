@@ -278,6 +278,7 @@ defmodule AtelierMjWeb.MapLive.Show do
       |> assign(:calib, shown_calibration(assigns))
       |> assign(:calib_form, calib_form(assigns))
       |> assign(:better, better_orientation(assigns.page_counts, assigns.map.orientation))
+      |> assign(:ppi, print_ppi(assigns.map))
 
     ~H"""
     <.header>
@@ -316,7 +317,7 @@ defmodule AtelierMjWeb.MapLive.Show do
               <p class="alert alert-info">
                 Case étalon détectée :
                 <strong>{num(@proposal.cell_w)} × {num(@proposal.cell_h)} px</strong>
-                (confiance {round((@proposal.confidence || 0) * 100)} %). Vérifiez la grille en surimpression.
+                — vérifiez que la grille bleue tombe sur celle de la carte avant de valider.
               </p>
             <% @detect == :not_found -> %>
               <p class="alert alert-error">Aucune case étalon détectée.</p>
@@ -511,6 +512,14 @@ defmodule AtelierMjWeb.MapLive.Show do
               soit {num(@plan.image_width_in, 1)} × {num(@plan.image_height_in, 1)} po
               ({cm(@plan.image_width_in)} × {cm(@plan.image_height_in)} cm).
             </p>
+            <p class="hint" id="print-resolution">
+              Résolution à l'impression : <strong>{@ppi} ppp</strong>
+              <span :if={@ppi < 100} class="field-error">
+                — faible, le rendu sera flou. Utilisez si possible une version haute définition de la carte (150 ppp ou plus, soit {round(
+                  150 * @map.cell_size_in
+                )} px par case).
+              </span>
+            </p>
             <p :if={@better} class="hint">
               Astuce : en {if @better == "landscape", do: "paysage", else: "portrait"}, {@page_counts[
                 @better
@@ -534,6 +543,12 @@ defmodule AtelierMjWeb.MapLive.Show do
     </div>
     """
   end
+
+  # Pixels de l'image par pouce imprimé.
+  defp print_ppi(%{cell_w_px: w, cell_size_in: size}) when is_number(w) and size > 0,
+    do: round(w / size)
+
+  defp print_ppi(_), do: 0
 
   defp better_orientation(counts, current) do
     with cur when is_integer(cur) <- counts[current],
