@@ -136,7 +136,10 @@ defmodule AtelierMj.Campaigns do
              progress(import, %{progress: 90, message: "Analyse des donjons et des fiches…"}) do
         analysis =
           lines
-          |> Analyzer.analyze(images, outline: PdfExtractor.outline(pdf))
+          |> Analyzer.analyze(images,
+            outline: PdfExtractor.outline(pdf),
+            creature_names: aidedd_monster_names()
+          )
           |> Map.put("pages", pages)
           |> Map.put("mode", mode)
 
@@ -350,6 +353,17 @@ defmodule AtelierMj.Campaigns do
         {:ok, level} = Dungeons.rename_level(level, String.slice(info["name"], 0, 120))
         st = put_map(st, level, info, d)
 
+        # Une carte d'événement par lieu numéroté du plan (marqueur 1 → « O1. … »).
+        for ev <- info["events"] || [] do
+          Dungeons.add_event(dungeon, %{
+            "title" => String.slice("#{ev["code"]}. #{ev["name"]}", 0, 120),
+            "trigger" =>
+              String.slice("Marqueur #{ev["marker"]} du plan « #{info["name"]} »", 0, 200),
+            "text" => ev["text"],
+            "level_id" => level.id
+          })
+        end
+
         Enum.reduce(info["creatures"], st, fn creature, st ->
           add_creature(st, Dungeons.get_level(st.user, dungeon.id, level.id), creature, d, info)
         end)
@@ -391,7 +405,7 @@ defmodule AtelierMj.Campaigns do
 
     # Personnage du livre : sa propre fiche. Sinon version 2024 d'abord (AideDD),
     # puis la fiche du livre, sinon alerte.
-    character? = sb != nil and sb["character"] != nil
+    character? = sb != nil and (sb["character"] != nil or sb["book"] == true)
 
     {st, card} =
       case if(character?, do: {st, :book}, else: card_from_aidedd(st, creature["name"])) do
@@ -452,6 +466,15 @@ defmodule AtelierMj.Campaigns do
 
       card ->
         {st, card}
+    end
+  end
+
+  # Noms des monstres AideDD 2024, pour reconnaître les créatures citées sans
+  # renvoi (« quatre méphites de vapeur »). Vide si AideDD est injoignable.
+  defp aidedd_monster_names do
+    case AideDD.index() do
+      {:ok, index} -> Enum.map(index, &elem(&1, 0))
+      _ -> []
     end
   end
 
