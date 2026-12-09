@@ -1,0 +1,31 @@
+# Elixir / Mix
+/_build/
+/deps/
+/cover/
+/doc/
+/.fetch
+erl_crash.dump
+*.ez
+/tmp/
+
+# Données locales (images envoyées, journaux)
+/priv/uploads/
+/logs/
+*.log
+
+# Secrets et configuration personnelle : ne jamais versionner
+.env
+.env.*
+!.env.example
+
+# Tests de bout en bout
+/e2e/node_modules/
+/e2e/test-results/
+/e2e/playwright-report/
+/e2e/screenshots/
+
+# Éditeurs / système
+.elixir_ls/
+.vscode/
+.idea/
+.DS_Store

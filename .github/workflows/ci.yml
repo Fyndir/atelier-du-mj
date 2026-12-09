@@ -1,0 +1,175 @@
+name: CI
+
+# 1. test    : formatage, compilation sans warning, tests ExUnit
+# 2. e2e     : image Docker construite, lancée avec PostgreSQL, tests Playwright
+# 3. publish : l'image n'est poussée sur le registre (GHCR) que si les e2e passent,
+#              et uniquement pour main et les tags v*.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  ELIXIR_VERSION: "1.18"
+  OTP_VERSION: "27"
+  IMAGE_NAME: ghcr.io/${{ github.repository }}
+
+jobs:
+  test:
+    name: Compilation et tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      MIX_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: ${{ env.ELIXIR_VERSION }}
+          otp-version: ${{ env.OTP_VERSION }}
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+          key: mix-${{ runner.os }}-${{ env.ELIXIR_VERSION }}-${{ env.OTP_VERSION }}-${{ hashFiles('mix.exs', 'mix.lock') }}
+          restore-keys: mix-${{ runner.os }}-${{ env.ELIXIR_VERSION }}-${{ env.OTP_VERSION }}-
+
+      - run: mix deps.get
+      - run: mix format --check-formatted
+      - run: mix compile --warnings-as-errors
+      - name: Compilation prod
+        run: MIX_ENV=prod mix compile --warnings-as-errors
+      - run: mix test
+
+  e2e:
+    name: Tests de bout en bout (Docker)
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      POSTGRES_PASSWORD: ci-postgres-password
+      ADMIN_EMAIL: admin@example.com
+      ADMIN_PASSWORD: ci-admin-password
+      ATELIER_MJ_IMAGE: atelier_mj:ci
+      # Valeur jetable, propre à la CI.
+      SECRET_KEY_BASE: ci-only-secret-key-base-not-used-anywhere-else-0123456789abcdefghijklmnop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Construction de l'image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: atelier_mj:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Démarrage de la pile
+        run: |
+          docker compose up -d --no-build
+          for i in $(seq 1 60); do
+            curl -fsS http://localhost:4000/health && exit 0
+            sleep 2
+          done
+          docker compose logs app
+          exit 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+
+      - name: Playwright
+        working-directory: e2e
+        env:
+          E2E_BASE_URL: http://localhost:4000
+          E2E_ADMIN_EMAIL: ${{ env.ADMIN_EMAIL }}
+          E2E_ADMIN_PASSWORD: ${{ env.ADMIN_PASSWORD }}
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npx playwright test
+
+      - name: Journaux applicatifs
+        if: always()
+        run: |
+          docker compose logs app > app.log 2>&1 || true
+          docker compose cp app:/app/data/logs ./app-logs || true
+
+      - name: Captures d'écran (pour la description de PR)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-screenshots
+          path: e2e/screenshots
+          if-no-files-found: ignore
+
+      - name: Rapport Playwright et journaux
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+            app.log
+            app-logs
+          if-no-files-found: ignore
+
+      - if: always()
+        run: docker compose down -v
+
+  publish:
+    name: Publication de l'image
+    needs: e2e
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          tags: |
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha

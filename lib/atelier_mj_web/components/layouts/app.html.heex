@@ -1,0 +1,21 @@
+<header class="topbar">
+  <a href={~p"/"} class="brand">
+    <span class="brand-mark" aria-hidden="true">▦</span> L'Atelier du MJ
+  </a>
+  <nav :if={assigns[:current_user]} class="nav">
+    <.link navigate={~p"/"}>Cartes</.link>
+    <.link navigate={~p"/tokens"}>Jetons</.link>
+    <.link navigate={~p"/sheets"}>Planches</.link>
+    <.link :if={@current_user.admin} navigate={~p"/admin/users"}>Utilisateurs</.link>
+  </nav>
+  <div :if={assigns[:current_user]} class="user-menu">
+    <.link navigate={~p"/account"} class="muted">{@current_user.email}</.link>
+    <.form for={%{}} action={~p"/logout"} method="delete" class="inline-form">
+      <button type="submit" class="btn btn-small" id="logout">Déconnexion</button>
+    </.form>
+  </div>
+</header>
+<main class="container">
+  <.flash_group flash={@flash} />
+  {@inner_content}
+</main>

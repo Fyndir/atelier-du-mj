@@ -1,0 +1,58 @@
+defmodule AtelierMj.Maps.DungeonMap do
+  use Ecto.Schema
+  import Ecto.Changeset
+
+  alias AtelierMj.Printing.Paper
+
+  schema "dungeon_maps" do
+    field :name, :string
+    field :image_path, :string
+    field :content_type, :string
+    field :width_px, :integer
+    field :height_px, :integer
+    field :cell_w_px, :float
+    field :cell_h_px, :float
+    field :offset_x, :float, default: 0.0
+    field :offset_y, :float, default: 0.0
+    field :calibration_source, :string
+    field :cell_size_in, :float, default: 1.0
+    field :paper, :string, default: "a4"
+    field :orientation, :string, default: "portrait"
+    field :margin_in, :float, default: 0.25
+
+    belongs_to :user, AtelierMj.Accounts.User
+
+    timestamps(type: :utc_datetime)
+  end
+
+  def create_changeset(map, attrs) do
+    map
+    |> cast(attrs, [:name, :image_path, :content_type, :width_px, :height_px])
+    |> validate_required([:name, :image_path, :content_type, :width_px, :height_px])
+    |> validate_length(:name, max: 120)
+  end
+
+  @doc "Calibrage de la grille (automatique ou manuel)."
+  def calibration_changeset(map, attrs) do
+    map
+    |> cast(attrs, [:cell_w_px, :cell_h_px, :offset_x, :offset_y, :calibration_source])
+    |> validate_required([:cell_w_px, :cell_h_px], message: "obligatoire")
+    |> validate_number(:cell_w_px, greater_than_or_equal_to: 4, message: "trop petite (≥ 4 px)")
+    |> validate_number(:cell_h_px, greater_than_or_equal_to: 4, message: "trop petite (≥ 4 px)")
+    |> validate_inclusion(:calibration_source, ["auto", "manual"])
+  end
+
+  @doc "Paramètres d'impression."
+  def print_changeset(map, attrs) do
+    map
+    |> cast(attrs, [:name, :cell_size_in, :paper, :orientation, :margin_in])
+    |> validate_required([:name, :cell_size_in, :paper, :orientation, :margin_in])
+    |> validate_length(:name, max: 120)
+    |> validate_number(:cell_size_in, greater_than_or_equal_to: 0.25, less_than_or_equal_to: 4)
+    |> validate_number(:margin_in, greater_than_or_equal_to: 0, less_than_or_equal_to: 1.5)
+    |> validate_inclusion(:paper, Paper.keys())
+    |> validate_inclusion(:orientation, Paper.orientations())
+  end
+
+  def calibrated?(%__MODULE__{cell_w_px: w, cell_h_px: h}), do: is_number(w) and is_number(h)
+end

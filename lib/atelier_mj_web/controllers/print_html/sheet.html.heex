@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{@page_title}</title>
+    <link rel="stylesheet" href={~p"/css/print.css"} />
+    <style>
+      <%= raw(page_rule(@arrangement.page_size)) %>
+    </style>
+  </head>
+  <body class="print-body">
+    <div class="print-toolbar no-print">
+      <a href={~p"/sheets/#{@sheet.id}"} class="btn">← Retour</a>
+      <strong>{@sheet.name}</strong>
+      <span>{length(@arrangement.pages)} page(s)</span>
+      <button type="button" class="btn btn-primary" onclick="window.print()">Imprimer</button>
+      <p class="hint">
+        Dans la boîte d'impression : échelle <strong>100 %</strong> (ou « Taille réelle »),
+        marges <strong>aucune</strong>, papier {AtelierMj.Printing.Paper.label(@sheet.paper)}.
+      </p>
+      <p :if={@arrangement.too_large != []} class="hint warning">
+        Trop grands pour la page, non imprimés : {Enum.map_join(
+          @arrangement.too_large,
+          ", ",
+          & &1.name
+        )}.
+      </p>
+    </div>
+
+    <section
+      :for={page <- @arrangement.pages}
+      class="sheet"
+      style={"width: #{css_in(elem(@arrangement.page_size, 0))}; height: #{css_in(elem(@arrangement.page_size, 1))};"}
+    >
+      <div
+        :for={p <- page}
+        class={["token", "token-#{p.token.shape}"]}
+        data-token={p.token.name}
+        style={"left: #{css_in(@arrangement.margin + p.x)}; top: #{css_in(@arrangement.margin + p.y)}; width: #{css_in(p.width)}; height: #{css_in(p.height)};"}
+      >
+        <img src={~p"/files/tokens/#{p.token.id}"} alt={p.token.name} />
+      </div>
+    </section>
+  </body>
+</html>

@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{@page_title}</title>
+    <link rel="stylesheet" href={~p"/css/print.css"} />
+    <style>
+      <%= raw(page_rule(@plan.page)) %>
+    </style>
+  </head>
+  <body class="print-body">
+    <div class="print-toolbar no-print">
+      <a href={~p"/maps/#{@map.id}"} class="btn">← Retour</a>
+      <strong>{@map.name}</strong>
+      <span>
+        {length(@plan.tiles)} page(s) · {@plan.cols} × {@plan.rows} tuiles · case de {num(
+          @map.cell_size_in
+        )} po
+      </span>
+      <a :if={!@show_grid} href={~p"/print/maps/#{@map.id}?grid=1"} class="btn">
+        Afficher la grille
+      </a>
+      <a :if={@show_grid} href={~p"/print/maps/#{@map.id}"} class="btn">Masquer la grille</a>
+      <button type="button" class="btn btn-primary" onclick="window.print()">Imprimer</button>
+      <p class="hint">
+        Dans la boîte d'impression : échelle <strong>100 %</strong> (ou « Taille réelle »),
+        marges <strong>aucune</strong>, papier {AtelierMj.Printing.Paper.label(@map.paper)}.
+      </p>
+    </div>
+
+    <section
+      :for={tile <- @plan.tiles}
+      class="sheet"
+      data-tile={tile.label}
+      style={"width: #{css_in(elem(@plan.page, 0))}; height: #{css_in(elem(@plan.page, 1))};"}
+    >
+      <div
+        class="tile"
+        style={"left: #{css_in(@map.margin_in)}; top: #{css_in(@map.margin_in)}; width: #{css_in(tile.width_in)}; height: #{css_in(tile.height_in)};"}
+      >
+        <img src={~p"/files/maps/#{@map.id}"} alt="" style={tile_image_style(@map, @plan, tile)} />
+        <div :if={@show_grid} class="tile-grid" style={grid_style(@map)}></div>
+      </div>
+      <div
+        :if={@map.margin_in >= 0.15}
+        class="tile-label"
+        style={"left: #{css_in(@map.margin_in)}; top: #{css_in(@map.margin_in + tile.height_in + 0.03)};"}
+      >
+        {@map.name} — tuile {tile.label} (ligne {tile.row + 1}, colonne {tile.col + 1}) · {tile.cells_w} × {tile.cells_h} cases
+      </div>
+    </section>
+  </body>
+</html>

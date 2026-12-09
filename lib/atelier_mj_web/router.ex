@@ -1,0 +1,58 @@
+defmodule AtelierMjWeb.Router do
+  use AtelierMjWeb, :router
+
+  import AtelierMjWeb.UserAuth
+
+  pipeline :browser do
+    plug :accepts, ["html"]
+    plug :fetch_session
+    plug :fetch_live_flash
+    plug :put_root_layout, html: {AtelierMjWeb.Layouts, :root}
+    plug :protect_from_forgery
+    plug :put_secure_browser_headers
+    plug :fetch_current_user
+  end
+
+  # Sonde de santé pour Docker / orchestrateurs.
+  scope "/", AtelierMjWeb do
+    get "/health", HealthController, :show
+  end
+
+  # Pages accessibles sans être connecté : uniquement la connexion.
+  scope "/", AtelierMjWeb do
+    pipe_through [:browser, :redirect_if_user_is_authenticated]
+
+    get "/login", SessionController, :new
+    post "/login", SessionController, :create
+  end
+
+  scope "/", AtelierMjWeb do
+    pipe_through [:browser, :require_authenticated_user]
+
+    delete "/logout", SessionController, :delete
+
+    get "/files/maps/:id", FileController, :map
+    get "/files/tokens/:id", FileController, :token
+
+    get "/print/maps/:id", PrintController, :map
+    get "/print/sheets/:id", PrintController, :sheet
+
+    live_session :authenticated, on_mount: [{AtelierMjWeb.UserAuth, :ensure_authenticated}] do
+      live "/", MapLive.Index, :index
+      live "/maps/:id", MapLive.Show, :show
+      live "/tokens", TokenLive.Index, :index
+      live "/sheets", SheetLive.Index, :index
+      live "/sheets/:id", SheetLive.Show, :show
+      live "/account", AccountLive, :edit
+    end
+  end
+
+  # Administration : création des comptes (pas d'inscription publique).
+  scope "/admin", AtelierMjWeb.Admin do
+    pipe_through [:browser, :require_authenticated_user, :require_admin]
+
+    live_session :admin, on_mount: [{AtelierMjWeb.UserAuth, :ensure_admin}] do
+      live "/users", UserLive, :index
+    end
+  end
+end

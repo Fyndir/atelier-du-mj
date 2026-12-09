@@ -1,0 +1,254 @@
+defmodule AtelierMjWeb.TokenLive.Index do
+  @moduledoc "Bibliothèque de jetons : import d'images et dimensions en pouces."
+  use AtelierMjWeb, :live_view
+
+  alias AtelierMj.Tokens
+  alias AtelierMj.Tokens.Token
+
+  # Aperçu à l'écran : pixels par pouce.
+  @preview_ppi 64
+
+  @impl true
+  def mount(_params, _session, socket) do
+    {:ok,
+     socket
+     |> assign(
+       page_title: "Mes jetons",
+       defaults: to_form(%{"size" => "1.0", "shape" => "square"}, as: :defaults),
+       preview_ppi: @preview_ppi
+     )
+     |> load_tokens()
+     |> allow_upload(:tokens,
+       accept: ~w(.png .jpg .jpeg .webp .gif),
+       max_entries: 30,
+       max_file_size: Application.fetch_env!(:atelier_mj, :max_upload_bytes)
+     )}
+  end
+
+  @impl true
+  def handle_event("validate", %{"defaults" => d}, socket) do
+    {:noreply, assign(socket, defaults: to_form(d, as: :defaults))}
+  end
+
+  def handle_event("validate", _params, socket), do: {:noreply, socket}
+
+  def handle_event("cancel-upload", %{"ref" => ref}, socket) do
+    {:noreply, cancel_upload(socket, :tokens, ref)}
+  end
+
+  def handle_event("save", params, socket) do
+    user = socket.assigns.current_user
+    d = params["defaults"] || %{}
+    size = d["size"] || "1.0"
+    attrs = %{width_in: size, height_in: size, shape: d["shape"] || "square"}
+
+    results =
+      consume_uploaded_entries(socket, :tokens, fn %{path: path}, entry ->
+        {:ok, Tokens.create_token_from_upload(user, path, entry.client_name, attrs)}
+      end)
+
+    failed = Enum.count(results, &(not match?({:ok, _}, &1)))
+
+    socket =
+      if failed > 0,
+        do: put_flash(socket, :error, "#{failed} fichier(s) refusé(s)."),
+        else: put_flash(socket, :info, "#{length(results)} jeton(s) importé(s).")
+
+    {:noreply, load_tokens(socket)}
+  end
+
+  def handle_event("update", %{"token_id" => id, "token" => attrs}, socket) do
+    with_token(socket, id, fn token ->
+      case Tokens.update_token(token, attrs) do
+        {:ok, _} ->
+          {:noreply, socket |> update(:errors, &Map.delete(&1, token.id)) |> load_tokens()}
+
+        {:error, cs} ->
+          msg =
+            Enum.map_join(cs.errors, " ; ", fn {f, e} ->
+              "#{field_label(f)} #{translate_error(e)}"
+            end)
+
+          {:noreply, update(socket, :errors, &Map.put(&1, token.id, msg))}
+      end
+    end)
+  end
+
+  def handle_event("preset", %{"id" => id, "size" => size}, socket) do
+    with_token(socket, id, fn token ->
+      {:ok, _} = Tokens.update_token(token, %{width_in: size, height_in: size})
+      {:noreply, load_tokens(socket)}
+    end)
+  end
+
+  def handle_event("delete", %{"id" => id}, socket) do
+    with_token(socket, id, fn token ->
+      {:ok, _} = Tokens.delete_token(token)
+      {:noreply, socket |> put_flash(:info, "Jeton supprimé.") |> load_tokens()}
+    end)
+  end
+
+  defp with_token(socket, id, fun) do
+    case Tokens.get_token(socket.assigns.current_user, id) do
+      nil -> {:noreply, put_flash(socket, :error, "Jeton introuvable.")}
+      token -> fun.(token)
+    end
+  end
+
+  defp load_tokens(socket) do
+    socket
+    |> assign(:tokens, Tokens.list_tokens(socket.assigns.current_user))
+    |> assign_new(:errors, fn -> %{} end)
+  end
+
+  defp field_label(:width_in), do: "Largeur"
+  defp field_label(:height_in), do: "Hauteur"
+  defp field_label(:name), do: "Nom"
+  defp field_label(f), do: to_string(f)
+
+  defp size_options, do: Enum.map(Token.presets(), fn {label, v} -> {label, to_string(v)} end)
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <.header>
+      Mes jetons
+      <:subtitle>
+        Taille standard : 1 × 1 pouce. Chaque jeton peut être redimensionné (en pouces) et imprimé sur une planche.
+      </:subtitle>
+      <:actions>
+        <.link navigate={~p"/sheets"} class="btn btn-primary">Planches de jetons →</.link>
+      </:actions>
+    </.header>
+
+    <form id="token-upload-form" phx-submit="save" phx-change="validate" class="upload-box">
+      <label class="dropzone" phx-drop-target={@uploads.tokens.ref}>
+        <.live_file_input upload={@uploads.tokens} />
+        <span>Glissez une ou plusieurs images ici ou cliquez pour choisir.</span>
+      </label>
+      <div class="field-row">
+        <.input
+          field={@defaults[:size]}
+          type="select"
+          label="Taille par défaut"
+          options={size_options()}
+        />
+        <.input
+          field={@defaults[:shape]}
+          type="select"
+          label="Forme"
+          options={[{"Carré", "square"}, {"Rond", "circle"}]}
+        />
+      </div>
+      <div :for={entry <- @uploads.tokens.entries} class="upload-entry">
+        <span>{entry.client_name}</span>
+        <progress value={entry.progress} max="100">{entry.progress}%</progress>
+        <button
+          type="button"
+          class="btn btn-small"
+          phx-click="cancel-upload"
+          phx-value-ref={entry.ref}
+        >
+          Annuler
+        </button>
+      </div>
+      <p :for={err <- upload_errors(@uploads.tokens)} class="field-error">
+        {AtelierMjWeb.MapLive.Index.upload_error(err)}
+      </p>
+      <.button type="submit" class="btn-primary" disabled={@uploads.tokens.entries == []}>
+        Importer
+      </.button>
+    </form>
+
+    <p :if={@tokens == []} class="empty">Aucun jeton pour l'instant.</p>
+
+    <div class="token-grid" id="tokens">
+      <article :for={t <- @tokens} class="card token-card" id={"token-#{t.id}"}>
+        <div class="token-preview">
+          <img
+            src={~p"/files/tokens/#{t.id}"}
+            alt={t.name}
+            class={"token-#{t.shape}"}
+            style={"width: #{min(t.width_in * @preview_ppi, 192)}px; height: #{min(t.height_in * @preview_ppi, 192)}px;"}
+          />
+        </div>
+        <.form
+          for={to_form(Tokens.change_token(t), as: :token)}
+          id={"token-form-#{t.id}"}
+          phx-change="update"
+          phx-submit="update"
+        >
+          <input type="hidden" name="token_id" value={t.id} />
+          <.input
+            name="token[name]"
+            value={t.name}
+            label="Nom"
+            id={"token-#{t.id}-name"}
+            phx-debounce="400"
+          />
+          <div class="field-row">
+            <.input
+              name="token[width_in]"
+              value={t.width_in}
+              type="number"
+              step="0.05"
+              min="0.25"
+              max="10"
+              label="Largeur (po)"
+              phx-debounce="400"
+              id={"token-#{t.id}-width"}
+            />
+            <.input
+              name="token[height_in]"
+              value={t.height_in}
+              type="number"
+              step="0.05"
+              min="0.25"
+              max="10"
+              label="Hauteur (po)"
+              phx-debounce="400"
+              id={"token-#{t.id}-height"}
+            />
+          </div>
+          <.input
+            name="token[shape]"
+            value={t.shape}
+            type="select"
+            label="Forme"
+            options={[{"Carré", "square"}, {"Rond", "circle"}]}
+            id={"token-#{t.id}-shape"}
+          />
+        </.form>
+        <p :if={@errors[t.id]} class="field-error">{@errors[t.id]}</p>
+        <p class="muted small">
+          {num(t.width_in)} × {num(t.height_in)} po · {cm(t.width_in)} × {cm(t.height_in)} cm
+        </p>
+        <div class="btn-row">
+          <button
+            :for={
+              {label, v} <- [{"½", "0.5"}, {"1", "1.0"}, {"2", "2.0"}, {"3", "3.0"}, {"4", "4.0"}]
+            }
+            type="button"
+            class="btn btn-small"
+            phx-click="preset"
+            phx-value-id={t.id}
+            phx-value-size={v}
+            title={"#{label} pouce"}
+          >
+            {label}″
+          </button>
+          <button
+            type="button"
+            class="btn btn-small btn-danger"
+            phx-click="delete"
+            phx-value-id={t.id}
+            data-confirm="Supprimer ce jeton ?"
+          >
+            Supprimer
+          </button>
+        </div>
+      </article>
+    </div>
+    """
+  end
+end

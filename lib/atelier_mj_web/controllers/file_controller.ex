@@ -1,0 +1,34 @@
+defmodule AtelierMjWeb.FileController do
+  @moduledoc "Sert les images envoyées, uniquement à leur propriétaire."
+  use AtelierMjWeb, :controller
+
+  alias AtelierMj.{Maps, Storage, Tokens}
+
+  def map(conn, %{"id" => id}) do
+    serve(conn, Maps.get_map(conn.assigns.current_user, id))
+  end
+
+  def token(conn, %{"id" => id}) do
+    serve(conn, Tokens.get_token(conn.assigns.current_user, id))
+  end
+
+  defp serve(conn, nil), do: conn |> send_resp(404, "Introuvable") |> halt()
+
+  defp serve(conn, %{image_path: rel, content_type: type}) do
+    case Storage.absolute_path(rel) do
+      {:ok, path} ->
+        if File.regular?(path) do
+          conn
+          |> put_resp_content_type(type, nil)
+          |> put_resp_header("cache-control", "private, max-age=86400")
+          |> put_resp_header("x-content-type-options", "nosniff")
+          |> send_file(200, path)
+        else
+          send_resp(conn, 404, "Introuvable")
+        end
+
+      _ ->
+        send_resp(conn, 404, "Introuvable")
+    end
+  end
+end

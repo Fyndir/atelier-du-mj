@@ -1,0 +1,8 @@
+#!/bin/sh
+# Point d'entrée de l'image Docker : migrations, administrateur initial, serveur.
+set -eu
+
+cd -P -- "$(dirname -- "$0")"
+
+./atelier_mj eval "AtelierMj.Release.setup()"
+exec ./atelier_mj start

@@ -1,0 +1,48 @@
+# Lancement local complet : application + PostgreSQL.
+#
+#   cp .env.example .env   # puis éditez les secrets
+#   docker compose up -d --build
+#
+# L'application écoute sur http://localhost:4000
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-atelier}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?définissez POSTGRES_PASSWORD dans .env}
+      POSTGRES_DB: ${POSTGRES_DB:-atelier_mj}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    image: ${ATELIER_MJ_IMAGE:-atelier_mj:local}
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${APP_PORT:-4000}:4000"
+    environment:
+      DATABASE_URL: ecto://${POSTGRES_USER:-atelier}:${POSTGRES_PASSWORD}@db/${POSTGRES_DB:-atelier_mj}
+      SECRET_KEY_BASE: ${SECRET_KEY_BASE:?définissez SECRET_KEY_BASE dans .env}
+      PHX_HOST: ${PHX_HOST:-localhost}
+      PHX_URL_SCHEME: ${PHX_URL_SCHEME:-http}
+      PHX_URL_PORT: ${PHX_URL_PORT:-4000}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      # Images envoyées et journaux applicatifs (logs/atelier_mj.log).
+      - app-data:/app/data
+
+volumes:
+  db-data:
+  app-data:

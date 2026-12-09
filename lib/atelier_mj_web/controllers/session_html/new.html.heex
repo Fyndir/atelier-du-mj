@@ -1,0 +1,25 @@
+<div class="auth-card">
+  <h1>Connexion</h1>
+  <p class="muted">Accès réservé. Les comptes sont créés par un administrateur.</p>
+
+  <p :if={@error} class="alert alert-error" role="alert">{@error}</p>
+
+  <.form for={@form} action={~p"/login"} id="login-form">
+    <.input
+      field={@form[:email]}
+      type="email"
+      label="Adresse e-mail"
+      required
+      autocomplete="username"
+    />
+    <.input
+      field={@form[:password]}
+      type="password"
+      label="Mot de passe"
+      required
+      autocomplete="current-password"
+      value=""
+    />
+    <.button type="submit" class="btn-primary btn-block">Se connecter</.button>
+  </.form>
+</div>

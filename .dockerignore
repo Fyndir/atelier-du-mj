@@ -1,0 +1,11 @@
+.git
+.github
+.env
+.env.*
+_build
+deps
+tmp
+priv/uploads
+e2e
+*.ez
+erl_crash.dump

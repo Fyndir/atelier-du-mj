@@ -1,0 +1,286 @@
+# L'Atelier du MJ
+
+Application web pour préparer du matériel de jeu de rôle imprimable :
+
+- **Cartes de donjon → tuiles** : importez une carte, l'application repère sa grille
+  (ou vous laisse placer la case étalon), puis la découpe en tuiles au format papier
+  de votre choix, avec **1 case = 1 pouce** par défaut.
+- **Planches de jetons** : importez des images, réglez la taille de chaque jeton en
+  pouces (1 × 1 po par défaut), composez une planche et imprimez-la.
+
+Chaque utilisateur retrouve ses cartes, jetons et planches pour les réimprimer quand il veut.
+L'application est entièrement privée : pas d'inscription publique, seuls les
+administrateurs créent des comptes.
+
+Écrite en **Elixir / Phoenix LiveView**, livrée en image **Docker**.
+
+![Découpage d'une carte en tuiles](docs/screenshots/04-carte-decoupage.png)
+
+---
+
+## Sommaire
+
+- [Fonctionnalités](#fonctionnalités)
+- [Installation avec Docker](#installation-avec-docker)
+- [Configuration](#configuration)
+- [Développement local](#développement-local)
+- [Tests](#tests)
+- [Journaux applicatifs](#journaux-applicatifs)
+- [Intégration continue et registre](#intégration-continue-et-registre)
+- [Architecture](#architecture)
+- [Contribuer](#contribuer)
+- [Licence](#licence)
+
+---
+
+## Fonctionnalités
+
+### Cartes de donjon → tuiles imprimables
+
+1. **Import** d'une ou plusieurs images (PNG, JPEG, WebP, GIF). Le type réel du fichier
+   est vérifié côté serveur : un fichier qui n'est pas une image est refusé.
+2. **Détection de la case étalon.** À l'ouverture d'une carte non calibrée, le
+   navigateur analyse l'image et cherche une grille régulière (lignes répétées à
+   intervalle constant). S'il en trouve une, il propose la taille d'une case en
+   pixels et la position de la grille, affichées en surimpression pour vérification.
+3. **Placement manuel.** Si aucune grille n'est détectée (ou si la proposition ne
+   convient pas), l'utilisateur trace un rectangle sur une case de la carte. Pour
+   plus de précision, il peut couvrir un bloc de N × N cases et indiquer N. Les
+   valeurs restent ajustables au pixel près.
+4. **Réglages d'impression** : papier (A5, A4, A3, A2, US Letter, Legal, Tabloid),
+   orientation, marges et taille d'une case imprimée (en pouces, 1 par défaut).
+   L'aperçu montre le découpage, le nombre de pages et suggère l'orientation la
+   plus économe.
+5. **Impression** : une page par tuile, dimensionnée en pouces réels. Les tuiles
+   sont coupées **le long des lignes de la grille** (nombre entier de cases), avec
+   un repère (A1, A2, B1…) pour l'assemblage. Option d'affichage de la grille.
+
+![Calibrage manuel](docs/screenshots/06-calibrage-manuel.png)
+
+### Jetons et planches
+
+- Import de plusieurs images à la fois, avec taille et forme (carré / rond) par défaut.
+- Taille de chaque jeton **en pouces** (de 0,25 à 10 po), saisie libre ou boutons
+  rapides ½, 1, 2, 3, 4 po (tailles de créatures usuelles). Équivalent en cm affiché.
+- Planches : choix des jetons et des quantités, papier, orientation, marges et
+  espacement ; aperçu des pages en direct ; les plus grands jetons sont placés en premier.
+
+| Jetons | Planche |
+| --- | --- |
+| ![Jetons](docs/screenshots/07-jetons.png) | ![Planche](docs/screenshots/08-planche.png) |
+
+### Comptes et sécurité
+
+- Toute l'application est derrière une connexion (e-mail + mot de passe, haché en PBKDF2).
+- **Aucune page d'inscription** : les comptes sont créés dans *Utilisateurs*, réservé
+  aux administrateurs (création, droits admin, réinitialisation de mot de passe,
+  suppression). Le dernier administrateur ne peut pas être supprimé.
+- Le premier administrateur est créé au démarrage à partir de `ADMIN_EMAIL` /
+  `ADMIN_PASSWORD` s'il n'en existe aucun.
+- Chaque utilisateur peut changer son mot de passe (*Mon compte*) ; cela ferme ses
+  autres sessions.
+- Les images ne sont servies qu'à leur propriétaire.
+
+### Bien imprimer
+
+Les pages d'impression sont dimensionnées en pouces réels. Dans la boîte d'impression
+du navigateur, choisissez **échelle 100 %** (« Taille réelle ») et **marges : aucune**,
+avec le même papier que celui choisi dans l'application. Mesurez une case après la
+première impression : elle doit faire exactement 1 pouce (2,54 cm).
+
+---
+
+## Installation avec Docker
+
+Prérequis : Docker et Docker Compose.
+
+```bash
+git clone <url-du-dépôt> atelier_mj
+cd atelier_mj
+cp .env.example .env
+# Éditez .env : mots de passe, SECRET_KEY_BASE (openssl rand -base64 48), administrateur
+docker compose up -d --build
+```
+
+L'application est disponible sur <http://localhost:4000>. Connectez-vous avec
+`ADMIN_EMAIL` / `ADMIN_PASSWORD`, puis créez les comptes des joueurs dans
+**Utilisateurs**.
+
+Au démarrage, le conteneur applique les migrations de base de données puis crée
+l'administrateur initial si nécessaire. Les images et les journaux sont dans le
+volume `app-data` (`/app/data`), la base dans `db-data`.
+
+### Utiliser l'image publiée
+
+La CI publie l'image sur le registre GitHub (GHCR). Pour l'utiliser au lieu de la
+construire, renseignez dans `.env` :
+
+```bash
+ATELIER_MJ_IMAGE=ghcr.io/<propriétaire>/atelier_mj:latest
+```
+
+puis `docker compose pull && docker compose up -d`.
+
+### Derrière un reverse proxy (HTTPS)
+
+Renseignez `PHX_HOST` (votre domaine), `PHX_URL_SCHEME=https` et `PHX_URL_PORT=443`
+pour que les connexions LiveView (WebSocket) soient acceptées.
+
+---
+
+## Configuration
+
+| Variable | Obligatoire | Défaut | Rôle |
+| --- | --- | --- | --- |
+| `DATABASE_URL` | oui (prod) | — | `ecto://user:pass@hôte/base` (fourni par compose) |
+| `SECRET_KEY_BASE` | oui (prod) | — | Signature des sessions, 64 caractères min. |
+| `PHX_HOST` | non | `localhost` | Nom d'hôte public |
+| `PHX_URL_SCHEME` / `PHX_URL_PORT` | non | `https` / `443` | URL publique (compose : `http` / `4000`) |
+| `PORT` | non | `4000` | Port d'écoute HTTP |
+| `PHX_IPV6` | non | `false` | Écouter aussi en IPv6 |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | au 1er démarrage | — | Administrateur initial (mot de passe ≥ 10 caractères) |
+| `UPLOAD_DIR` | non | `/app/data/uploads` | Stockage des images |
+| `MAX_UPLOAD_MB` | non | `40` | Taille maximale d'une image |
+| `LOG_FILE` | non | `/app/data/logs/atelier_mj.log` | Journal fichier (rotation) |
+| `LOG_LEVEL` | non | `info` | `debug`, `info`, `warning`, `error` |
+| `POOL_SIZE` | non | `10` | Connexions à la base |
+
+---
+
+## Développement local
+
+Prérequis : Elixir ≥ 1.15 (OTP ≥ 25), PostgreSQL. Aucune chaîne de build JavaScript
+n'est nécessaire : les clients Phoenix et LiveView sont servis depuis les dépendances.
+
+```bash
+# PostgreSQL local (identifiants postgres/postgres par défaut, voir config/dev.exs)
+docker run -d --name tf-pg -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:16-alpine
+
+mix setup          # dépendances, base, administrateur de dev
+mix phx.server     # http://localhost:4000
+```
+
+En développement, l'administrateur créé par `mix setup` est `admin@example.com` /
+`change-me-please` (modifiable via `ADMIN_EMAIL` / `ADMIN_PASSWORD`).
+
+Après le premier `mix deps.get`, **versionnez `mix.lock`** pour figer les versions.
+
+---
+
+## Tests
+
+### Tests unitaires et d'intégration (ExUnit)
+
+```bash
+mix test
+```
+
+Ils couvrent le découpage en tuiles, la mise en page des planches, la lecture des
+formats d'image, les comptes, l'authentification (pas d'inscription, accès admin,
+isolation des données entre utilisateurs) et les écrans LiveView.
+
+### Tests de bout en bout (Playwright)
+
+Ils pilotent un vrai navigateur contre une instance démarrée, y compris la détection
+de grille et les dimensions physiques des pages imprimées.
+
+```bash
+docker compose up -d --build        # avec ADMIN_EMAIL / ADMIN_PASSWORD définis
+cd e2e
+npm ci
+npx playwright install chromium
+E2E_ADMIN_EMAIL=... E2E_ADMIN_PASSWORD=... npx playwright test
+```
+
+Variables : `E2E_BASE_URL` (défaut `http://localhost:4000`), `E2E_ADMIN_EMAIL`,
+`E2E_ADMIN_PASSWORD`, `E2E_CHROME_CHANNEL=chrome` pour utiliser un Chrome installé.
+Les captures d'écran sont écrites dans `e2e/screenshots/`.
+
+Les images de test sont générées par `elixir e2e/fixtures/generate.exs`.
+
+---
+
+## Journaux applicatifs
+
+- **Console** (`docker compose logs -f app`) : horodatage, niveau, métadonnées.
+- **Fichier** `/app/data/logs/atelier_mj.log` (volume `app-data`), rotation à 10 Mo,
+  5 archives compressées. Activable en développement avec `LOG_FILE=...`.
+
+Chaque requête porte son `request_id` et l'utilisateur connecté (`user_id`). Les
+événements métier ont un champ `event` facile à filtrer :
+
+| Événement | Quand |
+| --- | --- |
+| `app_started` | démarrage |
+| `login_success`, `login_failure`, `logout` | connexions (échecs avec IP) |
+| `user_created`, `user_deleted`, `password_changed`, `password_reset`, `forbidden`, `admin_missing` | comptes et accès |
+| `map_uploaded`, `grid_detected`, `grid_not_found`, `map_calibrated`, `map_printed`, `map_deleted` | cartes |
+| `token_uploaded`, `token_deleted`, `sheet_created`, `sheet_printed` | jetons et planches |
+
+```bash
+docker compose exec app grep "event=login_failure" /app/data/logs/atelier_mj.log
+```
+
+Une sonde `GET /health` renvoie l'état de l'application et de la base (utilisée par
+le `HEALTHCHECK` Docker).
+
+---
+
+## Intégration continue et registre
+
+Workflow `.github/workflows/ci.yml` :
+
+1. **test** — `mix format --check-formatted`, compilation sans warning (test et prod), `mix test`.
+2. **e2e** — construction de l'image Docker, démarrage avec PostgreSQL via compose,
+   tests Playwright. Captures, rapport et journaux publiés en artefacts.
+3. **publish** — uniquement sur `main` et les tags `v*`, **et seulement si les e2e
+   passent** : l'image est poussée sur `ghcr.io/<propriétaire>/<dépôt>`
+   (tags `latest`, branche, `sha-…`, version sémantique).
+
+Aucun secret supplémentaire n'est nécessaire : la publication utilise `GITHUB_TOKEN`.
+
+---
+
+## Architecture
+
+```
+lib/
+  atelier_mj/
+    accounts.ex            comptes, administrateur initial
+    maps.ex                cartes (import, calibrage, plan de découpe)
+    tokens.ex              jetons et planches
+    printing/paper.ex      formats de papier (pouces)
+    printing/tiler.ex      découpage d'une carte en tuiles alignées sur la grille
+    printing/sheet_layout.ex  placement des jetons sur les pages
+    image_info.ex          type et dimensions des images (PNG/JPEG/GIF/WebP)
+    storage.ex             fichiers sur disque, par utilisateur
+    log_setup.ex           journal fichier avec rotation
+    release.ex             migrations + admin initial (Docker)
+  atelier_mj_web/
+    user_auth.ex           sessions, accès authentifié / admin
+    live/                  écrans LiveView (cartes, jetons, planches, admin)
+    controllers/           connexion, fichiers, pages d'impression
+priv/static/js/app.js      LiveView + détection de grille + tracé manuel
+e2e/                       tests Playwright
+```
+
+Le découpage et la mise en page sont des fonctions pures, testées unitairement. La
+détection de grille tourne dans le navigateur (canvas) : profils de gradients par
+ligne et colonne, autocorrélation pour trouver la période (taille d'une case), puis
+recherche de phase pour la position de la grille.
+
+---
+
+## Contribuer
+
+- Une branche par fonctionnalité, PR vers `main`.
+- La PR suit le modèle `.github/pull_request_template.md` : fonctionnalités, **captures
+  d'écran** (artefact `e2e-screenshots` de la CI) et **cas à tester** pour le relecteur.
+- Toute fonctionnalité vient avec ses tests e2e ; rien n'est publié tant qu'ils ne passent pas.
+- Ne versionnez aucune donnée personnelle ni secret (`.env` est ignoré).
+
+## Licence
+
+[GNU Affero General Public License v3.0 ou ultérieure](LICENSE) (AGPL-3.0-or-later).
+Toute version modifiée mise à disposition, y compris via un réseau, doit publier
+son code source sous la même licence.

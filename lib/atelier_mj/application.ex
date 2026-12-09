@@ -1,0 +1,33 @@
+defmodule AtelierMj.Application do
+  @moduledoc false
+  use Application
+
+  require Logger
+
+  @impl true
+  def start(_type, _args) do
+    AtelierMj.LogSetup.attach_file_handler()
+
+    children = [
+      AtelierMj.Repo,
+      {Phoenix.PubSub, name: AtelierMj.PubSub},
+      AtelierMjWeb.Endpoint
+    ]
+
+    opts = [strategy: :one_for_one, name: AtelierMj.Supervisor]
+
+    with {:ok, pid} <- Supervisor.start_link(children, opts) do
+      Logger.info("L'Atelier du MJ démarré (version #{Application.spec(:atelier_mj, :vsn)})",
+        event: :app_started
+      )
+
+      {:ok, pid}
+    end
+  end
+
+  @impl true
+  def config_change(changed, _new, removed) do
+    AtelierMjWeb.Endpoint.config_change(changed, removed)
+    :ok
+  end
+end

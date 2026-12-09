@@ -1,0 +1,74 @@
+defmodule AtelierMjWeb.TokensLiveTest do
+  use AtelierMjWeb.ConnCase, async: true
+
+  alias AtelierMj.{TestPNG, Tokens}
+
+  setup :register_and_log_in_user
+
+  test "import de jetons avec taille par défaut", %{conn: conn, user: user} do
+    {:ok, view, _html} = live(conn, ~p"/tokens")
+
+    upload =
+      file_input(view, "#token-upload-form", :tokens, [
+        %{name: "dragon.png", content: TestPNG.solid(32, 32), type: "image/png"}
+      ])
+
+    render_upload(upload, "dragon.png")
+
+    html =
+      view
+      |> form("#token-upload-form", defaults: %{size: "2.0", shape: "circle"})
+      |> render_submit()
+
+    assert html =~ "1 jeton(s) importé(s)"
+
+    assert [%{name: "dragon", width_in: 2.0, height_in: 2.0, shape: "circle"}] =
+             Tokens.list_tokens(user)
+  end
+
+  test "modification de la taille en pouces", %{conn: conn, user: user} do
+    token = token_fixture(user)
+    {:ok, view, _html} = live(conn, ~p"/tokens")
+
+    view
+    |> form("#token-form-#{token.id}", token: %{width_in: "1.5", height_in: "1.25"})
+    |> render_change()
+
+    assert %{width_in: 1.5, height_in: 1.25} = Tokens.get_token(user, token.id)
+
+    html =
+      view
+      |> form("#token-form-#{token.id}", token: %{width_in: "0.1"})
+      |> render_change()
+
+    assert html =~ "entre 0,25 et 10 pouces"
+
+    view |> element(~s(#token-#{token.id} button[phx-value-size="3.0"])) |> render_click()
+    assert %{width_in: 3.0, height_in: 3.0} = Tokens.get_token(user, token.id)
+  end
+
+  test "planche : quantités, aperçu et impression", %{conn: conn, user: user} do
+    token = token_fixture(user)
+    {:ok, view, _html} = live(conn, ~p"/sheets")
+
+    {:error, {:live_redirect, %{to: to}}} =
+      view
+      |> form("#new-sheet-form", sheet: %{name: "Embuscade", paper: "letter"})
+      |> render_submit()
+
+    {:ok, view, _html} = live(conn, to)
+    view |> element(~s(#qty-#{token.id} button[phx-value-by="1"])) |> render_click()
+
+    html =
+      view
+      |> element(~s(#qty-#{token.id} form))
+      |> render_change(%{"token_id" => token.id, "qty" => "12"})
+
+    assert html =~ "12 jeton(s)"
+
+    [sheet] = Tokens.list_sheets(user)
+    html = conn |> get(~p"/print/sheets/#{sheet.id}") |> html_response(200)
+    assert html =~ "@page { size: 8.5in 11in; margin: 0; }"
+    assert length(Regex.scan(~r/data-token=/, html)) == 12
+  end
+end
