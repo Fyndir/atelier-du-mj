@@ -159,4 +159,44 @@ defmodule AtelierMjWeb.CardsLiveTest do
     {:ok, _} = Cards.set_image(card, tmp_png(AtelierMj.TestPNG.solid(10, 10)))
     assert conn |> get(~p"/files/cards/#{card.id}") |> response(404)
   end
+
+  test "illustration libre trouvée en ligne, avec crédit", %{conn: conn, user: user} do
+    {:ok, card} = Cards.create_card(user, %{kind: "monster", name: "Vouivre", data: %{}})
+    {:ok, view, _html} = live(conn, ~p"/cards/#{card.id}")
+
+    view |> form("#image-search-form", search: %{q: "wyvern"}) |> render_submit()
+    html = render_async(view)
+    assert html =~ "Wyvern sketch"
+    assert html =~ "CC BY 4.0"
+    assert html =~ "Domaine public"
+
+    view |> element(~s(#image-results button[phx-value-id="aaa-111"])) |> render_click()
+    html = render_async(view)
+    assert html =~ "Illustration ajoutée"
+
+    card = Cards.get_card(user, card.id)
+    assert card.image_path
+    assert card.image_credit =~ "Wyvern sketch · par Ada · CC BY 4.0 · wikimedia"
+    assert card.image_source_url == "https://commons.example.org/File:Wyvern.png"
+    assert view |> element("#card-back-preview") |> render() =~ "par Ada"
+
+    # Une image qui ne se télécharge pas : message d'erreur, carte inchangée.
+    view |> form("#image-search-form", search: %{q: "dragon"}) |> render_submit()
+    render_async(view)
+    view |> element(~s(#image-results button[phx-value-id="bbb-222"])) |> render_click()
+    assert render_async(view) =~ "Téléchargement de l&#39;image impossible"
+
+    # Retrait : le crédit disparaît aussi.
+    view |> element("#remove-image") |> render_click()
+    card = Cards.get_card(user, card.id)
+    refute card.image_path
+    refute card.image_credit
+  end
+
+  test "recherche sans résultat", %{conn: conn, user: user} do
+    {:ok, card} = Cards.create_card(user, %{kind: "item", name: "Anneau", data: %{}})
+    {:ok, view, _html} = live(conn, ~p"/cards/#{card.id}")
+    view |> form("#image-search-form", search: %{q: "introuvable"}) |> render_submit()
+    assert render_async(view) =~ "Aucune image trouvée"
+  end
 end

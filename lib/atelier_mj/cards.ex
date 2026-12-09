@@ -44,15 +44,36 @@ defmodule AtelierMj.Cards do
   end
 
   @doc "Ajoute ou remplace l'illustration du dos de la carte."
-  def set_image(%Card{} = card, tmp_path) do
+  def set_image(%Card{} = card, tmp_path, credit \\ %{}) do
     with {:ok, rel, info} <- Storage.store_image(tmp_path, card.user_id, :cards),
          {:ok, updated} <-
            card
-           |> Card.image_changeset(%{image_path: rel, image_content_type: info.content_type})
+           |> Card.image_changeset(%{
+             image_path: rel,
+             image_content_type: info.content_type,
+             image_credit: credit[:credit],
+             image_source_url: credit[:source_url]
+           })
            |> Repo.update() do
       if card.image_path, do: Storage.delete(card.image_path)
       Logger.info("Illustration ajoutée à « #{card.name} »", event: :card_image_set)
       {:ok, updated}
+    end
+  end
+
+  @doc "Télécharge une illustration trouvée (licence libre) et l'attache à la carte."
+  def set_image_from_search(%Card{} = card, %AtelierMj.Cards.ImageSearch.Result{} = result) do
+    alias AtelierMj.Cards.ImageSearch
+
+    with {:ok, path} <- ImageSearch.download(result) do
+      try do
+        set_image(card, path, %{
+          credit: ImageSearch.credit(result),
+          source_url: result.landing_url || result.url
+        })
+      after
+        File.rm(path)
+      end
     end
   end
 
@@ -61,7 +82,12 @@ defmodule AtelierMj.Cards do
   def remove_image(%Card{} = card) do
     with {:ok, updated} <-
            card
-           |> Card.image_changeset(%{image_path: nil, image_content_type: nil})
+           |> Card.image_changeset(%{
+             image_path: nil,
+             image_content_type: nil,
+             image_credit: nil,
+             image_source_url: nil
+           })
            |> Repo.update() do
       Storage.delete(card.image_path)
       {:ok, updated}

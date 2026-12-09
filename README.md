@@ -121,6 +121,12 @@ administrateurs créent des comptes.
   des dos, colonnes inversées pour tomber pile en recto verso (retournement sur le
   bord long) ; option « sans les dos ».
 
+- **Illustrations libres** : depuis l'éditeur, recherche d'images sous licence libre
+  (Creative Commons, domaine public : Wikimedia Commons, Flickr…) via
+  [Openverse](https://openverse.org). L'image choisie est téléchargée sur votre
+  serveur ; son auteur et sa licence sont indiqués en petit au dos de la carte.
+  Vous pouvez aussi envoyer votre propre image.
+
 ![Dos génériques](docs/screenshots/17-dos-generiques.png)
 
 Le contenu des fiches reste la propriété de ses ayants droit (Wizards of the Coast,
@@ -276,7 +282,7 @@ Chaque requête porte son `request_id` et l'utilisateur connecté (`user_id`). L
 | `user_created`, `user_deleted`, `password_changed`, `password_reset`, `forbidden`, `admin_missing` | comptes et accès |
 | `map_uploaded`, `grid_detected`, `grid_not_found`, `map_calibrated`, `map_printed`, `map_deleted` | cartes |
 | `text_detected`, `text_detection_failed`, `map_cleaned`, `map_restored` | effacement des textes |
-| `card_imported`, `card_import_failed`, `card_created`, `card_image_set`, `cards_printed` | cartes D&D |
+| `card_imported`, `card_import_failed`, `card_created`, `card_image_set`, `image_search_failed`, `cards_printed` | cartes D&D |
 | `token_uploaded`, `token_back_set`, `token_deleted`, `sheet_created`, `sheet_printed` | jetons et planches |
 
 ```bash
@@ -312,7 +318,9 @@ lib/
     maps.ex                cartes (import, calibrage, plan de découpe)
     tokens.ex              jetons et planches
     cards.ex               cartes D&D ; cards/parser.ex (bloc de stats → champs),
-                           cards/aidedd.ex (import d'une fiche AideDD)
+                           cards/aidedd.ex (import d'une fiche AideDD),
+                           cards/image_search.ex (illustrations libres, Openverse)
+    http.ex                requêtes sortantes (TLS vérifié, adresses publiques seulement)
     printing/paper.ex      formats de papier (pouces)
     printing/tiler.ex      découpage d'une carte en tuiles alignées sur la grille
     printing/sheet_layout.ex  placement des jetons sur les pages

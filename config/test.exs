@@ -17,7 +17,9 @@ config :atelier_mj, AtelierMjWeb.Endpoint,
   server: false
 
 # Pas d'accès réseau à AideDD pendant les tests.
-config :atelier_mj, aidedd_fetcher: AtelierMj.FakeAideDD
+config :atelier_mj,
+  aidedd_fetcher: AtelierMj.FakeAideDD,
+  image_search_client: AtelierMj.FakeImageSearch
 
 config :atelier_mj, upload_dir: Path.expand("../tmp/test_uploads", __DIR__)
 

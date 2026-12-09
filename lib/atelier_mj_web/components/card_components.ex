@@ -107,6 +107,7 @@ defmodule AtelierMjWeb.CardComponents do
       <%= if @src do %>
         <div class="dc-back-art">
           <img src={@src} alt={@card.name} class={"fit-#{@card.image_fit || "cover"}"} />
+          <p :if={@card.image_credit} class="dc-back-credit">{@card.image_credit}</p>
         </div>
       <% else %>
         <div class="dc-back-frame">

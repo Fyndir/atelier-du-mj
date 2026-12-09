@@ -3,7 +3,7 @@ defmodule AtelierMjWeb.CardLive.Show do
   use AtelierMjWeb, :live_view
 
   alias AtelierMj.Cards
-  alias AtelierMj.Cards.Card
+  alias AtelierMj.Cards.{Card, ImageSearch}
   alias AtelierMjWeb.CardComponents
 
   @monster_fields [
@@ -40,6 +40,12 @@ defmodule AtelierMjWeb.CardLive.Show do
         {:ok,
          socket
          |> assign(card: card, page_title: card.name, format: "poker", errors: [])
+         |> assign(
+           search_form: to_form(%{"q" => card.name}, as: :search),
+           search_results: nil,
+           searching: false,
+           picking: nil
+         )
          |> allow_upload(:art,
            accept: ~w(.png .jpg .jpeg .webp .gif),
            max_entries: 1,
@@ -88,6 +94,33 @@ defmodule AtelierMjWeb.CardLive.Show do
 
   def handle_event("validate_art", _params, socket), do: {:noreply, socket}
 
+  # --- Illustrations libres (Openverse) ------------------------------------------
+
+  def handle_event("search_images", %{"search" => %{"q" => q}}, socket) do
+    {:noreply,
+     socket
+     |> assign(searching: true, search_form: to_form(%{"q" => q}, as: :search))
+     |> start_async(:image_search, fn -> ImageSearch.search(q) end)}
+  end
+
+  def handle_event("pick_image", %{"id" => id}, socket) do
+    case Enum.find(socket.assigns.search_results || [], &(&1.id == id)) do
+      nil ->
+        {:noreply, socket}
+
+      result ->
+        card = socket.assigns.card
+
+        {:noreply,
+         socket
+         |> assign(picking: id)
+         |> start_async(:image_pick, fn -> Cards.set_image_from_search(card, result) end)}
+    end
+  end
+
+  def handle_event("close_search", _params, socket),
+    do: {:noreply, assign(socket, search_results: nil)}
+
   def handle_event("remove_image", _params, socket) do
     {:ok, card} = Cards.remove_image(socket.assigns.card)
     {:noreply, socket |> assign(card: card) |> put_flash(:info, "Illustration retirée.")}
@@ -103,6 +136,32 @@ defmodule AtelierMjWeb.CardLive.Show do
   def handle_event("delete", _params, socket) do
     {:ok, _} = Cards.delete_card(socket.assigns.card)
     {:noreply, socket |> put_flash(:info, "Carte supprimée.") |> push_navigate(to: ~p"/cards")}
+  end
+
+  @impl true
+  def handle_async(:image_search, {:ok, {:ok, results}}, socket) do
+    {:noreply, assign(socket, searching: false, search_results: results)}
+  end
+
+  def handle_async(:image_search, _result, socket) do
+    {:noreply,
+     socket
+     |> assign(searching: false, search_results: nil)
+     |> put_flash(:error, "Recherche d'images indisponible pour le moment.")}
+  end
+
+  def handle_async(:image_pick, {:ok, {:ok, card}}, socket) do
+    {:noreply,
+     socket
+     |> assign(card: card, picking: nil, search_results: nil)
+     |> put_flash(:info, "Illustration ajoutée (crédit indiqué au dos).")}
+  end
+
+  def handle_async(:image_pick, _result, socket) do
+    {:noreply,
+     socket
+     |> assign(picking: nil)
+     |> put_flash(:error, "Téléchargement de l'image impossible, essayez-en une autre.")}
   end
 
   defp handle_art_progress(:art, entry, socket) do
@@ -372,6 +431,61 @@ defmodule AtelierMjWeb.CardLive.Show do
           >
             Retirer l'illustration
           </button>
+          <p :if={@card.image_credit} class="hint" id="image-credit">
+            Crédit : {@card.image_credit}
+            <a
+              :if={@card.image_source_url}
+              href={@card.image_source_url}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              (source)
+            </a>
+          </p>
+
+          <h3 class="subhead">Chercher une illustration libre</h3>
+          <p class="hint">
+            Images sous licence libre (Creative Commons, domaine public) de Wikimedia Commons,
+            Flickr… via Openverse. Les termes anglais donnent souvent plus de résultats.
+          </p>
+          <.form
+            for={@search_form}
+            id="image-search-form"
+            phx-submit="search_images"
+            class="inline-form"
+          >
+            <input type="text" name="search[q]" value={@search_form[:q].value} aria-label="Recherche" />
+            <button type="submit" class="btn btn-small" disabled={@searching}>
+              {if @searching, do: "Recherche…", else: "Chercher"}
+            </button>
+          </.form>
+          <div :if={@search_results} class="image-results" id="image-results">
+            <p :if={@search_results == []} class="muted">
+              Aucune image trouvée : essayez d'autres mots.
+            </p>
+            <figure
+              :for={r <- @search_results}
+              class={["image-result", @picking == r.id && "picking"]}
+            >
+              <button
+                type="button"
+                phx-click="pick_image"
+                phx-value-id={r.id}
+                disabled={@picking != nil}
+                title={"Utiliser : #{r.title}"}
+              >
+                <img src={r.thumbnail} alt={r.title || "Illustration"} loading="lazy" />
+              </button>
+              <figcaption>
+                <span class="lic">{ImageSearch.license_label(r.license)}</span>
+                {r.creator}
+                <a :if={r.landing_url} href={r.landing_url} target="_blank" rel="noopener noreferrer">
+                  ↗
+                </a>
+              </figcaption>
+            </figure>
+            <button type="button" class="btn btn-small" phx-click="close_search">Fermer</button>
+          </div>
         </section>
         <section class="panel-block btn-row">
           <.button phx-click="duplicate">Dupliquer</.button>

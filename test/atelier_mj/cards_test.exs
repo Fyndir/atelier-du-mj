@@ -125,6 +125,21 @@ defmodule AtelierMj.CardsTest do
     end
   end
 
+  test "AtelierMj.HTTP refuse les adresses locales ou non web" do
+    for url <- [
+          "file:///etc/passwd",
+          "http://localhost:4000/x",
+          "http://127.0.0.1/x",
+          "http://10.0.0.1/x",
+          "http://intranet/x",
+          "http://nas.local/x"
+        ] do
+      assert {:error, :invalid_url} = AtelierMj.HTTP.check_url(url), url
+    end
+
+    assert :ok = AtelierMj.HTTP.check_url("https://upload.wikimedia.org/x.png")
+  end
+
   test "cartes isolées par utilisateur, duplication" do
     user = user_fixture()
     other = user_fixture()

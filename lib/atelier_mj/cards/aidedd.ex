@@ -120,46 +120,7 @@ defmodule AtelierMj.Cards.AideDD do
   defp render(_, acc), do: acc
 
   defmodule HTTP do
-    @moduledoc "Lecture HTTP avec le client intégré à OTP (:httpc)."
-    @max_bytes 3_000_000
-
-    def fetch(url) do
-      :ok = ensure_started()
-
-      headers = [
-        {~c"user-agent", ~c"AtelierDuMJ/0.1 (impression de cartes personnelles)"},
-        {~c"accept", ~c"text/html"}
-      ]
-
-      http_opts = [
-        timeout: 15_000,
-        connect_timeout: 10_000,
-        autoredirect: true,
-        ssl: [
-          verify: :verify_peer,
-          cacerts: :public_key.cacerts_get(),
-          depth: 4,
-          customize_hostname_check: [
-            match_fun: :public_key.pkix_verify_hostname_match_fun(:https)
-          ]
-        ]
-      ]
-
-      case :httpc.request(:get, {String.to_charlist(url), headers}, http_opts,
-             body_format: :binary
-           ) do
-        {:ok, {{_, 200, _}, _headers, body}} when byte_size(body) <= @max_bytes -> {:ok, body}
-        {:ok, {{_, 200, _}, _, _}} -> {:error, :too_large}
-        {:ok, {{_, 404, _}, _, _}} -> {:error, :not_found}
-        {:ok, {{_, status, _}, _, _}} -> {:error, {:http, status}}
-        {:error, reason} -> {:error, {:network, reason}}
-      end
-    end
-
-    defp ensure_started do
-      {:ok, _} = Application.ensure_all_started(:inets)
-      {:ok, _} = Application.ensure_all_started(:ssl)
-      :ok
-    end
+    @moduledoc "Lecture d'une page AideDD."
+    def fetch(url), do: AtelierMj.HTTP.get(url, accept: "text/html", max_bytes: 3_000_000)
   end
 end
