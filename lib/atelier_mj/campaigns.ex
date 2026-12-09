@@ -389,9 +389,15 @@ defmodule AtelierMj.Campaigns do
     where = "#{d["name"]} — #{creature["location"] || info["name"]}"
     sb = creature["statblock"] && st.statblocks[creature["statblock"]]
 
-    # Version 2024 d'abord (AideDD) ; sinon la fiche du livre ; sinon alerte.
+    # Personnage du livre : sa propre fiche. Sinon version 2024 d'abord (AideDD),
+    # puis la fiche du livre, sinon alerte.
+    character? = sb != nil and sb["character"] != nil
+
     {st, card} =
-      case card_from_aidedd(st, creature["name"]) do
+      case if(character?, do: {st, :book}, else: card_from_aidedd(st, creature["name"])) do
+        {st, :book} ->
+          card_from_statblock(st, sb)
+
         {st, card} when card != nil ->
           {st, card}
 
