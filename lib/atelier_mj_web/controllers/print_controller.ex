@@ -15,7 +15,10 @@ defmodule AtelierMjWeb.PrintController do
 
     with %{} = map <- Maps.get_map(user, id),
          {:ok, plan} <- Maps.tile_plan(map) do
-      Logger.info("Impression de la carte « #{map.name} » : #{length(plan.tiles)} page(s)",
+      selected = selected_tiles(plan, params["tiles"])
+
+      Logger.info(
+        "Impression de la carte « #{map.name} » : #{length(selected)}/#{length(plan.tiles)} page(s)",
         event: :map_printed,
         map_id: map.id
       )
@@ -26,6 +29,7 @@ defmodule AtelierMjWeb.PrintController do
       |> render(:map,
         map: map,
         plan: plan,
+        selected: selected,
         show_grid: params["grid"] == "1",
         page_title: "Impression — #{map.name}"
       )
@@ -46,6 +50,16 @@ defmodule AtelierMjWeb.PrintController do
         )
         |> redirect(to: ~p"/maps/#{id}")
     end
+  end
+
+  # Tuiles cochées (`tiles[]=A1&tiles[]=B2`, ou `tiles=A1,B2`) ; toutes par défaut.
+  # Le formulaire envoie toujours une valeur vide, pour qu'« aucune case cochée »
+  # se distingue de l'absence de choix.
+  defp selected_tiles(plan, nil), do: Enum.map(plan.tiles, & &1.label)
+
+  defp selected_tiles(plan, tiles) do
+    wanted = tiles |> List.wrap() |> Enum.flat_map(&String.split(&1, ",")) |> MapSet.new()
+    for t <- plan.tiles, MapSet.member?(wanted, t.label), do: t.label
   end
 
   def sheet(conn, %{"id" => id}) do

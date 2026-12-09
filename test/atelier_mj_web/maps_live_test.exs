@@ -83,6 +83,39 @@ defmodule AtelierMjWeb.MapsLiveTest do
     assert html =~ ~s(data-tile="A1")
   end
 
+  test "choix des tuiles à imprimer", %{conn: conn, user: user} do
+    map = map_fixture(user, calibrated: true)
+    # Grandes cases : la carte tient sur plusieurs pages.
+    {:ok, map} = Maps.update_print_settings(map, %{cell_size_in: "3", margin_in: "0.25"})
+    {:ok, plan} = Maps.tile_plan(map)
+    assert [first, second | _] = Enum.map(plan.tiles, & &1.label)
+    total = length(plan.tiles)
+
+    # Par défaut : toutes les tuiles, toutes cochées.
+    html = conn |> get(~p"/print/maps/#{map.id}") |> html_response(200)
+    assert count(html, ~r/data-tile="/) == total
+    assert count(html, ~r/name="tiles\[\]" value="[A-Z]\d+" checked/) == total
+
+    # Cases cochées par le formulaire (avec la valeur vide toujours envoyée).
+    html =
+      conn
+      |> get(~p"/print/maps/#{map.id}?#{[tiles: ["", first, second]]}")
+      |> html_response(200)
+
+    assert count(html, ~r/data-tile="/) == 2
+    assert html =~ ~s(data-tile="#{first}")
+    assert html =~ "2 page(s) sur #{total}"
+    # La sélection est gardée en affichant la grille.
+    assert html =~ "grid=1&amp;tiles=#{first}%2C#{second}"
+
+    # Aucune case cochée : rien à imprimer.
+    html = conn |> get(~p"/print/maps/#{map.id}?#{[tiles: [""]]}") |> html_response(200)
+    assert count(html, ~r/data-tile="/) == 0
+    assert html =~ "Aucune tuile cochée"
+  end
+
+  defp count(html, regex), do: length(Regex.scan(regex, html))
+
   test "impossible d'accéder à la carte d'un autre utilisateur", %{conn: conn} do
     map = map_fixture(user_fixture())
     assert conn |> get(~p"/files/maps/#{map.id}") |> response(404)
