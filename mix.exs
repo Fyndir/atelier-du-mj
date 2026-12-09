@@ -43,7 +43,9 @@ defmodule AtelierMj.MixProject do
 
   defp aliases do
     [
-      setup: ["deps.get", "ecto.setup"],
+      setup: ["deps.get", "assets.setup", "ecto.setup"],
+      # OCR (Tesseract.js) servi depuis priv/static/tesseract.
+      "assets.setup": ["cmd npm --prefix assets ci", "cmd npm --prefix assets run vendor"],
       "ecto.setup": ["ecto.create", "ecto.migrate", "run priv/repo/seeds.exs"],
       "ecto.reset": ["ecto.drop", "ecto.setup"],
       test: ["ecto.create --quiet", "ecto.migrate --quiet", "test"]

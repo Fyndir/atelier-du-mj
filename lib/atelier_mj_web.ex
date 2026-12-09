@@ -3,7 +3,7 @@ defmodule AtelierMjWeb do
   Point d'entrée de l'interface web : `use AtelierMjWeb, :controller`, `:live_view`…
   """
 
-  def static_paths, do: ~w(css js images favicon.ico robots.txt)
+  def static_paths, do: ~w(css js images tesseract favicon.ico robots.txt)
 
   def router do
     quote do

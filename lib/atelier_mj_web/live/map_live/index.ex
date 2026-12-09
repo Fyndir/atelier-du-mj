@@ -25,12 +25,13 @@ defmodule AtelierMjWeb.MapLive.Index do
     {:noreply, cancel_upload(socket, :map, ref)}
   end
 
-  def handle_event("save", _params, socket) do
+  def handle_event("save", params, socket) do
     user = socket.assigns.current_user
+    clean = params["clean"] == "true"
 
     results =
       consume_uploaded_entries(socket, :map, fn %{path: path}, entry ->
-        {:ok, Maps.create_map_from_upload(user, path, entry.client_name)}
+        {:ok, Maps.create_map_from_upload(user, path, entry.client_name, clean: clean)}
       end)
 
     {created, failed} = Enum.split_with(results, &match?({:ok, _}, &1))
@@ -80,6 +81,14 @@ defmodule AtelierMjWeb.MapLive.Index do
         <.live_file_input upload={@uploads.map} />
         <span>Glissez une image ici ou cliquez pour choisir (PNG, JPEG, WebP, GIF).</span>
       </label>
+      <label class="check-option">
+        <input type="hidden" name="clean" value="false" />
+        <input type="checkbox" name="clean" value="true" id="clean-option" />
+        Effacer les textes et numéros de la carte
+        <small class="muted">
+          (titre, numéros de salles… détectés automatiquement, vérifiables avant effacement)
+        </small>
+      </label>
       <div :for={entry <- @uploads.map.entries} class="upload-entry">
         <span>{entry.client_name}</span>
         <progress value={entry.progress} max="100">{entry.progress}%</progress>
@@ -106,7 +115,7 @@ defmodule AtelierMjWeb.MapLive.Index do
     <div class="card-grid" id="maps">
       <article :for={map <- @maps} class="card" id={"map-#{map.id}"}>
         <.link navigate={~p"/maps/#{map.id}"} class="card-thumb">
-          <img src={~p"/files/maps/#{map.id}"} alt={map.name} loading="lazy" />
+          <img src={map_src(map)} alt={map.name} loading="lazy" />
         </.link>
         <div class="card-body">
           <h2><.link navigate={~p"/maps/#{map.id}"}>{map.name}</.link></h2>

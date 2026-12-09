@@ -163,3 +163,10 @@ h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
 .table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
 .table th, .table td { text-align: left; padding: .6rem .8rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
 .table td.actions { display: flex; gap: .4rem; flex-wrap: wrap; justify-content: flex-end; }
+
+/* Effacement des textes */
+.check-option { display: flex; align-items: baseline; gap: .4rem; margin: 0 0 .75rem; flex-wrap: wrap; cursor: pointer; }
+.text-zone { fill: rgba(220, 30, 120, .25); stroke: #d4146f; stroke-width: 2; pointer-events: all; cursor: pointer; }
+.text-zone:hover { fill: rgba(220, 30, 120, .45); }
+.stage-zones { cursor: crosshair; outline: 3px solid #d4146f; }
+.zone-count { font-weight: 600; }

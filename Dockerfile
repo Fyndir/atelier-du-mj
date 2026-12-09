@@ -11,6 +11,12 @@
 ARG BUILDER_IMAGE=elixir:1.18-otp-27-slim
 ARG RUNNER_IMAGE=${BUILDER_IMAGE}
 
+# --- Fichiers tiers (OCR Tesseract.js) ------------------------------------------
+FROM node:22-slim AS assets
+WORKDIR /assets
+COPY assets/package.json assets/package-lock.json assets/vendor.mjs ./
+RUN npm ci --no-audit --no-fund && npm run vendor
+
 # --- Build ----------------------------------------------------------------------
 FROM ${BUILDER_IMAGE} AS build
 
@@ -30,6 +36,7 @@ COPY config/config.exs config/${MIX_ENV}.exs config/
 RUN mix deps.compile
 
 COPY priv priv
+COPY --from=assets /priv/static/tesseract priv/static/tesseract
 COPY lib lib
 RUN mix compile --warnings-as-errors
 # Empreintes des fichiers statiques (cache navigateur).

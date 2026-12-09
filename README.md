@@ -56,7 +56,27 @@ administrateurs créent des comptes.
    sont coupées **le long des lignes de la grille** (nombre entier de cases), avec
    un repère (A1, A2, B1…) pour l'assemblage. Option d'affichage de la grille.
 
+6. **Effacement des textes et numéros** (option à cocher à l'import, ou bouton sur la
+   carte) :
+   - détection automatique des **pastilles numérotées** (disque clair cerclé de
+     sombre, typique des cartes du commerce) et des **textes** (titre, légendes) par
+     reconnaissance de caractères (OCR Tesseract.js, exécuté dans le navigateur) ;
+   - les zones trouvées s'affichent en rose : un clic sur une zone la conserve, un
+     rectangle tracé à la main en ajoute une ;
+   - le remplissage reprend les pixels situés à une ou deux cases de distance, ce
+     qui prolonge la grille et la texture du sol ; le reste est complété depuis les
+     bords ;
+   - l'image d'origine est conservée : **Revenir à l'original** à tout moment.
+
+   Limites : un grand texte posé sur une illustration (titre sur une cascade…) laisse
+   une zone floue ; les petits textes à empattements peuvent échapper à l'OCR et sont
+   à tracer à la main.
+
 ![Calibrage manuel](docs/screenshots/06-calibrage-manuel.png)
+
+| Textes détectés | Après effacement |
+| --- | --- |
+| ![Textes détectés](docs/screenshots/11-textes-detectes.png) | ![Textes effacés](docs/screenshots/12-textes-effaces.png) |
 
 ### Jetons et planches
 
@@ -157,8 +177,11 @@ pour que les connexions LiveView (WebSocket) soient acceptées.
 
 ## Développement local
 
-Prérequis : Elixir ≥ 1.15 (OTP ≥ 25), PostgreSQL. Aucune chaîne de build JavaScript
-n'est nécessaire : les clients Phoenix et LiveView sont servis depuis les dépendances.
+Prérequis : Elixir ≥ 1.15 (OTP ≥ 25), PostgreSQL, Node.js. Pas de bundler JavaScript :
+les clients Phoenix et LiveView sont servis depuis les dépendances.
+
+Node.js (≥ 20) est nécessaire une fois, pour récupérer l'OCR Tesseract.js servi par
+l'application (`mix assets.setup`, inclus dans `mix setup`).
 
 ```bash
 # PostgreSQL local (identifiants postgres/postgres par défaut, voir config/dev.exs)
@@ -223,6 +246,7 @@ Chaque requête porte son `request_id` et l'utilisateur connecté (`user_id`). L
 | `login_success`, `login_failure`, `logout` | connexions (échecs avec IP) |
 | `user_created`, `user_deleted`, `password_changed`, `password_reset`, `forbidden`, `admin_missing` | comptes et accès |
 | `map_uploaded`, `grid_detected`, `grid_not_found`, `map_calibrated`, `map_printed`, `map_deleted` | cartes |
+| `text_detected`, `text_detection_failed`, `map_cleaned`, `map_restored` | effacement des textes |
 | `token_uploaded`, `token_back_set`, `token_deleted`, `sheet_created`, `sheet_printed` | jetons et planches |
 
 ```bash
@@ -268,7 +292,8 @@ lib/
     user_auth.ex           sessions, accès authentifié / admin
     live/                  écrans LiveView (cartes, jetons, planches, admin)
     controllers/           connexion, fichiers, pages d'impression
-priv/static/js/app.js      LiveView + détection de grille + tracé manuel
+priv/static/js/app.js      LiveView, détection de grille, tracé manuel, OCR et effacement
+assets/                    récupération de Tesseract.js (npm) vers priv/static/tesseract
 e2e/                       tests Playwright
 ```
 
@@ -294,6 +319,9 @@ détection de grille tourne dans le navigateur (canvas) :
 - Ne versionnez aucune donnée personnelle ni secret (`.env` est ignoré).
 
 ## Licence
+
+Composants tiers servis par l'application : [Tesseract.js](https://github.com/naptha/tesseract.js)
+et tesseract.js-core (Apache-2.0), données de langue `@tesseract.js-data/eng` (MIT).
 
 [GNU Affero General Public License v3.0 ou ultérieure](LICENSE) (AGPL-3.0-or-later).
 Toute version modifiée mise à disposition, y compris via un réseau, doit publier

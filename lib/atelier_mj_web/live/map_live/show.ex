@@ -32,7 +32,19 @@ defmodule AtelierMjWeb.MapLive.Show do
            mode: :view,
            detect: if(calibrated, do: :skipped, else: :pending),
            span: 1,
-           square: true
+           square: true,
+           zones: [],
+           # Analyse OCR automatique si l'effacement a été demandé à l'import.
+           ocr:
+             if(map.clean_requested and not DungeonMap.cleaned?(map), do: :pending, else: :idle),
+           erasing: false
+         )
+         |> allow_upload(:cleaned,
+           accept: ~w(.png),
+           max_entries: 1,
+           auto_upload: true,
+           max_file_size: 200_000_000,
+           progress: &handle_cleaned_progress/3
          )
          |> assign_print_form(Maps.change_print_settings(map))
          |> assign_plan()}
@@ -184,12 +196,144 @@ defmodule AtelierMjWeb.MapLive.Show do
     end
   end
 
+  # --- Effacement des textes et numéros ---------------------------------------
+
+  def handle_event("ocr", _params, socket) do
+    {:noreply, socket |> assign(ocr: :running, mode: :view) |> push_event("ocr", %{})}
+  end
+
+  def handle_event("ocr_started", _params, socket), do: {:noreply, assign(socket, ocr: :running)}
+
+  def handle_event("ocr_done", %{"zones" => zones}, socket) when is_list(zones) do
+    zones =
+      zones
+      |> Enum.flat_map(fn z ->
+        with {:ok, x} <- fetch_num(z, "x"),
+             {:ok, y} <- fetch_num(z, "y"),
+             {:ok, w} <- fetch_num(z, "w"),
+             {:ok, h} <- fetch_num(z, "h") do
+          [%{x: x, y: y, w: w, h: h, text: to_string(z["text"] || "")}]
+        else
+          _ -> []
+        end
+      end)
+      |> Enum.take(500)
+      |> Enum.with_index(1)
+      |> Enum.map(fn {z, i} -> Map.put(z, :id, i) end)
+
+    Logger.info("OCR : #{length(zones)} zone(s) de texte trouvée(s)",
+      event: :text_detected,
+      map_id: socket.assigns.map.id
+    )
+
+    {:noreply, assign(socket, ocr: :done, zones: zones)}
+  end
+
+  def handle_event("ocr_failed", params, socket) do
+    Logger.warning("OCR impossible : #{inspect(params["reason"])}",
+      event: :text_detection_failed,
+      map_id: socket.assigns.map.id
+    )
+
+    {:noreply,
+     socket
+     |> assign(ocr: :idle)
+     |> put_flash(
+       :error,
+       "Analyse des textes impossible. Vous pouvez tracer les zones à la main."
+     )}
+  end
+
+  def handle_event("zones_mode", _params, socket) do
+    {:noreply, assign(socket, mode: if(socket.assigns.mode == :zones, do: :view, else: :zones))}
+  end
+
+  def handle_event("add_zone", params, socket) do
+    with {:ok, x} <- fetch_num(params, "x"),
+         {:ok, y} <- fetch_num(params, "y"),
+         {:ok, w} <- fetch_num(params, "w"),
+         {:ok, h} <- fetch_num(params, "h"),
+         true <- w >= 2 and h >= 2 do
+      next_id = socket.assigns.zones |> Enum.map(& &1.id) |> Enum.max(fn -> 0 end) |> Kernel.+(1)
+      zone = %{id: next_id, x: x, y: y, w: w, h: h, text: ""}
+      {:noreply, assign(socket, zones: socket.assigns.zones ++ [zone])}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("remove_zone", %{"id" => id}, socket) do
+    id = parse_int(id, -1)
+    {:noreply, assign(socket, zones: Enum.reject(socket.assigns.zones, &(&1.id == id)))}
+  end
+
+  def handle_event("clear_zones", _params, socket) do
+    {:noreply, assign(socket, zones: [], mode: :view)}
+  end
+
+  def handle_event("erase", _params, socket) do
+    %{zones: zones, map: map} = socket.assigns
+
+    if zones == [] do
+      {:noreply, socket}
+    else
+      payload = %{
+        zones: Enum.map(zones, &Map.take(&1, [:x, :y, :w, :h])),
+        cell_w: map.cell_w_px,
+        cell_h: map.cell_h_px,
+        offset_x: map.offset_x,
+        offset_y: map.offset_y
+      }
+
+      {:noreply, socket |> assign(erasing: true, mode: :view) |> push_event("erase", payload)}
+    end
+  end
+
+  def handle_event("erase_failed", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(erasing: false)
+     |> put_flash(:error, "L'effacement a échoué dans le navigateur.")}
+  end
+
+  def handle_event("validate_cleaned", _params, socket), do: {:noreply, socket}
+
+  def handle_event("restore", _params, socket) do
+    {:ok, map} = Maps.restore_original(socket.assigns.map)
+    {:noreply, socket |> assign(map: map) |> put_flash(:info, "Image d'origine restaurée.")}
+  end
+
   def handle_event("delete", _params, socket) do
     {:ok, _} = Maps.delete_map(socket.assigns.map)
     {:noreply, socket |> put_flash(:info, "Carte supprimée.") |> push_navigate(to: ~p"/")}
   end
 
   # --- Interne -----------------------------------------------------------------
+
+  defp handle_cleaned_progress(:cleaned, entry, socket) do
+    if entry.done? do
+      map = socket.assigns.map
+
+      result =
+        consume_uploaded_entry(socket, entry, fn %{path: path} ->
+          {:ok, Maps.save_cleaned_image(map, path)}
+        end)
+
+      case result do
+        {:ok, map} ->
+          {:noreply,
+           socket
+           |> assign(map: map, zones: [], erasing: false, ocr: :idle)
+           |> put_flash(:info, "Textes effacés. L'image d'origine reste disponible.")}
+
+        _ ->
+          {:noreply,
+           socket |> assign(erasing: false) |> put_flash(:error, "Image nettoyée refusée.")}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
 
   defp manual_proposal(x, y, w, h, %{span: span, square: square}) do
     {cw, ch} = {w / span, h / span}
@@ -266,6 +410,9 @@ defmodule AtelierMjWeb.MapLive.Show do
   defp fmt(nil), do: ""
   defp fmt(n), do: n |> Float.round(2) |> to_string()
 
+  defp ocr_flag(%{ocr: :pending}), do: "true"
+  defp ocr_flag(_), do: "false"
+
   defp detect_flag(%{detect: :pending, mode: :view}), do: "true"
   defp detect_flag(_), do: "false"
 
@@ -335,14 +482,15 @@ defmodule AtelierMjWeb.MapLive.Show do
 
         <div
           id="map-stage"
-          class={["stage", @mode == :manual && "stage-manual"]}
+          class={["stage", @mode == :manual && "stage-manual", @mode == :zones && "stage-zones"]}
           phx-hook="GridCalibrator"
           data-detect={detect_flag(assigns)}
+          data-ocr={ocr_flag(assigns)}
           data-mode={@mode}
           data-width={@map.width_px}
           data-height={@map.height_px}
         >
-          <img id="map-image" src={~p"/files/maps/#{@map.id}"} alt={@map.name} draggable="false" />
+          <img id="map-image" src={map_src(@map)} alt={@map.name} draggable="false" />
           <svg
             class="overlay"
             viewBox={"0 0 #{@map.width_px} #{@map.height_px}"}
@@ -396,12 +544,83 @@ defmodule AtelierMjWeb.MapLive.Show do
                 </text>
               </g>
             </g>
+            <rect
+              :for={z <- @zones}
+              id={"zone-#{z.id}"}
+              class="text-zone"
+              x={z.x}
+              y={z.y}
+              width={z.w}
+              height={z.h}
+              vector-effect="non-scaling-stroke"
+              phx-click="remove_zone"
+              phx-value-id={z.id}
+            >
+              <title>
+                {if z.text != "",
+                  do: "« #{z.text} » — cliquer pour garder",
+                  else: "Cliquer pour retirer"}
+              </title>
+            </rect>
           </svg>
           <div id="drag-layer" class="drag-layer" phx-update="ignore"></div>
         </div>
       </section>
 
       <aside class="panel">
+        <section class="panel-block" id="text-panel">
+          <h2>Textes et numéros</h2>
+          <form id="cleaned-upload-form" phx-change="validate_cleaned" hidden>
+            <.live_file_input upload={@uploads.cleaned} />
+          </form>
+          <%= cond do %>
+            <% @erasing -> %>
+              <p class="alert alert-info">Effacement en cours…</p>
+            <% @ocr in [:pending, :running] -> %>
+              <p class="alert alert-info" id="ocr-status">
+                Recherche des textes sur la carte… (quelques secondes au premier lancement)
+              </p>
+            <% @zones != [] -> %>
+              <p id="ocr-status">
+                <span class="zone-count">{length(@zones)} zone(s) à effacer</span>
+                en rose sur la carte. Cliquez sur une zone pour la garder ; ajoutez-en en
+                traçant un rectangle.
+              </p>
+            <% @ocr == :done -> %>
+              <p id="ocr-status" class="muted">
+                Aucun texte trouvé. Tracez à la main les zones à effacer.
+              </p>
+            <% true -> %>
+              <p class="muted">
+                Efface le titre, les numéros de salles et autres textes. Les zones sont
+                reconstituées à partir des cases voisines.
+              </p>
+          <% end %>
+          <div class="btn-row">
+            <.button phx-click="ocr" id="ocr-button" disabled={@ocr == :running or @erasing}>
+              Détecter les textes
+            </.button>
+            <.button phx-click="zones_mode" id="zones-mode">
+              {if @mode == :zones, do: "Terminer le tracé", else: "Tracer une zone"}
+            </.button>
+          </div>
+          <div :if={@zones != []} class="btn-row">
+            <.button phx-click="erase" class="btn-primary" id="erase-button" disabled={@erasing}>
+              Effacer {length(@zones)} zone(s)
+            </.button>
+            <.button phx-click="clear_zones">Tout annuler</.button>
+          </div>
+          <p :if={DungeonMap.cleaned?(@map)} class="hint">
+            Textes effacés sur cette carte.
+            <button type="button" class="btn btn-small" phx-click="restore" id="restore-original">
+              Revenir à l'original
+            </button>
+          </p>
+          <p :if={!DungeonMap.calibrated?(@map)} class="hint">
+            Astuce : calibrez d'abord la grille, le remplissage suivra les cases.
+          </p>
+        </section>
+
         <section class="panel-block">
           <h2>Case étalon</h2>
           <div class="btn-row">

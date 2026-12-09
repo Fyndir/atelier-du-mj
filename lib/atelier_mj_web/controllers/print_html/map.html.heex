@@ -39,7 +39,7 @@
         class="tile"
         style={"left: #{css_in(@map.margin_in)}; top: #{css_in(@map.margin_in)}; width: #{css_in(tile.width_in)}; height: #{css_in(tile.height_in)};"}
       >
-        <img src={~p"/files/maps/#{@map.id}"} alt="" style={tile_image_style(@map, @plan, tile)} />
+        <img src={map_src(@map)} alt="" style={tile_image_style(@map, @plan, tile)} />
         <div :if={@show_grid} class="tile-grid" style={grid_style(@map)}></div>
       </div>
       <div

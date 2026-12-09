@@ -19,14 +19,15 @@ defmodule AtelierMj.Maps do
   def get_map(user, id), do: Repo.get_by(DungeonMap, id: id, user_id: user.id)
 
   @doc "Enregistre une image envoyée comme nouvelle carte."
-  def create_map_from_upload(user, tmp_path, original_name) do
+  def create_map_from_upload(user, tmp_path, original_name, opts \\ []) do
     with {:ok, rel, info} <- Storage.store_image(tmp_path, user.id, :maps) do
       attrs = %{
         name: default_name(original_name),
         image_path: rel,
         content_type: info.content_type,
         width_px: info.width,
-        height_px: info.height
+        height_px: info.height,
+        clean_requested: Keyword.get(opts, :clean, false)
       }
 
       case %DungeonMap{user_id: user.id} |> DungeonMap.create_changeset(attrs) |> Repo.insert() do
@@ -63,9 +64,76 @@ defmodule AtelierMj.Maps do
     map |> DungeonMap.print_changeset(attrs) |> Repo.update()
   end
 
+  @doc """
+  Remplace l'image par sa version sans textes. L'image d'origine est conservée
+  (une seule fois : un second nettoyage remplace la version nettoyée). L'image
+  nettoyée doit avoir les mêmes dimensions, pour garder le calibrage.
+  """
+  def save_cleaned_image(%DungeonMap{} = map, tmp_path) do
+    with {:ok, rel, info} <- Storage.store_image(tmp_path, map.user_id, :maps),
+         :ok <- same_size(map, info, rel) do
+      attrs =
+        if DungeonMap.cleaned?(map) do
+          Storage.delete(map.image_path)
+          %{image_path: rel, content_type: info.content_type}
+        else
+          %{
+            image_path: rel,
+            content_type: info.content_type,
+            original_image_path: map.image_path,
+            original_content_type: map.content_type
+          }
+        end
+
+      with {:ok, map} <-
+             map
+             |> DungeonMap.image_changeset(Map.put(attrs, :clean_requested, false))
+             |> Repo.update() do
+        Logger.info("Textes effacés sur « #{map.name} »", event: :map_cleaned, map_id: map.id)
+        {:ok, map}
+      end
+    end
+  end
+
+  @doc "Revient à l'image d'origine (avant effacement des textes)."
+  def restore_original(%DungeonMap{original_image_path: nil} = map), do: {:ok, map}
+
+  def restore_original(%DungeonMap{} = map) do
+    cleaned = map.image_path
+
+    with {:ok, map} <-
+           map
+           |> DungeonMap.image_changeset(%{
+             image_path: map.original_image_path,
+             content_type: map.original_content_type,
+             original_image_path: nil,
+             original_content_type: nil
+           })
+           |> Repo.update() do
+      Storage.delete(cleaned)
+
+      Logger.info("Image d'origine restaurée pour « #{map.name} »",
+        event: :map_restored,
+        map_id: map.id
+      )
+
+      {:ok, map}
+    end
+  end
+
+  defp same_size(map, info, rel) do
+    if {info.width, info.height} == {map.width_px, map.height_px} do
+      :ok
+    else
+      Storage.delete(rel)
+      {:error, :size_mismatch}
+    end
+  end
+
   def delete_map(%DungeonMap{} = map) do
     with {:ok, map} <- Repo.delete(map) do
       Storage.delete(map.image_path)
+      if map.original_image_path, do: Storage.delete(map.original_image_path)
       Logger.info("Carte supprimée « #{map.name} »", event: :map_deleted, map_id: map.id)
       {:ok, map}
     end

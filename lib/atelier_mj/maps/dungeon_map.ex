@@ -19,6 +19,9 @@ defmodule AtelierMj.Maps.DungeonMap do
     field :paper, :string, default: "a4"
     field :orientation, :string, default: "portrait"
     field :margin_in, :float, default: 0.25
+    field :clean_requested, :boolean, default: false
+    field :original_image_path, :string
+    field :original_content_type, :string
 
     belongs_to :user, AtelierMj.Accounts.User
 
@@ -27,7 +30,7 @@ defmodule AtelierMj.Maps.DungeonMap do
 
   def create_changeset(map, attrs) do
     map
-    |> cast(attrs, [:name, :image_path, :content_type, :width_px, :height_px])
+    |> cast(attrs, [:name, :image_path, :content_type, :width_px, :height_px, :clean_requested])
     |> validate_required([:name, :image_path, :content_type, :width_px, :height_px])
     |> validate_length(:name, max: 120)
   end
@@ -53,6 +56,19 @@ defmodule AtelierMj.Maps.DungeonMap do
     |> validate_inclusion(:paper, Paper.keys())
     |> validate_inclusion(:orientation, Paper.orientations())
   end
+
+  @doc "Remplacement de l'image (nettoyage des textes ou retour à l'original)."
+  def image_changeset(map, attrs) do
+    cast(map, attrs, [
+      :image_path,
+      :content_type,
+      :original_image_path,
+      :original_content_type,
+      :clean_requested
+    ])
+  end
+
+  def cleaned?(%__MODULE__{original_image_path: path}), do: is_binary(path)
 
   def calibrated?(%__MODULE__{cell_w_px: w, cell_h_px: h}), do: is_number(w) and is_number(h)
 end
