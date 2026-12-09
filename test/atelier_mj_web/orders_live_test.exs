@@ -11,7 +11,7 @@ defmodule AtelierMjWeb.OrdersLiveTest do
   end
 
   test "commander la boîte d'une campagne depuis sa page", %{conn: conn, user: user} do
-    {:ok, c} = Campaigns.create_campaign(user, %{name: "Odyssée"})
+    {:ok, c} = Campaigns.create_campaign(user, %{name: "Brumes du Nord"})
     {:ok, d} = Dungeons.create_dungeon(user, %{"name" => "Temple", "levels" => "1"})
     {:ok, _} = Dungeons.update_dungeon(d, %{campaign_id: c.id})
     map = map_fixture(user, calibrated: true)
