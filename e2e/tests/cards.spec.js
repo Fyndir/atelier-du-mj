@@ -77,8 +77,8 @@ test("carte de monstre depuis une photo, aperçu et impression", async ({ page, 
   await page.locator("#format-select").selectOption("tarot");
   const [print] = await Promise.all([context.waitForEvent("page"), page.locator("#print-card").click()]);
   await print.waitForLoadState();
-  await expect(print.locator("#card-print[data-ready=true]")).toBeAttached();
-  const printed = print.locator("#card-print .dnd-card").first();
+  await expect(print.locator("[data-card-print][data-ready=true]")).toBeAttached();
+  const printed = print.locator("[data-card-print] .dnd-card").first();
   const pbox = await printed.boundingBox();
   expect(Math.abs((pbox?.width ?? 0) - 70 * MM)).toBeLessThan(2);
   expect(Math.abs((pbox?.height ?? 0) - 120 * MM)).toBeLessThan(2);
@@ -160,7 +160,7 @@ test("dos des cartes : illustration ou motif du type, en miroir", async ({ page,
   await page.locator("#select-all").click();
   const [print] = await Promise.all([context.waitForEvent("page"), page.locator("#print-cards").click()]);
   await print.waitForLoadState();
-  await expect(print.locator("#card-print[data-ready=true]")).toBeAttached();
+  await expect(print.locator("[data-card-print][data-ready=true]")).toBeAttached();
 
   // Une page de rectos puis une page de dos.
   await expect(print.locator(".card-sheet-front")).toHaveCount(1);

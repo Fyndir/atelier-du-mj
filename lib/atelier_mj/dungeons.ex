@@ -1,0 +1,220 @@
+defmodule AtelierMj.Dungeons do
+  @moduledoc """
+  Donjons d'un utilisateur : des étages qui réunissent chacun une carte
+  (tuiles), une planche de jetons et des cartes de PNJ / monstres et d'objets
+  magiques. Les éléments eux-mêmes restent dans leurs bibliothèques (cartes,
+  jetons, cartes D&D) : un donjon ne fait que les référencer.
+  """
+  import Ecto.Query
+  require Logger
+
+  alias AtelierMj.{Cards, Maps, Repo, Tokens}
+  alias AtelierMj.Dungeons.{Dungeon, Level}
+
+  @max_levels 20
+
+  def max_levels, do: @max_levels
+
+  def list_dungeons(user) do
+    Repo.all(
+      from d in Dungeon,
+        where: d.user_id == ^user.id,
+        order_by: [desc: d.updated_at, desc: d.id],
+        preload: [:levels]
+    )
+  end
+
+  @doc "Donjon de l'utilisateur, étages (avec carte et planche) préchargés."
+  def get_dungeon(user, id) do
+    case Repo.get_by(Dungeon, id: id, user_id: user.id) do
+      nil -> nil
+      dungeon -> Repo.preload(dungeon, levels: [:map, :sheet])
+    end
+  end
+
+  def change_dungeon(dungeon, attrs \\ %{}), do: Dungeon.changeset(dungeon, attrs)
+
+  @doc "Crée un donjon et ses `levels` étages (1 à #{@max_levels})."
+  def create_dungeon(user, attrs) do
+    count =
+      attrs
+      |> Map.get("levels", Map.get(attrs, :levels, 1))
+      |> to_string()
+      |> Integer.parse()
+      |> case do
+        {n, _} -> n |> max(1) |> min(@max_levels)
+        :error -> 1
+      end
+
+    Repo.transaction(fn ->
+      with {:ok, dungeon} <-
+             %Dungeon{user_id: user.id} |> Dungeon.changeset(attrs) |> Repo.insert() do
+        for _ <- 1..count, do: {:ok, _} = add_level(user, dungeon)
+
+        Logger.info("Donjon créé « #{dungeon.name} » (#{count} étage(s))",
+          event: :dungeon_created
+        )
+
+        get_dungeon(user, dungeon.id)
+      else
+        {:error, cs} -> Repo.rollback(cs)
+      end
+    end)
+  end
+
+  def update_dungeon(dungeon, attrs), do: dungeon |> Dungeon.changeset(attrs) |> Repo.update()
+
+  def delete_dungeon(user, %Dungeon{} = dungeon) do
+    dungeon = Repo.preload(dungeon, :levels)
+
+    Repo.transaction(fn ->
+      for level <- dungeon.levels, do: delete_level_sheet(user, level)
+      Repo.delete!(dungeon)
+    end)
+  end
+
+  # --- Étages ----------------------------------------------------------------------
+
+  @doc "Ajoute un étage en fin de donjon, avec sa planche de jetons."
+  def add_level(user, %Dungeon{} = dungeon) do
+    position =
+      (Repo.one(from l in Level, where: l.dungeon_id == ^dungeon.id, select: max(l.position)) || 0) +
+        1
+
+    name = "Étage #{position}"
+
+    with {:ok, sheet} <- Tokens.create_sheet(user, %{name: "#{dungeon.name} — #{name}"}) do
+      %Level{dungeon_id: dungeon.id}
+      |> Level.changeset(%{name: name, position: position, sheet_id: sheet.id})
+      |> Repo.insert()
+    end
+  end
+
+  def get_level(user, dungeon_id, level_id) do
+    Repo.one(
+      from l in Level,
+        join: d in Dungeon,
+        on: d.id == l.dungeon_id,
+        where: l.id == ^level_id and d.id == ^dungeon_id and d.user_id == ^user.id,
+        preload: [:map, :sheet]
+    )
+  end
+
+  def rename_level(level, name), do: level |> Level.changeset(%{name: name}) |> Repo.update()
+
+  def delete_level(user, %Level{} = level) do
+    Repo.transaction(fn ->
+      delete_level_sheet(user, level)
+      Repo.delete!(level)
+      renumber(level.dungeon_id)
+    end)
+  end
+
+  @doc "Monte (`-1`) ou descend (`+1`) un étage."
+  def move_level(%Level{} = level, delta) when delta in [-1, 1] do
+    other =
+      Repo.one(
+        from l in Level,
+          where: l.dungeon_id == ^level.dungeon_id and l.position == ^(level.position + delta)
+      )
+
+    if other do
+      Repo.transaction(fn ->
+        Repo.update!(Level.changeset(other, %{position: level.position}))
+        Repo.update!(Level.changeset(level, %{position: other.position}))
+      end)
+    else
+      {:ok, :unchanged}
+    end
+  end
+
+  defp renumber(dungeon_id) do
+    from(l in Level, where: l.dungeon_id == ^dungeon_id, order_by: [asc: l.position, asc: l.id])
+    |> Repo.all()
+    |> Enum.with_index(1)
+    |> Enum.each(fn {l, i} ->
+      if l.position != i, do: Repo.update!(Level.changeset(l, %{position: i}))
+    end)
+  end
+
+  defp delete_level_sheet(user, %Level{sheet_id: id}) when is_integer(id) do
+    if sheet = Tokens.get_sheet(user, id), do: Tokens.delete_sheet(sheet)
+  end
+
+  defp delete_level_sheet(_user, _level), do: :ok
+
+  # --- Contenu d'un étage --------------------------------------------------------------
+
+  @doc "Associe une carte de la bibliothèque (ou aucune avec `nil`)."
+  def set_map(user, %Level{} = level, nil), do: update_level(user, level, %{map_id: nil})
+
+  def set_map(user, %Level{} = level, map_id) do
+    case Maps.get_map(user, map_id) do
+      nil -> {:error, :not_found}
+      map -> update_level(user, level, %{map_id: map.id})
+    end
+  end
+
+  @doc "Ajoute une carte D&D à l'étage : `:npc` (PNJ / monstres) ou `:item` (objets)."
+  def add_card(user, %Level{} = level, card_id, role) when role in [:npc, :item] do
+    case Cards.get_card(user, card_id) do
+      nil ->
+        {:error, :not_found}
+
+      card ->
+        field = field(role)
+        ids = Map.fetch!(level, field)
+
+        if card.id in ids,
+          do: {:ok, level},
+          else: update_level(user, level, %{field => ids ++ [card.id]})
+    end
+  end
+
+  def remove_card(user, %Level{} = level, card_id, role) when role in [:npc, :item] do
+    field = field(role)
+    update_level(user, level, %{field => List.delete(Map.fetch!(level, field), card_id)})
+  end
+
+  defp field(:npc), do: :card_ids
+  defp field(:item), do: :item_ids
+
+  @doc "Cartes D&D de l'étage, dans l'ordre d'ajout (les cartes supprimées sont ignorées)."
+  def level_cards(user, %Level{} = level, role) do
+    Cards.get_cards(user, Map.fetch!(level, field(role)))
+  end
+
+  @doc "Planche de jetons de l'étage (recréée si elle a été supprimée)."
+  def level_sheet(user, %Level{} = level) do
+    case level.sheet_id && Tokens.get_sheet(user, level.sheet_id) do
+      nil ->
+        dungeon = Repo.get!(Dungeon, level.dungeon_id)
+        {:ok, sheet} = Tokens.create_sheet(user, %{name: "#{dungeon.name} — #{level.name}"})
+        {:ok, _} = update_level(user, level, %{sheet_id: sheet.id})
+        sheet
+
+      sheet ->
+        sheet
+    end
+  end
+
+  @doc "Crée un jeton depuis une fiche (PNJ / monstre) et l'ajoute à la planche de l'étage."
+  def add_token_from_card(user, %Level{} = level, card_id) do
+    with %{} = card <- Cards.get_card(user, card_id) || {:error, :not_found},
+         {:ok, token} <- Tokens.create_token_from_card(user, card) do
+      sheet = level_sheet(user, level)
+      current = Enum.find(sheet.items, &(&1.token_id == token.id))
+      Tokens.set_item(sheet, token.id, %{quantity: ((current && current.quantity) || 0) + 1})
+    end
+  end
+
+  defp update_level(_user, level, attrs) do
+    with {:ok, level} <- level |> Level.changeset(attrs) |> Repo.update() do
+      Repo.update_all(from(d in Dungeon, where: d.id == ^level.dungeon_id),
+        set: [updated_at: DateTime.utc_now() |> DateTime.truncate(:second)]
+      )
+
+      {:ok, Repo.preload(level, [:map, :sheet], force: true)}
+    end
+  end
+end

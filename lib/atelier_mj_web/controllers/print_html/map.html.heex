@@ -6,7 +6,7 @@
     <title>{@page_title}</title>
     <link rel="stylesheet" href={~p"/css/print.css"} />
     <style>
-      <%= raw(page_rule(@plan.page)) %>
+      <%= raw(page_rule(@plan.page) <> "\n" <> named_page_rules([@plan.page])) %>
     </style>
   </head>
   <body class="print-body">
@@ -29,26 +29,6 @@
       </p>
     </div>
 
-    <section
-      :for={tile <- @plan.tiles}
-      class="sheet"
-      data-tile={tile.label}
-      style={"width: #{css_in(elem(@plan.page, 0))}; height: #{css_in(elem(@plan.page, 1))};"}
-    >
-      <div
-        class="tile"
-        style={"left: #{css_in(@map.margin_in)}; top: #{css_in(@map.margin_in)}; width: #{css_in(tile.width_in)}; height: #{css_in(tile.height_in)};"}
-      >
-        <img src={map_src(@map)} alt="" style={tile_image_style(@map, @plan, tile)} />
-        <div :if={@show_grid} class="tile-grid" style={grid_style(@map)}></div>
-      </div>
-      <div
-        :if={@map.margin_in >= 0.15}
-        class="tile-label"
-        style={"left: #{css_in(@map.margin_in)}; top: #{css_in(@map.margin_in + tile.height_in + 0.03)};"}
-      >
-        {@map.name} — tuile {tile.label} (ligne {tile.row + 1}, colonne {tile.col + 1}) · {tile.cells_w} × {tile.cells_h} cases
-      </div>
-    </section>
+    <.map_tiles map={@map} plan={@plan} show_grid={@show_grid} />
   </body>
 </html>

@@ -6,7 +6,7 @@
     <title>{@page_title}</title>
     <link rel="stylesheet" href={~p"/css/print.css"} />
     <style>
-      <%= raw(page_rule(@arrangement.page_size)) %>
+      <%= raw(page_rule(@arrangement.page_size) <> "\n" <> named_page_rules([@arrangement.page_size])) %>
     </style>
   </head>
   <body class="print-body">
@@ -39,16 +39,6 @@
       </p>
     </div>
 
-    <%= for {page, i} <- Enum.with_index(@arrangement.pages, 1),
-            {side, placements} <- [{:front, page.front}, {:back, page.back}],
-            placements != nil do %>
-      <section
-        class={["sheet", side == :back && "sheet-back"]}
-        data-page={"#{i}-#{side}"}
-        style={"width: #{css_in(elem(@arrangement.page_size, 0))}; height: #{css_in(elem(@arrangement.page_size, 1))};"}
-      >
-        <.placed_token :for={p <- placements} placement={p} margin={@arrangement.margin} />
-      </section>
-    <% end %>
+    <.token_pages arrangement={@arrangement} />
   </body>
 </html>

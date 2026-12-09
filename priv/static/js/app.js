@@ -626,7 +626,8 @@
     const margin = 6;
     const cols = Math.max(1, Math.floor((pw - 2 * margin) / w));
     const rows = Math.max(1, Math.floor((ph - 2 * margin) / h));
-    const sources = document.querySelectorAll(".card-sources [data-card-source]");
+    const group = root.closest("[data-card-group]") || document;
+    const sources = group.querySelectorAll(".card-sources [data-card-source]");
     const cards = layoutAll(sources, formatOf(w), w, h);
     const perPage = cols * rows;
     const withBacks = root.dataset.backs === "true";
@@ -635,12 +636,13 @@
       sheet.className = `sheet card-sheet card-sheet-${side}`;
       sheet.style.width = pw + "mm";
       sheet.style.height = ph + "mm";
+      if (root.dataset.pageName) sheet.style.page = root.dataset.pageName;
       sheet.style.gridTemplateColumns = `repeat(${cols}, ${w}mm)`;
       sheet.style.gridAutoRows = h + "mm";
       return sheet;
     };
     const backFor = (card) => {
-      const template = document.querySelector(`.card-sources [data-card-back="${card.dataset.cardId}"]`);
+      const template = group.querySelector(`.card-sources [data-card-back="${card.dataset.cardId}"]`);
       if (!template) return null;
       const back = template.cloneNode(true);
       back.removeAttribute("id");
@@ -670,7 +672,7 @@
       if (back) root.appendChild(back);
     }
     const summary = document.getElementById("cards-summary");
-    if (summary)
+    if (summary && !document.querySelector("[data-dungeon-print]"))
       summary.textContent = `${cards.length} carte(s) · ${Math.ceil(cards.length / perPage) * (withBacks ? 2 : 1)} page(s)${withBacks ? " (rectos et dos)" : ""} · ${cols} × ${rows} par page`;
     root.dataset.ready = "true";
   }
@@ -870,10 +872,13 @@
   window.AtelierMJ = { detectGrid, detectText, detectMarkers, inpaint, layoutCard, readStatBlock };
 
   window.addEventListener("DOMContentLoaded", () => {
-    const printRoot = document.querySelector("[data-card-print]");
-    if (printRoot) {
+    const printRoots = document.querySelectorAll("[data-card-print]");
+    if (printRoots.length) {
       // Attendre les polices pour mesurer juste.
-      (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => paginateCards(printRoot));
+      (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => {
+        printRoots.forEach((root) => paginateCards(root));
+        document.body.dataset.cardsReady = "true";
+      });
     }
     const meta = document.querySelector("meta[name='csrf-token']");
     if (!meta || !window.LiveView) return;

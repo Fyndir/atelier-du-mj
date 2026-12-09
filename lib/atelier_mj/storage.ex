@@ -25,6 +25,28 @@ defmodule AtelierMj.Storage do
     end
   end
 
+  @doc "Copie un fichier déjà stocké (ex. illustration de carte → jeton)."
+  def copy(rel, user_id, kind) when kind in [:maps, :tokens, :cards] do
+    with {:ok, src} <- absolute_path(rel) do
+      new_rel =
+        Path.join([to_string(user_id), to_string(kind), random_name() <> Path.extname(rel)])
+
+      dest = Path.join(root(), new_rel)
+      File.mkdir_p!(Path.dirname(dest))
+      File.cp!(src, dest)
+      {:ok, new_rel}
+    end
+  end
+
+  @doc "Enregistre un fichier généré par l'application (jeton SVG…)."
+  def store_generated(content, user_id, kind, ext) when kind in [:tokens, :cards] do
+    rel = Path.join([to_string(user_id), to_string(kind), random_name() <> "." <> ext])
+    dest = Path.join(root(), rel)
+    File.mkdir_p!(Path.dirname(dest))
+    File.write!(dest, content)
+    {:ok, rel}
+  end
+
   @doc "Chemin absolu d'un fichier stocké, en refusant toute sortie du dossier racine."
   def absolute_path(rel) do
     root = Path.expand(root())

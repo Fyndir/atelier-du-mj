@@ -1,0 +1,99 @@
+defmodule AtelierMjWeb.DungeonsLiveTest do
+  use AtelierMjWeb.ConnCase, async: true
+
+  alias AtelierMj.{Cards, Dungeons, Tokens}
+
+  setup :register_and_log_in_user
+
+  test "création d'un donjon de 2 étages", %{conn: conn, user: user} do
+    {:ok, view, _} = live(conn, ~p"/dungeons")
+
+    {:error, {:live_redirect, %{to: to}}} =
+      view
+      |> form("#new-dungeon-form", dungeon: %{name: "Crypte du roi", levels: "2"})
+      |> render_submit()
+
+    [d] = Dungeons.list_dungeons(user)
+    assert to == ~p"/dungeons/#{d.id}"
+    assert length(d.levels) == 2
+  end
+
+  test "remplir un étage puis imprimer", %{conn: conn, user: user} do
+    {:ok, d} = Dungeons.create_dungeon(user, %{"name" => "Mine", "levels" => "2"})
+    [l1, l2] = d.levels
+    map = map_fixture(user, calibrated: true)
+    goblin = token_fixture(user)
+
+    {:ok, npc} =
+      Cards.create_card(user, %{
+        kind: "npc",
+        name: "Contremaître",
+        data: %{"meta" => "Humanoïde de taille M"}
+      })
+
+    {:ok, item} =
+      Cards.create_card(user, %{
+        kind: "item",
+        name: "Lanterne éternelle",
+        data: %{"text" => "Brille."}
+      })
+
+    {:ok, view, html} = live(conn, ~p"/dungeons/#{d.id}")
+    assert html =~ "Étage 1"
+
+    view |> form("#level-map-select", %{map_id: map.id}) |> render_change()
+    view |> form("#add-token-form", %{token_id: goblin.id, qty: "4"}) |> render_submit()
+    view |> form("#level-npcs-add", %{card_id: npc.id}) |> render_submit()
+    view |> form("#level-items-add", %{card_id: item.id}) |> render_submit()
+    html = view |> element("#level-npcs-card-#{npc.id} button", "Jeton") |> render_click()
+    assert html =~ "Jeton ajouté à la planche"
+
+    level = Dungeons.get_level(user, d.id, l1.id)
+    assert level.map_id == map.id
+    assert level.card_ids == [npc.id]
+    assert level.item_ids == [item.id]
+    sheet = Tokens.get_sheet(user, level.sheet_id)
+    assert Enum.map(sheet.items, & &1.quantity) |> Enum.sort() == [1, 4]
+
+    # Import AideDD vers l'étage (fiche simulée).
+    view
+    |> form("#level-npcs-import", %{
+      url: "https://www.aidedd.org/monster/fr/rodeur-des-tourbieres"
+    })
+    |> render_submit()
+
+    assert render_async(view) =~ "Rôdeur des tourbières"
+    assert length(Dungeons.get_level(user, d.id, l1.id).card_ids) == 2
+
+    # Changement d'étage, renommage.
+    view |> element("#level-tab-#{l2.id}") |> render_click()
+    view |> form("#rename-level", level: %{name: "Galeries"}) |> render_change()
+    assert render(view) =~ "Galeries"
+
+    # Impression : garde, tuiles, jetons, cartes.
+    html = conn |> get(~p"/print/dungeons/#{d.id}") |> html_response(200)
+    assert html =~ "level-cover"
+    assert html =~ ~s(data-tile="A1")
+    assert html =~ ~s(data-token="#{goblin.name}")
+    assert html =~ "Contremaître"
+    assert html =~ "Lanterne éternelle"
+    assert html =~ "data-card-print"
+    assert html =~ "Galeries"
+
+    # Seulement l'étage 2 et les cartes.
+    html =
+      conn
+      |> get(~p"/print/dungeons/#{d.id}?#{[levels: [l2.id], parts: ["npcs", "items"]]}")
+      |> html_response(200)
+
+    refute html =~ ~s(data-tile=)
+    refute html =~ "Contremaître"
+    assert html =~ "Galeries"
+  end
+
+  test "le donjon d'un autre utilisateur est inaccessible", %{conn: conn} do
+    {:ok, d} = Dungeons.create_dungeon(user_fixture(), %{"name" => "Secret", "levels" => "1"})
+    assert {:error, {:live_redirect, %{to: "/dungeons"}}} = live(conn, ~p"/dungeons/#{d.id}")
+    assert conn |> get(~p"/print/dungeons/#{d.id}") |> response(404)
+  end
+end

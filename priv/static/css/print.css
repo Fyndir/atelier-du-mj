@@ -54,3 +54,20 @@ html, body { margin: 0; padding: 0; }
   .sheet { margin: 0; box-shadow: none; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+/* Impression d'un donjon */
+.print-options fieldset { display: inline-flex; gap: .5rem; align-items: center; border: 1px solid #6d665c; border-radius: 6px; padding: .15rem .5rem; margin: 0; }
+.print-options legend { font-size: .75rem; padding: 0 .2rem; }
+.print-options label { font-size: .85rem; white-space: nowrap; }
+.print-options { flex-wrap: wrap; align-items: center; }
+.level-cover { padding: 1in; font-family: Georgia, "Times New Roman", serif; color: #231a14; }
+.cover-dungeon { font-variant: small-caps; letter-spacing: .1em; color: #7a200d; margin: 0; font-size: 14pt; }
+.cover-level { font-size: 32pt; margin: .1in 0 .3in; border-bottom: 2pt solid #7a200d; padding-bottom: .1in; }
+.cover-notes { white-space: pre-line; font-style: italic; margin-bottom: .3in; }
+.cover-contents { display: grid; grid-template-columns: 1.8in 1fr; gap: .12in .2in; font-size: 12pt; }
+.cover-contents dt { font-weight: bold; color: #7a200d; }
+.cover-contents dd { margin: 0; }
+.cover-warning { color: #a3271f; }
+.empty-print { color: #fff; text-align: center; padding: 2rem; }
+.blank-page { background: #fff; }
+@media screen { .blank-page { opacity: .35; } .blank-page::after { content: "verso blanc"; display: block; text-align: center; padding-top: 45%; color: #999; font: 10pt system-ui, sans-serif; } }

@@ -2,6 +2,8 @@
 
 Application web pour préparer du matériel de jeu de rôle imprimable :
 
+- **Donjons** : étages réunissant carte, jetons, PNJ / monstres et objets magiques,
+  imprimés d'un coup.
 - **Cartes de donjon → tuiles** : importez une carte, l'application repère sa grille
   (ou vous laisse placer la case étalon), puis la découpe en tuiles au format papier
   de votre choix, avec **1 case = 1 pouce** par défaut.
@@ -34,6 +36,28 @@ administrateurs créent des comptes.
 ---
 
 ## Fonctionnalités
+
+### Donjons
+
+Un donjon, enregistré dans votre profil, réunit **étage par étage** :
+
+- **la carte** de l'étage (choisie dans vos cartes ou importée sur place) ;
+- **sa planche de jetons** : jetons de la bibliothèque, images importées, ou **jeton
+  généré depuis une fiche** de PNJ / monstre (son illustration, sinon un jeton
+  générique à ses initiales, à la taille de la créature : G = 2 po, TG = 3 po…) ;
+- **ses PNJ et monstres** et **ses objets magiques** : une carte par fiche, depuis
+  vos cartes D&D, un lien AideDD ou une carte vierge.
+
+Choisissez le nombre d'étages à la création ; ajoutez, renommez, réordonnez ou
+supprimez-les ensuite.
+
+**Impression du donjon** : un seul document avec, pour chaque étage, une page de
+garde (contenu de l'étage), les tuiles de la carte, la planche de jetons et les
+cartes de PNJ / objets avec leurs dos. Étages, contenu, format des cartes et dos
+sont au choix ; chaque partie garde son format de papier. Avec les dos, des versos
+blancs sont insérés pour que tout le document s'imprime en recto verso.
+
+![Donjon](docs/screenshots/18-donjon.png)
 
 ### Cartes de donjon → tuiles imprimables
 
@@ -282,6 +306,7 @@ Chaque requête porte son `request_id` et l'utilisateur connecté (`user_id`). L
 | `user_created`, `user_deleted`, `password_changed`, `password_reset`, `forbidden`, `admin_missing` | comptes et accès |
 | `map_uploaded`, `grid_detected`, `grid_not_found`, `map_calibrated`, `map_printed`, `map_deleted` | cartes |
 | `text_detected`, `text_detection_failed`, `map_cleaned`, `map_restored` | effacement des textes |
+| `dungeon_created`, `dungeon_printed`, `token_from_card` | donjons |
 | `card_imported`, `card_import_failed`, `card_created`, `card_image_set`, `image_search_failed`, `cards_printed` | cartes D&D |
 | `token_uploaded`, `token_back_set`, `token_deleted`, `sheet_created`, `sheet_printed` | jetons et planches |
 
@@ -317,6 +342,7 @@ lib/
     accounts.ex            comptes, administrateur initial
     maps.ex                cartes (import, calibrage, plan de découpe)
     tokens.ex              jetons et planches
+    dungeons.ex            donjons et étages (références vers cartes, planches, fiches)
     cards.ex               cartes D&D ; cards/parser.ex (bloc de stats → champs),
                            cards/aidedd.ex (import d'une fiche AideDD),
                            cards/image_search.ex (illustrations libres, Openverse)

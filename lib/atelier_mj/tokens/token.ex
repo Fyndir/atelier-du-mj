@@ -24,6 +24,7 @@ defmodule AtelierMj.Tokens.Token do
     field :back_content_type, :string
 
     belongs_to :user, AtelierMj.Accounts.User
+    belongs_to :card, AtelierMj.Cards.Card
 
     timestamps(type: :utc_datetime)
   end
@@ -33,7 +34,7 @@ defmodule AtelierMj.Tokens.Token do
 
   def create_changeset(token, attrs) do
     token
-    |> cast(attrs, [:name, :image_path, :content_type, :width_in, :height_in, :shape])
+    |> cast(attrs, [:name, :image_path, :content_type, :width_in, :height_in, :shape, :card_id])
     |> validate_required([:name, :image_path, :content_type])
     |> validate_common()
   end
