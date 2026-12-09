@@ -27,6 +27,19 @@ defmodule AtelierMjWeb.UserAuth do
     |> redirect(to: return_to || ~p"/")
   end
 
+  @doc """
+  Session sans redirection, pour le navigateur de rendu des commandes (lien
+  signé à durée courte, voir `AtelierMjWeb.Export`).
+  """
+  def put_user_session(conn, %User{} = user) do
+    conn
+    |> configure_session(renew: true)
+    |> clear_session()
+    |> put_session(:user_id, user.id)
+    |> put_session(:password_fp, password_fingerprint(user))
+    |> assign(:current_user, user)
+  end
+
   def log_out_user(conn) do
     if live_socket_id = get_session(conn, :live_socket_id) do
       AtelierMjWeb.Endpoint.broadcast(live_socket_id, "disconnect", %{})

@@ -1,5 +1,5 @@
 /* Cartes D&D (aperçu et impression). Tailles en mm, police en pt. */
-.card-sources { position: absolute; left: -10000px; top: 0; width: 1px; overflow: hidden; }
+.card-sources { position: absolute; left: -10000px; top: 0; width: 1px; height: 1px; overflow: hidden; }
 
 .dnd-card {
   --dc-ink: #231a14;

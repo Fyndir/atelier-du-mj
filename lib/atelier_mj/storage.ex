@@ -26,7 +26,7 @@ defmodule AtelierMj.Storage do
   end
 
   @doc "Copie un fichier déjà stocké (ex. illustration de carte → jeton)."
-  def copy(rel, user_id, kind) when kind in [:maps, :tokens, :cards] do
+  def copy(rel, user_id, kind) when kind in [:maps, :tokens, :cards, :covers] do
     with {:ok, src} <- absolute_path(rel) do
       new_rel =
         Path.join([to_string(user_id), to_string(kind), random_name() <> Path.extname(rel)])

@@ -12,6 +12,11 @@ defmodule AtelierMjWeb.CampaignLive.Show do
          socket |> put_flash(:error, "Campagne introuvable.") |> push_navigate(to: ~p"/campaigns")}
 
       c ->
+        AtelierMjWeb.OrderComponent.subscribe(
+          socket,
+          AtelierMj.Orders.list_orders(socket.assigns.current_user, "campaign", c.id)
+        )
+
         {:ok, assign_campaign(socket, c)}
     end
   end
@@ -34,6 +39,19 @@ defmodule AtelierMjWeb.CampaignLive.Show do
 
     {:noreply,
      socket |> put_flash(:info, "Campagne supprimée.") |> push_navigate(to: ~p"/campaigns")}
+  end
+
+  # --- Commande de la boîte --------------------------------------------------------------------
+
+  @impl true
+  def handle_info({:order_started, order}, socket) do
+    AtelierMjWeb.OrderComponent.subscribe(socket, [order])
+    {:noreply, socket}
+  end
+
+  def handle_info({:print_order, order}, socket) do
+    send_update(AtelierMjWeb.OrderComponent, id: "order-box", order: order)
+    {:noreply, socket}
   end
 
   defp reload(socket),
@@ -69,6 +87,22 @@ defmodule AtelierMjWeb.CampaignLive.Show do
         </.button>
       </:actions>
     </.header>
+
+    <img
+      :if={@campaign.cover_path}
+      src={~p"/files/campaigns/#{@campaign.id}/cover"}
+      alt="Couverture"
+      class="campaign-cover"
+      id="campaign-cover"
+    />
+
+    <.live_component
+      module={AtelierMjWeb.OrderComponent}
+      id="order-box"
+      subject="campaign"
+      subject_id={@campaign.id}
+      current_user={@current_user}
+    />
 
     <.form for={@form} id="campaign-form" phx-change="save" class="dungeon-meta">
       <.input field={@form[:name]} label="Nom" phx-debounce="500" />

@@ -171,6 +171,45 @@ defmodule AtelierMj.Campaigns.PdfExtractor do
     |> Map.new()
   end
 
+  @doc """
+  Couverture (page 1) à 100 ppp, sans la bande du bas (3 %) où les boutiques
+  impriment leur filigrane d'achat (nom et n° de commande).
+  """
+  def render_cover(pdf, dest) do
+    dpi = 100
+
+    with {:ok, info} <- run("pdfinfo", ["-f", "1", "-l", "1", pdf]),
+         [_, w, h] <- Regex.run(~r/Page\s+1\s+size:\s+([\d.]+)\s+x\s+([\d.]+)/, info) do
+      {w, _} = Float.parse(w)
+      {h, _} = Float.parse(h)
+      width = trunc(w / 72 * dpi)
+      height = trunc(h / 72 * dpi * 0.97)
+
+      run("pdftoppm", [
+        "-png",
+        "-r",
+        "#{dpi}",
+        "-f",
+        "1",
+        "-l",
+        "1",
+        "-x",
+        "0",
+        "-y",
+        "0",
+        "-W",
+        "#{width}",
+        "-H",
+        "#{height}",
+        "-singlefile",
+        pdf,
+        Path.rootname(dest)
+      ])
+    else
+      _ -> {:error, :no_cover}
+    end
+  end
+
   @doc "Rendu d'une page entière en PNG (plan vectoriel, page de carte…)."
   def render_page(pdf, page, dest, dpi \\ 150) do
     base = Path.rootname(dest)

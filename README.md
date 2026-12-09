@@ -82,6 +82,40 @@ PDF et les images extraites restent sur votre serveur (volume `app-data`).
 
 ![Sélection des donjons](docs/screenshots/20-import-selection.png)
 
+### Commande d'une boîte imprimée (The Game Crafter)
+
+Sur la page d'une **campagne** ou d'un **donjon**, le bouton **« Commander la boîte
+imprimée »** prépare tout le matériel chez l'imprimeur à la demande
+[The Game Crafter](https://www.thegamecrafter.com) (TGC), dans une **boîte de jeu**
+dont le dessus est la **couverture du livre** importé (sans la bande du filigrane
+d'achat) ou, à défaut, un dessus générique au nom de la campagne :
+
+- **plans à l'échelle (1 case = 1 po), chacun sur une seule pièce** : l'application
+  choisit, dans le catalogue de TGC, le plus petit plateau ou tapis rectangulaire où
+  le plan tient entier (tourné si besoin). Un plan trop grand pour toute pièce est
+  découpé en plateaux de 10 × 10 po (avertissement) ;
+- **cartes** (PNJ, monstres, objets, événements) dans un deck poker, tarot ou mini,
+  la **carte d'aide du MJ** dans un deck mini, avec leurs dos et fond perdu ;
+- **jetons de 1 po** prédécoupés, en quantité (cumulée sur les étages) ;
+- **feutres effaçables** (pièces du catalogue TGC), en option.
+
+Chaque pièce est rendue à 300 ppp, au pixel près (page d'export imprimée en PDF par
+Chromium sans interface, puis `pdftoppm`). Le jeu est créé dans **votre compte TGC**
+et mis dans un **panier** : vous vérifiez les épreuves et **payez sur leur site**.
+L'identifiant et le mot de passe TGC sont demandés à chaque commande et **jamais
+enregistrés**.
+
+**Écrire au feutre effaçable** sur les plans et les cartes : cochez « Surfacing ›
+UV coating » sur la page du jeu chez TGC avant de payer (≈ 0,25 $ par planche) ;
+leur API ne permet pas de l'activer à distance, l'application vous le rappelle.
+
+Configuration : l'administrateur crée une clé d'API sur un compte TGC
+« développeur » et la renseigne dans `TGC_API_KEY_ID`. Les conditions de TGC
+demandent de détenir les droits sur les images envoyées : à vous de juger pour un
+exemplaire à usage personnel.
+
+![Commande de la boîte](docs/screenshots/22-commande-boite.png)
+
 ### Événements
 
 Dans chaque donjon, des **événements numérotés** (titre, déclencheur pour le MJ,
@@ -284,6 +318,8 @@ pour que les connexions LiveView (WebSocket) soient acceptées.
 | `LOG_FILE` | non | `/app/data/logs/atelier_mj.log` | Journal fichier (rotation) |
 | `LOG_LEVEL` | non | `info` | `debug`, `info`, `warning`, `error` |
 | `POOL_SIZE` | non | `10` | Connexions à la base |
+| `TGC_API_KEY_ID` | non | — | Clé d'API The Game Crafter : active la commande de boîtes imprimées |
+| `CHROMIUM_PATH` | non | `chromium` du système | Navigateur sans interface qui rend les pièces commandées |
 
 ---
 
@@ -364,7 +400,8 @@ Chaque requête porte son `request_id` et l'utilisateur connecté (`user_id`). L
 | `map_uploaded`, `grid_detected`, `grid_not_found`, `map_calibrated`, `map_printed`, `map_deleted` | cartes |
 | `text_detected`, `text_detection_failed`, `map_cleaned`, `map_restored` | effacement des textes |
 | `dungeon_created`, `dungeon_printed`, `token_from_card` | donjons |
-| `pdf_import_created`, `pdf_import_analyzed`, `pdf_import_failed`, `campaign_generated`, `campaign_generation_failed` | import de livres |
+| `pdf_import_created`, `pdf_import_analyzed`, `pdf_import_failed`, `pdf_import_ocr`, `campaign_generated`, `campaign_generation_failed` | import de livres |
+| `print_order_started`, `print_order_ready`, `print_order_failed`, `print_order_part_failed` | commandes de boîtes (jamais d'identifiants) |
 | `card_imported`, `card_import_failed`, `card_created`, `card_image_set`, `image_search_failed`, `cards_printed` | cartes D&D |
 | `token_uploaded`, `token_back_set`, `token_deleted`, `sheet_created`, `sheet_printed` | jetons et planches |
 

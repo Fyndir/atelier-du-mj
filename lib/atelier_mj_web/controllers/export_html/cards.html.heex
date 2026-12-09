@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <title>Export — cartes</title>
+    <link rel="stylesheet" href={~p"/css/print.css"} />
+    <link rel="stylesheet" href={~p"/css/cards.css"} />
+    <style>
+      <%= raw(page_rule(@page_in)) %>
+      html, body { margin: 0; padding: 0; background: #fff; }
+      .export-sheet { box-sizing: border-box; overflow: hidden; margin: 0; break-after: page; page-break-after: always; display: block; }
+      .export-sheet:last-child { break-after: auto; page-break-after: auto; }
+    </style>
+    <script defer src={~p"/js/app.js"}>
+    </script>
+  </head>
+  <body class="export-body">
+    <.card_group
+      cards={@cards}
+      fmt={@fmt}
+      backs={true}
+      page={@page_in}
+      export={true}
+      bleed={@bleed}
+    />
+  </body>
+</html>

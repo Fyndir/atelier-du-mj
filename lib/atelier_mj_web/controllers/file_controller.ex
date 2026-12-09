@@ -22,6 +22,17 @@ defmodule AtelierMjWeb.FileController do
     end
   end
 
+  @doc "Couverture d'une campagne importée d'un livre."
+  def campaign_cover(conn, %{"id" => id}) do
+    case Campaigns.get_campaign(conn.assigns.current_user, id) do
+      %{cover_path: rel} when is_binary(rel) ->
+        serve(conn, %{image_path: rel, content_type: "image/png"})
+
+      _ ->
+        serve(conn, nil)
+    end
+  end
+
   def import_image(conn, %{"id" => id, "key" => key}) do
     with %{} = import <- Campaigns.get_import(conn.assigns.current_user, id),
          {:ok, path} <- Campaigns.image_path(import, key),

@@ -88,6 +88,8 @@ defmodule AtelierMjWeb.PrintHTML do
   attr :fmt, :map, required: true
   attr :backs, :boolean, default: true
   attr :page, :any, required: true
+  attr :export, :boolean, default: false
+  attr :bleed, :any, default: 0
 
   @doc "Groupe de cartes D&D : sources cachées, mises en page par `CardLayout` (JS)."
   def card_group(assigns) do
@@ -106,6 +108,8 @@ defmodule AtelierMjWeb.PrintHTML do
         data-page-height={elem(@page, 1)}
         data-page-name={page_name(@page)}
         data-backs={to_string(@backs)}
+        data-export={to_string(@export)}
+        data-bleed={@bleed}
       >
       </div>
     </div>

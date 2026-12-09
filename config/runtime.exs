@@ -15,6 +15,12 @@ if log_file = System.get_env("LOG_FILE") do
   config :atelier_mj, log_file: log_file
 end
 
+# Commande des boîtes imprimées chez The Game Crafter : clé d'API de l'instance
+# (compte développeur TGC). Sans elle, le bouton de commande est désactivé.
+if key = System.get_env("TGC_API_KEY_ID") do
+  config :atelier_mj, tgc_api_key_id: key
+end
+
 if config_env() == :prod do
   database_url =
     System.get_env("DATABASE_URL") ||

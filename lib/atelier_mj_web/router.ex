@@ -13,6 +13,23 @@ defmodule AtelierMjWeb.Router do
     plug :fetch_current_user
   end
 
+  # Pages d'export lues par le navigateur de rendu des commandes (lien signé).
+  pipeline :export do
+    plug :accepts, ["html"]
+    plug :fetch_session
+    plug :put_secure_browser_headers
+    plug AtelierMjWeb.Export
+  end
+
+  scope "/export", AtelierMjWeb do
+    pipe_through :export
+
+    get "/cards", ExportController, :cards
+    get "/maps/:id", ExportController, :map
+    get "/tokens", ExportController, :tokens
+    get "/box", ExportController, :box
+  end
+
   # Sonde de santé pour Docker / orchestrateurs.
   scope "/", AtelierMjWeb do
     get "/health", HealthController, :show
@@ -36,6 +53,7 @@ defmodule AtelierMjWeb.Router do
     get "/files/tokens/:id/back", FileController, :token_back
     get "/files/cards/:id", FileController, :card
     get "/files/imports/:id/:key", FileController, :import_image
+    get "/files/campaigns/:id/cover", FileController, :campaign_cover
 
     get "/print/maps/:id", PrintController, :map
     get "/print/sheets/:id", PrintController, :sheet

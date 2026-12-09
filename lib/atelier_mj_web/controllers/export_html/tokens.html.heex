@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <title>Export — jetons</title>
+    <style>
+      <%= raw(page_rule(@page_in)) %>
+      html, body { margin: 0; padding: 0; }
+      .export-page { overflow: hidden; background: #fff;
+        width: <%= inch(elem(@page_in, 0)) %>; height: <%= inch(elem(@page_in, 1)) %>;
+        break-after: page; page-break-after: always; }
+      .export-page:last-child { break-after: auto; page-break-after: auto; }
+      .export-page img { display: block; width: 100%; height: 100%; object-fit: cover; }
+    </style>
+  </head>
+  <body>
+    <%= for t <- @tokens do %>
+      <section class="export-page">
+        <img src={AtelierMjWeb.ImageURL.token_src(t, :front)} alt="" />
+      </section>
+      <section class="export-page">
+        <img src={AtelierMjWeb.ImageURL.token_src(t, :back)} alt="" />
+      </section>
+    <% end %>
+  </body>
+</html>

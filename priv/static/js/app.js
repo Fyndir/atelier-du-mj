@@ -616,7 +616,7 @@
   }
 
   function formatOf(wMm) {
-    return wMm >= 100 ? "a6" : wMm >= 70 ? "tarot" : wMm >= 60 ? "poker" : "mini";
+    return wMm >= 100 ? "a6" : wMm >= 69 ? "tarot" : wMm >= 60 ? "poker" : "mini";
   }
 
   // Page d'impression : cartes jointives (une coupe sert à deux cartes), centrées.
@@ -652,6 +652,36 @@
       return back;
     };
     root.replaceChildren();
+    // Export pour un imprimeur : une carte par page, avec fond perdu, puis son dos.
+    if (root.dataset.export === "true") {
+      const bleed = parseFloat(root.dataset.bleed || "0");
+      const single = (el, side) => {
+        const sheet = document.createElement("section");
+        sheet.className = `sheet export-sheet export-${side}`;
+        // Exactement la page demandée (fond perdu compris) : pas de page blanche en trop.
+        sheet.style.width = pw + "mm";
+        sheet.style.height = ph + "mm";
+        sheet.style.padding = bleed + "mm";
+        root.appendChild(sheet);
+        sheet.appendChild(el);
+        // Le fond perdu prend la couleur de fond de la carte.
+        const filled = [el, ...el.querySelectorAll("*")].slice(0, 12).find((n) => {
+          const c = getComputedStyle(n).backgroundColor;
+          return c && c !== "transparent" && !/rgba\(.*,\s*0\)$/.test(c);
+        });
+        if (filled) sheet.style.background = getComputedStyle(filled).backgroundColor;
+        el.style.width = w + "mm";
+        el.style.height = h + "mm";
+      };
+      cards.forEach((card) => {
+        single(card, "front");
+        const b = withBacks ? backFor(card) : null;
+        if (b) single(b, "back");
+      });
+      root.dataset.pages = String(root.children.length);
+      root.dataset.ready = "true";
+      return;
+    }
     for (let i = 0; i < cards.length; i += perPage) {
       const front = makeSheet("front");
       const back = withBacks ? makeSheet("back") : null;

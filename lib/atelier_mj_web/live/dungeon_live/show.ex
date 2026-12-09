@@ -23,6 +23,11 @@ defmodule AtelierMjWeb.DungeonLive.Show do
       dungeon ->
         max = Application.fetch_env!(:atelier_mj, :max_upload_bytes)
 
+        AtelierMjWeb.OrderComponent.subscribe(
+          socket,
+          AtelierMj.Orders.list_orders(user, "dungeon", dungeon.id)
+        )
+
         {:ok,
          socket
          |> assign(page_title: dungeon.name, importing: nil)
@@ -383,6 +388,19 @@ defmodule AtelierMjWeb.DungeonLive.Show do
     end
   end
 
+  # --- Commande de la boîte --------------------------------------------------------------------
+
+  @impl true
+  def handle_info({:order_started, order}, socket) do
+    AtelierMjWeb.OrderComponent.subscribe(socket, [order])
+    {:noreply, socket}
+  end
+
+  def handle_info({:print_order, order}, socket) do
+    send_update(AtelierMjWeb.OrderComponent, id: "order-box", order: order)
+    {:noreply, socket}
+  end
+
   # --- Rendu ---------------------------------------------------------------------------------
 
   @impl true
@@ -403,6 +421,14 @@ defmodule AtelierMjWeb.DungeonLive.Show do
         </a>
       </:actions>
     </.header>
+
+    <.live_component
+      module={AtelierMjWeb.OrderComponent}
+      id="order-box"
+      subject="dungeon"
+      subject_id={@dungeon.id}
+      current_user={@current_user}
+    />
 
     <.form for={@dungeon_form} id="dungeon-form" phx-change="save_dungeon" class="dungeon-meta">
       <.input field={@dungeon_form[:name]} label="Nom du donjon" phx-debounce="500" />

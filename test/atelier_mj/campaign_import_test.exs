@@ -79,6 +79,10 @@ defmodule AtelierMj.CampaignImportTest do
 
     campaign = Campaigns.get_campaign(user, import.campaign_id)
     assert campaign.name == "Brumes"
+    # Couverture du livre gardée pour la boîte (bande du filigrane retirée).
+    assert {:ok, cover} = AtelierMj.Storage.absolute_path(campaign.cover_path)
+    assert {:ok, %{height: h}} = AtelierMj.ImageInfo.read(cover)
+    assert h < 1169
 
     assert Enum.map(campaign.dungeons, & &1.name) == [
              "La Crypte des Tisserands",

@@ -94,6 +94,13 @@ defmodule AtelierMj.Campaigns do
     end
   end
 
+  defp import_cover(user, %PdfImport{dir: dir}) do
+    case Storage.copy(Path.join(dir, "cover.png"), user.id, :covers) do
+      {:ok, rel} -> rel
+      _ -> nil
+    end
+  end
+
   defp pdf_path(%PdfImport{dir: dir}) do
     {:ok, path} = Storage.absolute_path(Path.join(dir, "source.pdf"))
     path
@@ -123,6 +130,8 @@ defmodule AtelierMj.Campaigns do
       with true <- PdfExtractor.available?() || {:error, :poppler_missing},
            {:ok, pages} <- PdfExtractor.page_count(pdf),
            {:ok, lines, images, mode} <- extract(import, pdf, pages, dir),
+           # Couverture (page 1) : image de la boîte quand la campagne est commandée.
+           _ = PdfExtractor.render_cover(pdf, Path.join(dir, "cover.png")),
            import =
              progress(import, %{progress: 90, message: "Analyse des donjons et des fiches…"}) do
         analysis =
@@ -237,7 +246,11 @@ defmodule AtelierMj.Campaigns do
     name = (opts["name"] || a["title"] || import.filename) |> to_string() |> String.slice(0, 160)
 
     {:ok, campaign} =
-      create_campaign(user, %{name: name, notes: "Importée depuis « #{import.filename} »."})
+      create_campaign(user, %{
+        name: name,
+        notes: "Importée depuis « #{import.filename} ».",
+        cover_path: import_cover(user, import)
+      })
 
     state = %{
       user: user,

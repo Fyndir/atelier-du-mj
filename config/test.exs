@@ -20,6 +20,10 @@ config :atelier_mj, AtelierMjWeb.Endpoint,
 config :atelier_mj,
   aidedd_fetcher: AtelierMj.FakeAideDD,
   image_search_client: AtelierMj.FakeImageSearch,
+  # Imprimeur et rendu simulés (aucun appel à The Game Crafter ni à Chromium).
+  printer: AtelierMj.FakePrinter,
+  renderer: AtelierMj.FakeRenderer,
+  tgc_api_key_id: "cle-de-test",
   # Tâches de fond exécutées immédiatement (tests déterministes).
   sync_jobs: true
 

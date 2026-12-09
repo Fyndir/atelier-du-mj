@@ -1,0 +1,56 @@
+defmodule AtelierMjWeb.OrdersLiveTest do
+  use AtelierMjWeb.ConnCase, async: false
+
+  alias AtelierMj.{Campaigns, Dungeons, FakePrinter}
+
+  setup :register_and_log_in_user
+
+  setup do
+    FakePrinter.reset()
+    :ok
+  end
+
+  test "commander la boîte d'une campagne depuis sa page", %{conn: conn, user: user} do
+    {:ok, c} = Campaigns.create_campaign(user, %{name: "Odyssée"})
+    {:ok, d} = Dungeons.create_dungeon(user, %{"name" => "Temple", "levels" => "1"})
+    {:ok, _} = Dungeons.update_dungeon(d, %{campaign_id: c.id})
+    map = map_fixture(user, calibrated: true)
+    {:ok, _} = Dungeons.set_map(user, hd(d.levels), map.id)
+
+    {:ok, view, _} = live(conn, ~p"/campaigns/#{c.id}")
+    html = view |> element("#order-box-toggle") |> render_click()
+    assert html =~ "Contenu de la boîte"
+    assert html =~ "tapis 8×8 po"
+    assert html =~ "UV coating"
+
+    view
+    |> form("#order-box-form", order: %{username: "mj", password: "pw", format: "poker"})
+    |> render_submit()
+
+    assert render(view) =~ "Ouvrir le panier The Game Crafter"
+  end
+
+  describe "pages d'export" do
+    test "lien signé : page de cartes en mode export ; sinon refus", %{conn: conn, user: user} do
+      url = AtelierMjWeb.Export.url(user, "/export/cards?ids=&pw=825&ph=1125")
+      path = URI.parse(url) |> then(&"#{&1.path}?#{&1.query}")
+
+      html = build_conn() |> get(path) |> html_response(200)
+      assert html =~ ~s(data-export="true")
+      assert html =~ "size: 2.7500in 3.7500in"
+
+      assert build_conn() |> get("/export/cards?t=faux") |> response(403)
+      _ = conn
+    end
+
+    test "plan à l'échelle sur une seule page", %{user: user} do
+      map = map_fixture(user, calibrated: true)
+      url = AtelierMjWeb.Export.url(user, "/export/maps/#{map.id}?pw=2475&ph=2475")
+      %{path: p, query: q} = URI.parse(url)
+      html = build_conn() |> get("#{p}?#{q}") |> html_response(200)
+      # 400 × 300 px à 50 px la case : 8 × 6 po.
+      assert html =~ "width: 8.0000in; height: 6.0000in"
+      assert length(Regex.scan(~r/class="export-page"/, html)) == 1
+    end
+  end
+end
