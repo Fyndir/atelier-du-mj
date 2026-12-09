@@ -98,4 +98,26 @@ defmodule AtelierMj.DungeonsTest do
     assert token.content_type == "image/png"
     refute token.image_path == card.image_path
   end
+
+  test "événements numérotés, renumérotés à la suppression", %{user: user} do
+    {:ok, d} = Dungeons.create_dungeon(user, %{"name" => "Crypte", "levels" => "2"})
+    {:ok, e1} = Dungeons.add_event(d, %{"title" => "Éboulement"})
+    {:ok, e2} = Dungeons.add_event(d)
+
+    {:ok, e3} =
+      Dungeons.add_event(d, %{
+        "title" => "Le gardien s'éveille",
+        "trigger" => "Quand on ouvre le sarcophage"
+      })
+
+    assert {e1.number, e2.number, e3.number} == {1, 2, 3}
+    assert e2.title == "Événement 2"
+
+    {:ok, e3} = Dungeons.update_event(e3, %{"number" => "99", "level_id" => hd(d.levels).id})
+    assert e3.number == 3
+    {:ok, _} = Dungeons.delete_event(e2)
+
+    assert Enum.map(Dungeons.list_events(d), &{&1.number, &1.title}) ==
+             [{1, "Éboulement"}, {2, "Le gardien s'éveille"}]
+  end
 end

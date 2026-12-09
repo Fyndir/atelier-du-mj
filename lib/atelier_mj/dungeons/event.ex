@@ -1,0 +1,25 @@
+defmodule AtelierMj.Dungeons.Event do
+  use Ecto.Schema
+  import Ecto.Changeset
+
+  schema "dungeon_events" do
+    field :number, :integer
+    field :title, :string
+    field :trigger, :string
+    field :text, :string
+
+    belongs_to :dungeon, AtelierMj.Dungeons.Dungeon
+    belongs_to :level, AtelierMj.Dungeons.Level
+
+    timestamps(type: :utc_datetime)
+  end
+
+  def changeset(event, attrs) do
+    event
+    |> cast(attrs, [:number, :title, :trigger, :text, :level_id])
+    |> validate_required([:number, :title], message: "obligatoire")
+    |> validate_length(:title, max: 120)
+    |> validate_length(:trigger, max: 200)
+    |> validate_length(:text, max: 4000)
+  end
+end

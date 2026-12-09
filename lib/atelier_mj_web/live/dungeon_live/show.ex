@@ -184,6 +184,34 @@ defmodule AtelierMjWeb.DungeonLive.Show do
     end
   end
 
+  # --- Événements -------------------------------------------------------------------------
+
+  def handle_event("add_event", _params, socket) do
+    {:ok, _} = Dungeons.add_event(socket.assigns.dungeon)
+    {:noreply, load_events(socket)}
+  end
+
+  def handle_event("save_event", %{"event_id" => id, "event" => attrs}, socket) do
+    case Dungeons.get_event(socket.assigns.dungeon, id) do
+      nil ->
+        {:noreply, socket}
+
+      event ->
+        case Dungeons.update_event(event, attrs) do
+          {:ok, _} ->
+            {:noreply, load_events(socket)}
+
+          {:error, _} ->
+            {:noreply, put_flash(socket, :error, "Titre de l'événement obligatoire.")}
+        end
+    end
+  end
+
+  def handle_event("delete_event", %{"id" => id}, socket) do
+    if e = Dungeons.get_event(socket.assigns.dungeon, id), do: Dungeons.delete_event(e)
+    {:noreply, load_events(socket)}
+  end
+
   @impl true
   def handle_async(:import_card, {:ok, {role, {:ok, parsed}}}, socket) do
     user = socket.assigns.current_user
@@ -309,7 +337,11 @@ defmodule AtelierMjWeb.DungeonLive.Show do
       dungeon_form: to_form(Dungeons.change_dungeon(dungeon), as: :dungeon)
     )
     |> load_level()
+    |> load_events()
   end
+
+  defp load_events(socket),
+    do: assign(socket, events: Dungeons.list_events(socket.assigns.dungeon))
 
   defp load_level(socket) do
     user = socket.assigns.current_user
@@ -560,6 +592,66 @@ defmodule AtelierMjWeb.DungeonLive.Show do
         />
       </div>
     </div>
+
+    <section class="panel-block events-block" id="dungeon-events">
+      <div class="events-head">
+        <h2>Événements</h2>
+        <button type="button" class="btn btn-small" phx-click="add_event" id="add-event">
+          + Événement
+        </button>
+      </div>
+      <p class="hint">
+        Chaque événement devient une carte numérotée ; une petite carte récapitulative (numéros, titres,
+        déclencheurs) est imprimée pour le MJ.
+      </p>
+      <p :if={@events == []} class="muted">Aucun événement.</p>
+      <form :for={e <- @events} id={"event-#{e.id}"} class="event-row" phx-change="save_event">
+        <input type="hidden" name="event_id" value={e.id} />
+        <span class="event-number">{e.number}</span>
+        <div class="event-fields">
+          <div class="field-row">
+            <input
+              type="text"
+              name="event[title]"
+              value={e.title}
+              aria-label="Titre"
+              placeholder="Titre"
+              phx-debounce="500"
+            />
+            <input
+              type="text"
+              name="event[trigger]"
+              value={e.trigger}
+              aria-label="Déclencheur"
+              placeholder="Quand / où (pour le MJ)"
+              phx-debounce="500"
+            />
+            <select name="event[level_id]" aria-label="Étage">
+              <option value="">Tout le donjon</option>
+              <option :for={l <- @dungeon.levels} value={l.id} selected={e.level_id == l.id}>
+                {l.name}
+              </option>
+            </select>
+          </div>
+          <textarea
+            name="event[text]"
+            rows="2"
+            aria-label="Texte de la carte"
+            placeholder="Texte lu ou montré aux joueurs"
+            phx-debounce="700"
+          >{e.text}</textarea>
+        </div>
+        <button
+          type="button"
+          class="btn btn-small btn-danger"
+          phx-click="delete_event"
+          phx-value-id={e.id}
+          aria-label={"Supprimer l'événement #{e.number}"}
+        >
+          ✕
+        </button>
+      </form>
+    </section>
     """
   end
 

@@ -9,7 +9,7 @@ defmodule AtelierMj.Dungeons do
   require Logger
 
   alias AtelierMj.{Cards, Maps, Repo, Tokens}
-  alias AtelierMj.Dungeons.{Dungeon, Level}
+  alias AtelierMj.Dungeons.{Dungeon, Event, Level}
 
   @max_levels 20
 
@@ -216,5 +216,58 @@ defmodule AtelierMj.Dungeons do
 
       {:ok, Repo.preload(level, [:map, :sheet], force: true)}
     end
+  end
+
+  # --- Événements ----------------------------------------------------------------------
+
+  def list_events(%Dungeon{id: id}) do
+    Repo.all(from e in Event, where: e.dungeon_id == ^id, order_by: [asc: e.number, asc: e.id])
+  end
+
+  def get_event(%Dungeon{id: dungeon_id}, id),
+    do: Repo.get_by(Event, id: id, dungeon_id: dungeon_id)
+
+  @doc "Ajoute un événement, numéroté à la suite."
+  def add_event(%Dungeon{} = dungeon, attrs \\ %{}) do
+    number =
+      (Repo.one(from e in Event, where: e.dungeon_id == ^dungeon.id, select: max(e.number)) || 0) +
+        1
+
+    attrs =
+      attrs
+      |> Map.new(fn {k, v} -> {to_string(k), v} end)
+      |> Map.put("number", number)
+      |> Map.put_new("title", "Événement #{number}")
+
+    %Event{dungeon_id: dungeon.id} |> Event.changeset(attrs) |> Repo.insert()
+  end
+
+  def update_event(%Event{} = event, attrs) do
+    attrs = Map.drop(Map.new(attrs, fn {k, v} -> {to_string(k), v} end), ["number"])
+
+    attrs =
+      case attrs["level_id"] do
+        "" -> Map.put(attrs, "level_id", nil)
+        _ -> attrs
+      end
+
+    event |> Event.changeset(attrs) |> Repo.update()
+  end
+
+  @doc "Supprime un événement ; les suivants sont renumérotés."
+  def delete_event(%Event{} = event) do
+    Repo.transaction(fn ->
+      Repo.delete!(event)
+
+      from(e in Event,
+        where: e.dungeon_id == ^event.dungeon_id,
+        order_by: [asc: e.number, asc: e.id]
+      )
+      |> Repo.all()
+      |> Enum.with_index(1)
+      |> Enum.each(fn {e, i} ->
+        if e.number != i, do: Repo.update!(Event.changeset(e, %{number: i}))
+      end)
+    end)
   end
 end

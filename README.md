@@ -2,8 +2,11 @@
 
 Application web pour préparer du matériel de jeu de rôle imprimable :
 
+- **Campagnes** : ensembles de donjons, créés à la main ou **depuis le PDF d'un livre**
+  (donjons, plans, PNJ, monstres, objets et illustrations repérés automatiquement ;
+  monstres manquants cherchés sur AideDD).
 - **Donjons** : étages réunissant carte, jetons, PNJ / monstres et objets magiques,
-  imprimés d'un coup.
+  plus des **cartes événement** numérotées ; imprimés d'un coup.
 - **Cartes de donjon → tuiles** : importez une carte, l'application repère sa grille
   (ou vous laisse placer la case étalon), puis la découpe en tuiles au format papier
   de votre choix, avec **1 case = 1 pouce** par défaut.
@@ -36,6 +39,38 @@ administrateurs créent des comptes.
 ---
 
 ## Fonctionnalités
+
+### Campagnes et import de livres PDF
+
+Une **campagne** regroupe plusieurs donjons (et des fiches hors donjon : PNJ du
+village, objets…). Elle se crée à la main ou **depuis le PDF numérique d'un livre** :
+
+1. **Analyse** (tâche de fond, avec avancement) : texte et images du PDF sont
+   extraits avec Poppler ; l'outil repère les **chapitres**, les **donjons** (lieux
+   numérotés « C1. Entrée », plans), leurs **niveaux** (sections) avec leur plan, les
+   **blocs de statistiques** (PNJ si humanoïde, sinon monstre) et leur illustration,
+   les **objets magiques** (ligne de type et de rareté) et les **créatures citées**
+   (« quatre squelettes (voir le Manuel des monstres) ») avec leur nombre et leur lieu.
+2. **Fenêtre de sélection** : la liste des donjons identifiés, avec pour chacun ses
+   niveaux, plans, créatures (« bloc dans le livre » ou « recherche AideDD »), objets et
+   illustrations. Cochez ceux à générer, nommez la campagne.
+3. **Génération** : la campagne, ses donjons et niveaux, les plans (à calibrer), une
+   fiche par créature — depuis le **bloc du livre**, sinon **cherchée sur AideDD par son
+   nom** —, les jetons en quantité, les objets. **Toute créature introuvable est
+   signalée** pour que vous créiez sa fiche.
+
+Le repérage est heuristique : vérifiez et complétez ensuite donjons et fiches.
+Prévu pour les PDF numériques (texte sélectionnable), pas pour les scans. Vos PDF et
+les images extraites restent sur votre serveur (volume `app-data`).
+
+![Sélection des donjons](docs/screenshots/20-import-selection.png)
+
+### Événements
+
+Dans chaque donjon, des **événements numérotés** (titre, déclencheur pour le MJ,
+étage, texte de la carte). À l'impression du donjon : une **petite carte MJ**
+(44 × 63 mm) qui récapitule numéros, titres et déclencheurs, puis une **carte
+événement** par numéro (format choisi), avec son numéro au dos.
 
 ### Donjons
 
@@ -228,6 +263,7 @@ pour que les connexions LiveView (WebSocket) soient acceptées.
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | au 1er démarrage | — | Administrateur initial (mot de passe ≥ 10 caractères) |
 | `UPLOAD_DIR` | non | `/app/data/uploads` | Stockage des images |
 | `MAX_UPLOAD_MB` | non | `40` | Taille maximale d'une image |
+| `MAX_PDF_MB` | non | `500` | Taille maximale d'un PDF de campagne |
 | `LOG_FILE` | non | `/app/data/logs/atelier_mj.log` | Journal fichier (rotation) |
 | `LOG_LEVEL` | non | `info` | `debug`, `info`, `warning`, `error` |
 | `POOL_SIZE` | non | `10` | Connexions à la base |
@@ -236,7 +272,8 @@ pour que les connexions LiveView (WebSocket) soient acceptées.
 
 ## Développement local
 
-Prérequis : Elixir ≥ 1.15 (OTP ≥ 25), PostgreSQL, Node.js. Pas de bundler JavaScript :
+Prérequis : Elixir ≥ 1.15 (OTP ≥ 25), PostgreSQL, Node.js, Poppler (`poppler-utils`,
+pour l'import de PDF). Pas de bundler JavaScript :
 les clients Phoenix et LiveView sont servis depuis les dépendances.
 
 Node.js (≥ 20) est nécessaire une fois, pour récupérer l'OCR Tesseract.js servi par
@@ -286,7 +323,9 @@ Variables : `E2E_BASE_URL` (défaut `http://localhost:4000`), `E2E_ADMIN_EMAIL`,
 `E2E_ADMIN_PASSWORD`, `E2E_CHROME_CHANNEL=chrome` pour utiliser un Chrome installé.
 Les captures d'écran sont écrites dans `e2e/screenshots/`.
 
-Les images de test sont générées par `elixir e2e/fixtures/generate.exs`.
+Les images de test sont générées par `elixir e2e/fixtures/generate.exs`, et le PDF
+de campagne **fictive** (`test/fixtures/campagne-test.pdf`) par
+`node e2e/fixtures/make-campaign-pdf.js`.
 
 ---
 
@@ -307,6 +346,7 @@ Chaque requête porte son `request_id` et l'utilisateur connecté (`user_id`). L
 | `map_uploaded`, `grid_detected`, `grid_not_found`, `map_calibrated`, `map_printed`, `map_deleted` | cartes |
 | `text_detected`, `text_detection_failed`, `map_cleaned`, `map_restored` | effacement des textes |
 | `dungeon_created`, `dungeon_printed`, `token_from_card` | donjons |
+| `pdf_import_created`, `pdf_import_analyzed`, `pdf_import_failed`, `campaign_generated`, `campaign_generation_failed` | import de livres |
 | `card_imported`, `card_import_failed`, `card_created`, `card_image_set`, `image_search_failed`, `cards_printed` | cartes D&D |
 | `token_uploaded`, `token_back_set`, `token_deleted`, `sheet_created`, `sheet_printed` | jetons et planches |
 
@@ -342,7 +382,9 @@ lib/
     accounts.ex            comptes, administrateur initial
     maps.ex                cartes (import, calibrage, plan de découpe)
     tokens.ex              jetons et planches
-    dungeons.ex            donjons et étages (références vers cartes, planches, fiches)
+    dungeons.ex            donjons, étages, événements (références vers cartes, planches, fiches)
+    campaigns.ex           campagnes ; import PDF (campaigns/pdf_extractor.ex : Poppler,
+                           campaigns/analyzer.ex : repérage des donjons et fiches)
     cards.ex               cartes D&D ; cards/parser.ex (bloc de stats → champs),
                            cards/aidedd.ex (import d'une fiche AideDD),
                            cards/image_search.ex (illustrations libres, Openverse)

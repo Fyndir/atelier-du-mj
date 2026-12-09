@@ -118,7 +118,7 @@ defmodule AtelierMjWeb.PrintController do
     )
   end
 
-  @parts ~w(maps tokens npcs items)
+  @parts ~w(maps tokens npcs items events)
 
   @doc """
   Impression d'un donjon : pour chaque étage choisi, une page de garde, les
@@ -164,6 +164,8 @@ defmodule AtelierMjWeb.PrintController do
                 if(l.arrangement, do: [l.arrangement.page_size], else: [])
             end)
 
+        events = if "events" in parts, do: AtelierMj.Dungeons.list_events(dungeon), else: []
+
         Logger.info("Impression du donjon « #{dungeon.name} » (#{length(levels)} étage(s))",
           event: :dungeon_printed
         )
@@ -175,6 +177,10 @@ defmodule AtelierMjWeb.PrintController do
           dungeon: dungeon,
           levels: levels,
           parts: parts,
+          events: events,
+          event_cards: CardComponents.event_cards(dungeon, events),
+          gm_card: CardComponents.gm_card(dungeon, events),
+          mini: CardComponents.format("mini"),
           selected_levels: selected_levels,
           format: format,
           fmt: CardComponents.format(format),

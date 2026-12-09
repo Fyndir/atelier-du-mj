@@ -10,7 +10,9 @@ defmodule AtelierMjWeb.CardComponents do
   @formats %{
     "poker" => %{label: "Poker 63 × 88 mm", w: 63, h: 88},
     "tarot" => %{label: "Tarot 70 × 120 mm", w: 70, h: 120},
-    "a6" => %{label: "A6 105 × 148 mm", w: 105, h: 148}
+    "a6" => %{label: "A6 105 × 148 mm", w: 105, h: 148},
+    # Petite carte (aide du MJ).
+    "mini" => %{label: "Mini 44 × 63 mm", w: 44, h: 63}
   }
 
   def formats, do: @formats
@@ -115,7 +117,8 @@ defmodule AtelierMjWeb.CardComponents do
           <span class="dc-corner dc-corner-tr"></span>
           <span class="dc-corner dc-corner-bl"></span>
           <span class="dc-corner dc-corner-br"></span>
-          <.emblem kind={@card.kind} />
+          <.emblem :if={!@card.data["number"]} kind={@card.kind} />
+          <p :if={@card.data["number"]} class="dc-back-number">{@card.data["number"]}</p>
           <p class="dc-back-label">{AtelierMj.Cards.Card.kind_label(@card.kind)}</p>
         </div>
       <% end %>
@@ -163,6 +166,16 @@ defmodule AtelierMjWeb.CardComponents do
         cy={50 + 37 * :math.sin(a * :math.pi() / 4 + 0.39)}
         r="1.6"
       />
+    </svg>
+    """
+  end
+
+  defp emblem(%{kind: "gm"} = assigns) do
+    ~H"""
+    <svg class="dc-emblem" viewBox="0 0 100 100" aria-hidden="true">
+      <circle cx="50" cy="50" r="40" class="ring" />
+      <circle cx="50" cy="50" r="34" class="ring thin" />
+      <path d="M30 30 H70 V74 H30Z M36 40 H64 M36 50 H64 M36 60 H56" class="facet-ink" />
     </svg>
     """
   end
@@ -263,6 +276,41 @@ defmodule AtelierMjWeb.CardComponents do
 
   defp split_paragraphs(text) do
     (text || "") |> String.split(~r/\n+/u) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+  end
+
+  @doc "Cartes d'impression (non enregistrées) des événements d'un donjon."
+  def event_cards(dungeon, events) do
+    for e <- events do
+      %AtelierMj.Cards.Card{
+        id: "event-#{e.id}",
+        kind: "event",
+        name: "#{e.number}. #{e.title}",
+        data: %{
+          "meta" => e.trigger || "",
+          "text" => e.text || "",
+          "source" => dungeon.name,
+          "number" => e.number
+        }
+      }
+    end
+  end
+
+  @doc "Carte récapitulative du MJ : numéro, titre et déclencheur de chaque événement."
+  def gm_card(dungeon, events) do
+    %AtelierMj.Cards.Card{
+      id: "gm-#{dungeon.id}",
+      kind: "gm",
+      name: "Événements",
+      data: %{
+        "meta" => dungeon.name,
+        "text" =>
+          Enum.map_join(events, "\n", fn e ->
+            "#{e.number}. #{e.title}" <>
+              if(e.trigger && e.trigger != "", do: " — #{e.trigger}", else: "")
+          end),
+        "source" => "Aide du MJ"
+      }
+    }
   end
 
   @doc "Entrées d'une section : « Nom. Texte » par ligne."

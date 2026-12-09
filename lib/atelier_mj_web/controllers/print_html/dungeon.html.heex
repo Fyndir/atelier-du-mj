@@ -120,6 +120,25 @@
       />
     <% end %>
 
-    <p :if={@levels == []} class="no-print empty-print">Aucun étage sélectionné.</p>
+    <%= if @events != [] do %>
+      <section
+        class="sheet level-cover"
+        data-events-cover
+        style={"width: #{css_in(elem(@card_page, 0))}; height: #{css_in(elem(@card_page, 1))}; page: #{page_name(@card_page)};"}
+      >
+        <p class="cover-dungeon">{@dungeon.name}</p>
+        <h1 class="cover-level">Événements</h1>
+        <p>
+          Carte récapitulative du MJ (format mini) puis {length(@events)} carte(s) événement numérotée(s).
+        </p>
+      </section>
+      <.blank_page :if={@backs} page={@card_page} />
+      <.card_group cards={[@gm_card]} fmt={@mini} backs={@backs} page={@card_page} />
+      <.card_group cards={@event_cards} fmt={@fmt} backs={@backs} page={@card_page} />
+    <% end %>
+
+    <p :if={@levels == [] and @events == []} class="no-print empty-print">
+      Aucun étage sélectionné.
+    </p>
   </body>
 </html>

@@ -510,7 +510,7 @@
   // ---------------------------------------------------------------------------
 
   // Tailles de police (pt) par format : de la plus confortable à la plus petite.
-  const CARD_FONTS = { poker: [7.5, 5.6], tarot: [8.5, 6], a6: [10, 7] };
+  const CARD_FONTS = { mini: [6.5, 5], poker: [7.5, 5.6], tarot: [8.5, 6], a6: [10, 7] };
   const MM = 96 / 25.4; // px CSS par millimètre
 
   function stagingArea() {
@@ -616,7 +616,7 @@
   }
 
   function formatOf(wMm) {
-    return wMm >= 100 ? "a6" : wMm >= 70 ? "tarot" : "poker";
+    return wMm >= 100 ? "a6" : wMm >= 70 ? "tarot" : wMm >= 60 ? "poker" : "mini";
   }
 
   // Page d'impression : cartes jointives (une coupe sert à deux cartes), centrées.

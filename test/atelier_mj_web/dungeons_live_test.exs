@@ -96,4 +96,38 @@ defmodule AtelierMjWeb.DungeonsLiveTest do
     assert {:error, {:live_redirect, %{to: "/dungeons"}}} = live(conn, ~p"/dungeons/#{d.id}")
     assert conn |> get(~p"/print/dungeons/#{d.id}") |> response(404)
   end
+
+  test "événements : édition et impression (carte MJ + cartes numérotées)", %{
+    conn: conn,
+    user: user
+  } do
+    {:ok, d} = Dungeons.create_dungeon(user, %{"name" => "Crypte", "levels" => "1"})
+    {:ok, view, _} = live(conn, ~p"/dungeons/#{d.id}")
+
+    view |> element("#add-event") |> render_click()
+    view |> element("#add-event") |> render_click()
+    [e1, e2] = Dungeons.list_events(d)
+
+    view
+    |> form("#event-#{e1.id}",
+      event: %{title: "Éboulement", trigger: "En entrant en C2", text: "Le plafond craque."}
+    )
+    |> render_change(%{"event_id" => e1.id})
+
+    assert Dungeons.get_event(d, e1.id).trigger == "En entrant en C2"
+
+    view |> element(~s(#event-#{e2.id} button[phx-click=delete_event])) |> render_click()
+    assert [_] = Dungeons.list_events(d)
+
+    html = conn |> get(~p"/print/dungeons/#{d.id}") |> html_response(200)
+    assert html =~ "data-events-cover"
+    # Carte MJ au format mini, cartes événement au format choisi.
+    assert html =~ ~s(data-width="44")
+    assert html =~ "1. Éboulement — En entrant en C2"
+    assert html =~ "Le plafond craque."
+    assert html =~ ~s(data-back-kind="event")
+
+    html = conn |> get(~p"/print/dungeons/#{d.id}?#{[parts: ["maps"]]}") |> html_response(200)
+    refute html =~ "data-events-cover"
+  end
 end
