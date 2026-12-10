@@ -323,7 +323,7 @@ defmodule AtelierMjWeb.DungeonLive.Play do
             class="play-piece"
             data-piece={p.id}
             id={"piece-#{p.id}"}
-            style={"left: #{p.x * 100}%; top: #{p.y * 100}%; width: #{piece_width(p, @cell)}%"}
+            style={"left: #{p.x * 100}%; top: #{p.y * 100}%; #{piece_size(p, @cell, @level.map)}"}
             title={p.label}
           >
             <img
@@ -554,10 +554,13 @@ defmodule AtelierMjWeb.DungeonLive.Play do
       |> Enum.map_join(&String.first/1)
       |> String.upcase()
 
-  # Largeur du jeton en % du plan : case × taille de la créature (G : 2 cases…).
-  defp piece_width(piece, cell) do
+  # Taille du jeton en % du plan : case × taille de la créature (G : 2 cases…).
+  # La hauteur suit le rapport largeur / hauteur du plan pour rester un disque.
+  defp piece_size(piece, cell, map) do
     size = AtelierMj.Tokens.size_from_meta(get_in(piece.card.data || %{}, ["meta"]) || "")
-    Float.round((cell || @default_cell) * size * 100, 3)
+    w = (cell || @default_cell) * size * 100
+    ratio = if map.height_px > 0, do: map.width_px / map.height_px, else: 1.0
+    "width: #{Float.round(w, 3)}%; height: #{Float.round(w * ratio, 3)}%"
   end
 
   defp piece_number(label) do

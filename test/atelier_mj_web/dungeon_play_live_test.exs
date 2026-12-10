@@ -84,7 +84,7 @@ defmodule AtelierMjWeb.DungeonPlayLiveTest do
     # Plan calibré (fixture) : case = cell_w_px / width_px ; Très Grande = 3 cases.
     cell = Dungeons.play_cell(Dungeons.get_level(user, d.id, level.id))
     [piece] = Dungeons.list_pieces(level)
-    assert render(view) =~ "width: #{Float.round(cell * 3 * 100, 3)}%"
+    assert render(view) =~ "width: #{Float.round(cell * 3 * 100, 3)}%; height: "
     assert has_element?(view, "#piece-#{piece.id}")
 
     # Réglage à la main : plus grand.
