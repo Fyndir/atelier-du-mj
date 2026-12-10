@@ -91,13 +91,13 @@ test("texte trop long : réparti sur plusieurs cartes", async ({ page, browser, 
   await login(page, user.email, user.password);
   await page.goto("/cards");
   await waitForLiveView(page);
-  await page.locator("button[phx-value-kind=spell]").click();
+  await page.locator("button[phx-value-kind=item]").click();
   await expect(page).toHaveURL(/\/cards\/\d+$/);
   await waitForLiveView(page);
 
   // Petit format (poker) pour que le texte déborde ; A6 est le format par défaut.
   await page.locator("#format-select").selectOption("poker");
-  await page.locator("#card_name").fill("Grand rituel de test");
+  await page.locator("#card_name").fill("Grand grimoire de test");
   const long = Array.from({ length: 14 }, (_, i) =>
     `Paragraphe ${i + 1}. Le rituel exige une concentration constante et des composantes rares, `
     + "décrites ici longuement afin de remplir plusieurs cartes au petit format."
@@ -121,8 +121,8 @@ test("dos des cartes : illustration ou motif du type, en miroir", async ({ page,
   const user = await createUser(browser);
   await login(page, user.email, user.password);
 
-  // Une carte de monstre avec illustration, un sort sans.
-  for (const [kind, name] of [["monster", "Vouivre des brumes"], ["spell", "Voile d'ombre"]]) {
+  // Une carte de monstre avec illustration, un objet sans.
+  for (const [kind, name] of [["monster", "Vouivre des brumes"], ["item", "Voile d'ombre"]]) {
     await page.goto("/cards");
     await waitForLiveView(page);
     await page.locator(`button[phx-value-kind=${kind}]`).click();
@@ -170,7 +170,7 @@ test("dos des cartes : illustration ou motif du type, en miroir", async ({ page,
   const backs = print.locator(".card-sheet-back .dc-back");
   await expect(backs).toHaveCount(2);
   await expect(print.locator('.card-sheet-back [data-back-kind="art"]')).toHaveCount(1);
-  await expect(print.locator('.card-sheet-back [data-back-kind="spell"]')).toContainText("Sort");
+  await expect(print.locator('.card-sheet-back [data-back-kind="item"]')).toContainText("Objet magique");
 
   // Chaque dos est le symétrique de son recto, retourné sur le bord long de la
   // feuille : axe vertical en portrait, horizontal en paysage (deux A6 sur une A4).
