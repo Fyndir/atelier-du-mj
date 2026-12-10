@@ -100,4 +100,22 @@ defmodule AtelierMjWeb.TokensLiveTest do
     assert Tokens.get_token(user, token.id).back_image_path
     assert conn |> get(~p"/files/tokens/#{token.id}/back") |> response(200)
   end
+
+  test "aperçu à la taille du jeton, même cadré sur un visage", %{conn: conn, user: user} do
+    token =
+      token_fixture(user, %{
+        width_in: 1.0,
+        height_in: 1.0,
+        crop: %{"x" => 0.2, "y" => 0.1, "w" => 0.4, "h" => 0.4}
+      })
+
+    {:ok, _view, html} = live(conn, ~p"/tokens")
+
+    # Un seul attribut style : le cadrage et la taille d'aperçu (64 px par pouce).
+    [img] = html |> Floki.parse_document!() |> Floki.find("#token-#{token.id} .token-preview img")
+    {"img", attrs, _} = img
+    assert [style] = for({"style", s} <- attrs, do: s)
+    assert style =~ "object-view-box"
+    assert style =~ "width: 64.0px"
+  end
 end

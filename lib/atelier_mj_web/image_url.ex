@@ -19,6 +19,11 @@ defmodule AtelierMjWeb.ImageURL do
   def token_style(%{crop: crop}, _side), do: AtelierMj.Tokens.Framing.style(crop)
   def token_style(_, _), do: nil
 
+  @doc "Cadrage du jeton suivi d'autres déclarations CSS (taille, position), en un seul attribut style."
+  def token_style(token, side, extra) do
+    [token_style(token, side), extra] |> Enum.reject(&is_nil/1) |> Enum.join("; ")
+  end
+
   def card_image_src(%{id: id, image_path: path}) when is_binary(path),
     do: "/files/cards/#{id}?v=#{version(path)}"
 
