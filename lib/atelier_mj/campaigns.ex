@@ -503,7 +503,14 @@ defmodule AtelierMj.Campaigns do
         {st, card}
 
       :error ->
-        case AideDD.lookup_monster(name) do
+        # Version 2024 d'abord, sinon la fiche 2014 (« Guerrier tribal »).
+        found =
+          case AideDD.lookup_monster(name) do
+            {:error, :not_found} -> AideDD.lookup_monster_2014(name)
+            other -> other
+          end
+
+        case found do
           {:ok, parsed} ->
             # Deux noms pour la même fiche (« vétéran », « combattant vétéran ») :
             # une seule carte.
@@ -562,7 +569,7 @@ defmodule AtelierMj.Campaigns do
       st =
         warn(
           st,
-          "Introuvable (ni version 2024 sur AideDD, ni fiche dans le livre) : « #{name} » (#{where}#{if page, do: ", p. #{page}"}). Créez sa fiche à la main."
+          "Introuvable (ni sur AideDD, 2024 ou 2014, ni dans le livre) : « #{name} » (#{where}#{if page, do: ", p. #{page}"}). Créez sa fiche à la main."
         )
 
       %{st | cache: Map.put(st.cache, key, true)}

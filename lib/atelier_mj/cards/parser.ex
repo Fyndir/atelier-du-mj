@@ -312,7 +312,7 @@ defmodule AtelierMj.Cards.Parser do
     # Zéro lu « O » par l'OCR : « Vitesse O m ».
     |> String.replace(~r/^Vitesse O\s*m\b/u, "Vitesse 0 m")
     |> spaced_speed()
-    |> String.replace(~r/^Dangerosité\s*:?\s*/iu, "FP ")
+    |> String.replace(~r/^(Dangerosité|Puissance)\s*:?\s*/iu, "FP ")
     # Singulier des traductions (« Compétence Perception +10 », « Langue commun »).
     |> String.replace(~r/^Compétence\b/u, "Compétences")
     |> String.replace(~r/^Langue\b/u, "Langues")

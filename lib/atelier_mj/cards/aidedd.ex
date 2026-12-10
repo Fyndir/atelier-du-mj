@@ -66,6 +66,8 @@ defmodule AtelierMj.Cards.AideDD do
   end
 
   @index_url "https://www.aidedd.org/monster/fr/"
+  @index_2014_url "https://www.aidedd.org/monster-dnd5/fr/"
+  @page_2014_url "https://www.aidedd.org/dnd/monstres.php?vf="
   @index_ttl_ms 24 * 3600 * 1000
 
   # Noms des livres de 2014 (traduction française) devenus autre chose en 2024.
@@ -169,7 +171,50 @@ defmodule AtelierMj.Cards.AideDD do
   # Pluriel retiré de chaque mot (« épées volantes » → « épée volante »).
   defp singular_all(words), do: Enum.map(words, &unplural/1)
 
-  defp unplural(word), do: String.replace(word, ~r/(?<=.{3})[sx]$/, "")
+  # « tribaux » → « tribal », « épées » → « épée ».
+  defp unplural(word) do
+    if word =~ ~r/(?<=.{2})aux$/,
+      do: String.replace(word, ~r/aux$/, "al"),
+      else: String.replace(word, ~r/(?<=.{3})[sx]$/, "")
+  end
+
+  @doc """
+  Fiche 2014 d'un monstre sur AideDD, quand il n'a ni version 2024 ni fiche
+  dans le livre (« guerrier tribaux » → Guerrier tribal, « reine lézard » →
+  Roi/reine lézard). Retourne `{:ok, carte}` ou `{:error, :not_found}`.
+  """
+  def lookup_monster_2014(name) do
+    with {:ok, index} <- index(@index_2014_url),
+         slug when is_binary(slug) <- find_2014_monster(name, index) || {:error, :not_found} do
+      case __MODULE__.import(@page_2014_url <> slug) do
+        {:error, :not_recognized} -> {:error, :not_found}
+        other -> other
+      end
+    end
+  end
+
+  @doc false
+  def find_2014_monster(name, index) do
+    # « Roi/reine lézard » : « Roi lézard » et « Reine lézard ».
+    entries =
+      Enum.flat_map(index, fn {entry, slug} ->
+        case String.split(entry, "/", parts: 2) do
+          [left, right] ->
+            [_ | rest] = String.split(right)
+            [{Enum.join([left | rest], " "), slug}, {right, slug}]
+
+          _ ->
+            [{entry, slug}]
+        end
+      end)
+
+    by_tokens = Map.new(entries, fn {entry, slug} -> {tokens(slugify(entry)), slug} end)
+    words = name |> slugify() |> String.split("-", trim: true)
+
+    [words, singular(words), singular_all(words)]
+    |> Enum.uniq()
+    |> Enum.find_value(&by_tokens[tokens(Enum.join(&1, "-"))])
+  end
 
   @doc "Index des monstres 2024 : `[{nom, slug}]` (mis en cache un jour)."
   def index, do: index(@index_url)
@@ -193,9 +238,6 @@ defmodule AtelierMj.Cards.AideDD do
         end
     end
   end
-
-  @index_2014_url "https://www.aidedd.org/monster-dnd5/fr/"
-  @page_2014_url "https://www.aidedd.org/dnd/monstres.php?vf="
 
   @doc """
   Illustration d'un monstre dans les fiches 2014 d'AideDD, quand la version
