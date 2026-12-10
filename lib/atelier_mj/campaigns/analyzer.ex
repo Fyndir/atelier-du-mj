@@ -133,14 +133,15 @@ defmodule AtelierMj.Campaigns.Analyzer do
       "items" => items,
       "tables" => tables,
       "images" => images,
-      # Plans qui ne sont celui d'aucun niveau : cartes d'ensemble (continent,
-      # îles, cité), sans grille.
+      # Cartes d'ensemble (continent, îles, cité), sans grille : celles que
+      # l'OCR reconnaît comme telles, même si un niveau s'en sert aussi, et
+      # les plans qui ne sont celui d'aucun niveau.
       "overviews" =>
         for(
           img <- images,
           img["role"] == "map",
-          img["key"] not in used_maps,
-          img["overview"] != false,
+          img["overview"] == true or
+            (img["key"] not in used_maps and img["overview"] != false),
           do: %{
             "image" => img["key"],
             "page" => img["page"],
