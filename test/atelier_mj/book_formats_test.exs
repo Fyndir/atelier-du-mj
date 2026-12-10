@@ -140,4 +140,49 @@ defmodule AtelierMj.BookFormatsTest do
       assert "F5. La tanière" in locs
     end
   end
+
+  test "fiche de PNJ 2014 : équipement spécial, sorts innés, phrase coupée avant « DD »" do
+    text = """
+    VERSI L'ORACLE
+    Fée (nymphe) de taille M, chaotique neutre
+    Classe d'armure 12
+    Points de vie 60 (8d8 + 24)
+    Vitesse 9 m, nage9m
+    FOR DEX CON INT SAG CHA
+    8(-1) 14(+2) 16(+3) 12(+1) 14(+2) 24(+7)
+    Compétences Perception +5, Persuasion +13
+    Sens vision dans le noir 18 m, Perception passive 15
+    Langues commun, elfe, sylvain
+    Dangerosité 6 (2 300 PX)
+    Équipement spécial. Versi porte une robe aux étoiles qui
+    lui confère +1 à tous ses jets de sauvegarde.
+    Beauté féerique. Versi peut forcer une créature à effectuer un jet de sauvegarde de Sagesse
+    DD 15. Si le jet échoue, la créature est aveuglée.
+    Incantation innée. Elle peut lancer les sorts suivants :
+    À volonté : druidisme, pas brumeux
+    1/jour chacun : prémonition
+    Résistance à la magie. Versi est avantagée lors des jets de \\
+    sauvegarde contre les sorts.
+    ACTIONS
+    Dague. Attaque d'arme au corps à corps : +5 pour toucher.
+    """
+
+    %{data: data} = Parser.parse(text, "monster")
+    assert data["gear"] == ""
+    assert data["speed"] == "9 m, nage 9 m"
+    assert data["senses"] =~ "Perception passive 15"
+    assert data["languages"] == "commun, elfe, sylvain"
+
+    [traits, actions] = data["sections"]
+    assert actions["text"] =~ "Dague."
+
+    assert String.split(traits["text"], "\n") == [
+             "Équipement spécial. Versi porte une robe aux étoiles qui lui confère +1 à tous ses jets de sauvegarde.",
+             "Beauté féerique. Versi peut forcer une créature à effectuer un jet de sauvegarde de Sagesse DD 15. Si le jet échoue, la créature est aveuglée.",
+             "Incantation innée. Elle peut lancer les sorts suivants :",
+             "À volonté : druidisme, pas brumeux",
+             "1/jour chacun : prémonition",
+             "Résistance à la magie. Versi est avantagée lors des jets de sauvegarde contre les sorts."
+           ]
+  end
 end

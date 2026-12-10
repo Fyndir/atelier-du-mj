@@ -38,4 +38,12 @@ defmodule AtelierMj.AideDDImageTest do
     assert {:error, _} = AideDD.image_2014("Méphite vaporeux")
     assert {:error, :not_found} = AideDD.image_2014("Jeune cerbère")
   end
+
+  test "pluriel de chaque mot, objets animés renommés en 2024" do
+    assert AideDD.find_2024("Épées volantes", [{"Épée volante animée", "epee-volante-animee"}]) ==
+             "epee-volante-animee"
+
+    assert AideDD.find_2014("Épées volantes", [{"Épée volante", "epee-volante"}]) ==
+             "epee-volante"
+  end
 end

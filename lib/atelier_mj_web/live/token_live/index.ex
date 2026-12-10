@@ -5,8 +5,9 @@ defmodule AtelierMjWeb.TokenLive.Index do
   alias AtelierMj.Tokens
   alias AtelierMj.Tokens.{Framing, Token}
 
-  # Aperçu à l'écran : pixels par pouce.
-  @preview_ppi 64
+  # Aperçu à l'écran : même taille pour tous les jetons (plus grand côté, en
+  # pixels), aux proportions du jeton ; la taille réelle est écrite dessous.
+  @preview_px 80
 
   @impl true
   def mount(_params, _session, socket) do
@@ -15,7 +16,7 @@ defmodule AtelierMjWeb.TokenLive.Index do
      |> assign(
        page_title: "Mes jetons",
        defaults: to_form(%{"size" => "1.0", "shape" => "square"}, as: :defaults),
-       preview_ppi: @preview_ppi
+       preview_px: @preview_px
      )
      |> load_tokens()
      |> assign(verso_for: nil, framing: nil)
@@ -172,6 +173,12 @@ defmodule AtelierMjWeb.TokenLive.Index do
   defp zoom_percent(%{crop: %{"w" => w, "h" => h}}), do: round(max(w, h) * 100)
   defp zoom_percent(_), do: 100
 
+  defp preview_size(t, px) do
+    side = max(t.width_in, t.height_in)
+
+    "width: #{Float.round(px * t.width_in / side, 1)}px; height: #{Float.round(px * t.height_in / side, 1)}px;"
+  end
+
   defp with_token(socket, id, fun) do
     case Tokens.get_token(socket.assigns.current_user, id) do
       nil -> {:noreply, put_flash(socket, :error, "Jeton introuvable.")}
@@ -258,7 +265,7 @@ defmodule AtelierMjWeb.TokenLive.Index do
                 token_style(
                   t,
                   :front,
-                  "width: #{min(t.width_in * @preview_ppi, 160)}px; height: #{min(t.height_in * @preview_ppi, 160)}px;"
+                  preview_size(t, @preview_px)
                 )
               }
             />
@@ -273,23 +280,56 @@ defmodule AtelierMjWeb.TokenLive.Index do
                 token_style(
                   t,
                   :back,
-                  "width: #{min(t.width_in * @preview_ppi, 160)}px; height: #{min(t.height_in * @preview_ppi, 160)}px;"
+                  preview_size(t, @preview_px)
                 )
               }
             />
             <figcaption>Verso</figcaption>
           </figure>
         </div>
-        <button
-          :if={t.content_type != "image/svg+xml"}
-          type="button"
-          class="btn btn-small"
-          phx-click="frame"
-          phx-value-id={t.id}
-          id={"frame-btn-#{t.id}"}
-        >
-          {if @framing == t.id, do: "Fermer le recadrage", else: "Recadrer"}
-        </button>
+        <div class="verso-row">
+          <button
+            :if={t.content_type != "image/svg+xml"}
+            type="button"
+            class="btn btn-small"
+            phx-click="frame"
+            phx-value-id={t.id}
+            id={"frame-btn-#{t.id}"}
+          >
+            {if @framing == t.id, do: "Fermer le recadrage", else: "Recadrer"}
+          </button>
+          <%= if @verso_for == t.id do %>
+            <form id={"back-form-#{t.id}"} phx-change="validate_back" class="verso-form">
+              <label class="dropzone dropzone-small" phx-drop-target={@uploads.back.ref}>
+                <.live_file_input upload={@uploads.back} />
+                <span>Image du verso</span>
+              </label>
+              <p :for={err <- upload_errors(@uploads.back)} class="field-error">
+                {AtelierMjWeb.MapLive.Index.upload_error(err)}
+              </p>
+              <button type="button" class="btn btn-small" phx-click="cancel_back">Annuler</button>
+            </form>
+          <% else %>
+            <button
+              type="button"
+              class="btn btn-small"
+              phx-click="pick_back"
+              phx-value-id={t.id}
+              id={"pick-back-#{t.id}"}
+            >
+              {if t.back_image_path, do: "Changer le verso", else: "Ajouter un verso"}
+            </button>
+            <button
+              :if={t.back_image_path}
+              type="button"
+              class="btn btn-small btn-danger"
+              phx-click="remove_back"
+              phx-value-id={t.id}
+            >
+              Retirer le verso
+            </button>
+          <% end %>
+        </div>
         <div :if={@framing == t.id} class="framer-panel">
           <div
             id={"framer-#{t.id}"}
@@ -323,39 +363,6 @@ defmodule AtelierMjWeb.TokenLive.Index do
           <button type="button" class="btn btn-small" phx-click="auto_frame" phx-value-id={t.id}>
             Cadrage automatique
           </button>
-        </div>
-        <div class="verso-row">
-          <%= if @verso_for == t.id do %>
-            <form id={"back-form-#{t.id}"} phx-change="validate_back" class="verso-form">
-              <label class="dropzone dropzone-small" phx-drop-target={@uploads.back.ref}>
-                <.live_file_input upload={@uploads.back} />
-                <span>Image du verso</span>
-              </label>
-              <p :for={err <- upload_errors(@uploads.back)} class="field-error">
-                {AtelierMjWeb.MapLive.Index.upload_error(err)}
-              </p>
-              <button type="button" class="btn btn-small" phx-click="cancel_back">Annuler</button>
-            </form>
-          <% else %>
-            <button
-              type="button"
-              class="btn btn-small"
-              phx-click="pick_back"
-              phx-value-id={t.id}
-              id={"pick-back-#{t.id}"}
-            >
-              {if t.back_image_path, do: "Changer le verso", else: "Ajouter un verso"}
-            </button>
-            <button
-              :if={t.back_image_path}
-              type="button"
-              class="btn btn-small btn-danger"
-              phx-click="remove_back"
-              phx-value-id={t.id}
-            >
-              Retirer le verso
-            </button>
-          <% end %>
         </div>
         <.form
           for={to_form(Tokens.change_token(t), as: :token)}

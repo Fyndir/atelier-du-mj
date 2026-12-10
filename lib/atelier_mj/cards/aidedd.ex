@@ -139,7 +139,11 @@ defmodule AtelierMj.Cards.AideDD do
         words,
         singular(words),
         Enum.reject(words, &(&1 in @qualifiers)),
-        words |> singular() |> Enum.reject(&(&1 in @qualifiers))
+        words |> singular() |> Enum.reject(&(&1 in @qualifiers)),
+        # Objets animés renommés en 2024 : « Épée volante » → « Épée volante animée ».
+        singular_all(words),
+        singular_all(words) ++ ["animee"],
+        singular_all(words) ++ ["anime"]
       ]
       |> Enum.uniq()
       |> Enum.reject(&(&1 == []))
@@ -159,7 +163,13 @@ defmodule AtelierMj.Cards.AideDD do
   defp tokens(slug),
     do: slug |> String.split("-", trim: true) |> Enum.reject(&(&1 in @stopwords)) |> Enum.sort()
 
-  defp singular([first | rest]), do: [String.replace(first, ~r/(?<=.{3})[sx]$/, "") | rest]
+  # Pluriel retiré du premier mot (« nuées de rats » → « nuée de rats »).
+  defp singular([first | rest]), do: [unplural(first) | rest]
+
+  # Pluriel retiré de chaque mot (« épées volantes » → « épée volante »).
+  defp singular_all(words), do: Enum.map(words, &unplural/1)
+
+  defp unplural(word), do: String.replace(word, ~r/(?<=.{3})[sx]$/, "")
 
   @doc "Index des monstres 2024 : `[{nom, slug}]` (mis en cache un jour)."
   def index, do: index(@index_url)
