@@ -1,0 +1,77 @@
+defmodule AtelierMjWeb.DungeonPlayLiveTest do
+  use AtelierMjWeb.ConnCase, async: true
+
+  alias AtelierMj.{Cards, Dungeons}
+
+  setup :register_and_log_in_user
+
+  setup %{user: user} do
+    {:ok, d} = Dungeons.create_dungeon(user, %{"name" => "Praxys", "levels" => "1"})
+    [level] = d.levels
+    map = map_fixture(user, calibrated: true)
+    {:ok, level} = Dungeons.set_map(user, level, map.id)
+    {:ok, harpie} = Cards.create_card(user, %{kind: "monster", name: "Harpie", data: %{}})
+    {:ok, _} = Dungeons.add_card(user, level, harpie.id, :npc)
+
+    {:ok, s6} =
+      Dungeons.add_event(d, %{
+        "title" => "S6. L'ascenseur",
+        "text" => "Douze harpies tractent la cabine jusqu'au Paradis (S17).",
+        "level_id" => level.id
+      })
+
+    {:ok, s17} = Dungeons.add_event(d, %{"title" => "S17. Le Paradis", "level_id" => level.id})
+    %{dungeon: d, level: level, harpie: harpie, s6: s6, s17: s17}
+  end
+
+  test "fiche d'un point d'intérêt, renvoi et apparition des jetons", ctx do
+    %{conn: conn, dungeon: d, level: level, harpie: harpie, s6: s6, s17: s17} = ctx
+    {:ok, view, html} = live(conn, ~p"/dungeons/#{d.id}/play")
+    assert html =~ "S6. L&#39;ascenseur"
+
+    html = view |> element("#poi-#{s6.id} button") |> render_click()
+    assert html =~ "poi-modal"
+    assert html =~ "× 12"
+
+    # Placer le point sur le plan, puis faire apparaître les harpies autour.
+    view |> element("#place-poi") |> render_click()
+    assert render(view) =~ "placing-banner"
+    view |> element("#play-board") |> render_hook("board_click", %{"x" => 0.4, "y" => 0.6})
+    assert %{x: 0.4, y: 0.6} = Dungeons.get_event(d, s6.id)
+    assert has_element?(view, "#marker-#{s6.id}")
+
+    view |> element("#marker-#{s6.id}") |> render_click()
+    view |> element("#spawn-#{harpie.id}") |> render_click()
+    pieces = Dungeons.list_pieces(level)
+    assert length(pieces) == 12
+    assert Enum.any?(pieces, &(&1.label == "Harpie 12"))
+    assert Enum.all?(pieces, &(abs(&1.x - 0.4) < 0.1 and abs(&1.y - 0.6) < 0.1))
+
+    # Déplacer puis retirer un jeton.
+    [p | _] = pieces
+
+    view
+    |> element("#play-board")
+    |> render_hook("move_piece", %{"id" => p.id, "x" => 0.9, "y" => 0.1})
+
+    assert %{x: 0.9} = Enum.find(Dungeons.list_pieces(level), &(&1.id == p.id))
+    view |> element("#piece-#{p.id} .play-piece-remove") |> render_click()
+    assert length(Dungeons.list_pieces(level)) == 11
+
+    # Le renvoi « S17 » ouvre l'autre point d'intérêt.
+    view |> element("#marker-#{s6.id}") |> render_click()
+    html = view |> element("#poi-text .play-ref", "S17") |> render_click()
+    assert html =~ "S17. Le Paradis"
+    assert html =~ "poi-title"
+    _ = s17
+
+    view |> element("#poi-modal button[aria-label=Fermer]") |> render_click()
+    view |> element("#clear-pieces") |> render_click()
+    assert Dungeons.list_pieces(level) == []
+  end
+
+  test "lien depuis la préparation du donjon", %{conn: conn, dungeon: d} do
+    {:ok, view, _} = live(conn, ~p"/dungeons/#{d.id}")
+    assert has_element?(view, "#play-dungeon[href='/dungeons/#{d.id}/play']")
+  end
+end

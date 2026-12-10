@@ -9,7 +9,7 @@ defmodule AtelierMj.Dungeons do
   require Logger
 
   alias AtelierMj.{Cards, Maps, Repo, Tokens}
-  alias AtelierMj.Dungeons.{Dungeon, Event, Level}
+  alias AtelierMj.Dungeons.{Dungeon, Event, Level, Piece}
 
   @max_levels 20
 
@@ -292,4 +292,87 @@ defmodule AtelierMj.Dungeons do
       end)
     end)
   end
+
+  # --- Mode interactif ---------------------------------------------------------------
+
+  @doc "Place un point d'intérêt sur le plan de son étage (x, y entre 0 et 1) ; nil l'enlève."
+  def place_event(%Event{} = event, nil, nil),
+    do: event |> Event.position_changeset(nil, nil) |> Repo.update()
+
+  def place_event(%Event{} = event, x, y),
+    do: event |> Event.position_changeset(clamp01(x), clamp01(y)) |> Repo.update()
+
+  @doc "Jetons posés sur le plan de l'étage, avec leur carte."
+  def list_pieces(%Level{id: id}) do
+    Repo.all(from p in Piece, where: p.level_id == ^id, order_by: [asc: p.id], preload: :card)
+  end
+
+  @doc """
+  Fait apparaître `count` jetons d'une carte autour du point d'intérêt (au
+  centre du plan s'il n'est pas placé), numérotés à la suite de ceux déjà posés
+  (« Harpie 1 », « Harpie 2 »…).
+  """
+  def spawn_pieces(user, %Level{} = level, card_id, count, event \\ nil) do
+    with %{} = card <- Cards.get_card(user, card_id) || {:error, :not_found} do
+      count = count |> max(1) |> min(30)
+      {cx, cy} = if event && event.x, do: {event.x, event.y}, else: {0.5, 0.5}
+
+      taken =
+        Repo.one(
+          from p in Piece,
+            where: p.level_id == ^level.id and p.card_id == ^card.id,
+            select: count(p.id)
+        )
+
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+      rows =
+        for k <- 0..(count - 1) do
+          {dx, dy} = ring_offset(k, count)
+
+          %{
+            level_id: level.id,
+            card_id: card.id,
+            event_id: event && event.id,
+            label: String.slice("#{card.name} #{taken + k + 1}", 0, 120),
+            x: clamp01(cx + dx),
+            y: clamp01(cy + dy),
+            inserted_at: now,
+            updated_at: now
+          }
+        end
+
+      {n, _} = Repo.insert_all(Piece, rows)
+      {:ok, n}
+    end
+  end
+
+  # Disposition en cercle autour du point (premier jeton sur le point si seul).
+  defp ring_offset(_k, 1), do: {0.0, 0.0}
+
+  defp ring_offset(k, count) do
+    r = 0.025 + 0.004 * count
+    a = 2 * :math.pi() * k / count
+    {r * :math.cos(a), r * :math.sin(a)}
+  end
+
+  def move_piece(%Level{id: level_id}, id, x, y) do
+    case Repo.get_by(Piece, id: id, level_id: level_id) do
+      nil -> {:error, :not_found}
+      piece -> piece |> Piece.changeset(%{x: clamp01(x), y: clamp01(y)}) |> Repo.update()
+    end
+  end
+
+  def remove_piece(%Level{id: level_id}, id) do
+    Repo.delete_all(from p in Piece, where: p.id == ^id and p.level_id == ^level_id)
+    :ok
+  end
+
+  @doc "Retire tous les jetons du plan de l'étage."
+  def clear_pieces(%Level{id: level_id}) do
+    Repo.delete_all(from p in Piece, where: p.level_id == ^level_id)
+    :ok
+  end
+
+  defp clamp01(v) when is_number(v), do: (v * 1.0) |> max(0.0) |> min(1.0)
 end

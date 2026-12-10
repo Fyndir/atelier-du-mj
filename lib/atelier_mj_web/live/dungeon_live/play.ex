@@ -1,0 +1,503 @@
+defmodule AtelierMjWeb.DungeonLive.Play do
+  @moduledoc """
+  Mode interactif d'un donjon : le plan de l'étage avec ses points d'intérêt,
+  une fiche par point (texte, monstres et objets cités, renvois vers les autres
+  points) et les jetons des monstres qu'on fait apparaître puis déplace sur le
+  plan.
+  """
+  use AtelierMjWeb, :live_view
+
+  alias AtelierMj.Dungeons
+  alias AtelierMj.Dungeons.Links
+  alias AtelierMjWeb.ImageURL
+
+  @impl true
+  def mount(%{"id" => id}, _session, socket) do
+    case Dungeons.get_dungeon(socket.assigns.current_user, id) do
+      nil ->
+        {:ok,
+         socket |> put_flash(:error, "Donjon introuvable.") |> push_navigate(to: ~p"/dungeons")}
+
+      dungeon ->
+        {:ok,
+         socket
+         |> assign(
+           page_title: "#{dungeon.name} — partie",
+           dungeon: dungeon,
+           selected: nil,
+           placing: nil
+         )
+         |> load_level(dungeon.levels |> List.first() |> then(&(&1 && &1.id)))}
+    end
+  end
+
+  @impl true
+  def handle_params(params, _uri, socket) do
+    socket =
+      case Integer.parse(params["level"] || "") do
+        {id, ""} -> if id != level_id(socket), do: load_level(socket, id), else: socket
+        _ -> socket
+      end
+
+    socket =
+      case Integer.parse(params["poi"] || "") do
+        {id, ""} -> assign(socket, selected: Enum.find(socket.assigns.events, &(&1.id == id)))
+        _ -> socket
+      end
+
+    {:noreply, socket}
+  end
+
+  defp level_id(%{assigns: %{level: %{id: id}}}), do: id
+  defp level_id(_), do: nil
+
+  defp load_level(socket, level_id) do
+    %{dungeon: dungeon, current_user: user} = socket.assigns
+    level = Enum.find(dungeon.levels, &(&1.id == level_id)) || List.first(dungeon.levels)
+    all_events = Dungeons.list_events(dungeon)
+    single = length(dungeon.levels) <= 1
+
+    events =
+      Enum.filter(all_events, fn e ->
+        level && (e.level_id == level.id or (single and e.level_id == nil))
+      end)
+
+    assign(socket,
+      level: level,
+      all_events: all_events,
+      events: events,
+      monsters: if(level, do: Dungeons.level_cards(user, level, :npc), else: []),
+      items: if(level, do: Dungeons.level_cards(user, level, :item), else: []),
+      pieces: if(level, do: Dungeons.list_pieces(level), else: []),
+      selected: nil,
+      placing: nil
+    )
+  end
+
+  defp reload_pieces(socket),
+    do: assign(socket, pieces: Dungeons.list_pieces(socket.assigns.level))
+
+  defp play_path(socket, params),
+    do: ~p"/dungeons/#{socket.assigns.dungeon.id}/play?#{params}"
+
+  # --- Points d'intérêt ----------------------------------------------------------------
+
+  @impl true
+  def handle_event("select_level", %{"id" => id}, socket),
+    do: {:noreply, push_patch(socket, to: play_path(socket, level: id), replace: true)}
+
+  def handle_event("open_event", %{"id" => id}, socket) do
+    id = to_int(id)
+
+    case Enum.find(socket.assigns.all_events, &(&1.id == id)) do
+      nil ->
+        {:noreply, socket}
+
+      %{level_id: lid} = event when lid != nil ->
+        if lid == level_id(socket) do
+          {:noreply, assign(socket, selected: event, placing: nil)}
+        else
+          {:noreply, push_patch(socket, to: play_path(socket, level: lid, poi: event.id))}
+        end
+
+      event ->
+        {:noreply, assign(socket, selected: event, placing: nil)}
+    end
+  end
+
+  def handle_event("close_event", _params, socket), do: {:noreply, assign(socket, selected: nil)}
+
+  def handle_event("start_placing", %{"id" => id}, socket) do
+    {:noreply,
+     socket
+     |> assign(placing: Enum.find(socket.assigns.events, &(&1.id == to_int(id))), selected: nil)}
+  end
+
+  def handle_event("cancel_placing", _params, socket),
+    do: {:noreply, assign(socket, placing: nil)}
+
+  def handle_event(
+        "board_click",
+        %{"x" => x, "y" => y},
+        %{assigns: %{placing: %{} = event}} = socket
+      )
+      when is_number(x) and is_number(y) do
+    {:ok, event} = Dungeons.place_event(event, x, y)
+    {:noreply, socket |> replace_event(event) |> assign(placing: nil)}
+  end
+
+  def handle_event("board_click", _params, socket), do: {:noreply, socket}
+
+  def handle_event("unplace_event", %{"id" => id}, socket) do
+    with %{} = event <- Enum.find(socket.assigns.events, &(&1.id == to_int(id))),
+         {:ok, event} <- Dungeons.place_event(event, nil, nil) do
+      {:noreply, socket |> replace_event(event) |> assign(selected: event)}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
+  # --- Jetons -------------------------------------------------------------------------
+
+  def handle_event("spawn", %{"card_id" => cid} = params, socket) do
+    event =
+      params["event_id"] &&
+        Enum.find(socket.assigns.events, &(&1.id == to_int(params["event_id"])))
+
+    count = to_int(params["count"] || "1")
+
+    case Dungeons.spawn_pieces(
+           socket.assigns.current_user,
+           socket.assigns.level,
+           to_int(cid),
+           count,
+           event
+         ) do
+      {:ok, n} ->
+        {:noreply,
+         socket
+         |> reload_pieces()
+         |> assign(selected: nil)
+         |> put_flash(:info, "#{n} jeton(s) sur le plan.")}
+
+      _ ->
+        {:noreply, put_flash(socket, :error, "Monstre introuvable.")}
+    end
+  end
+
+  def handle_event("spawn_all", %{"event_id" => eid}, socket) do
+    %{current_user: user, level: level, events: events, monsters: monsters} = socket.assigns
+
+    case Enum.find(events, &(&1.id == to_int(eid))) do
+      nil ->
+        {:noreply, socket}
+
+      event ->
+        n =
+          for {card, count} <- Links.monsters(event.text, monsters), reduce: 0 do
+            acc ->
+              {:ok, k} = Dungeons.spawn_pieces(user, level, card.id, count, event)
+              acc + k
+          end
+
+        {:noreply,
+         socket
+         |> reload_pieces()
+         |> assign(selected: nil)
+         |> put_flash(:info, "#{n} jeton(s) sur le plan.")}
+    end
+  end
+
+  def handle_event("move_piece", %{"id" => id, "x" => x, "y" => y}, socket)
+      when is_number(x) and is_number(y) do
+    Dungeons.move_piece(socket.assigns.level, to_int(id), x, y)
+    {:noreply, reload_pieces(socket)}
+  end
+
+  def handle_event("remove_piece", %{"id" => id}, socket) do
+    Dungeons.remove_piece(socket.assigns.level, to_int(id))
+    {:noreply, reload_pieces(socket)}
+  end
+
+  def handle_event("clear_pieces", _params, socket) do
+    Dungeons.clear_pieces(socket.assigns.level)
+    {:noreply, reload_pieces(socket)}
+  end
+
+  defp replace_event(socket, event) do
+    swap = fn list -> Enum.map(list, &if(&1.id == event.id, do: event, else: &1)) end
+
+    assign(socket,
+      events: swap.(socket.assigns.events),
+      all_events: swap.(socket.assigns.all_events)
+    )
+  end
+
+  defp to_int(v) when is_integer(v), do: v
+
+  defp to_int(v) do
+    case Integer.parse(to_string(v)) do
+      {i, _} -> i
+      :error -> 0
+    end
+  end
+
+  # --- Rendu --------------------------------------------------------------------------
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <.header>
+      {@dungeon.name}
+      <:subtitle>Mode interactif</:subtitle>
+      <:actions>
+        <.link navigate={~p"/dungeons/#{@dungeon.id}"} class="btn" id="back-to-dungeon">
+          ← Préparation
+        </.link>
+      </:actions>
+    </.header>
+
+    <nav class="level-tabs" id="play-level-tabs">
+      <button
+        :for={l <- @dungeon.levels}
+        type="button"
+        class={["level-tab", @level && l.id == @level.id && "active"]}
+        phx-click="select_level"
+        phx-value-id={l.id}
+      >
+        {l.name}
+      </button>
+    </nav>
+
+    <p :if={@level == nil} class="empty">Ce donjon n'a pas encore d'étage.</p>
+
+    <div :if={@level} class="play" id="play">
+      <section class="play-board-wrap">
+        <div :if={@placing} class="play-placing" id="placing-banner">
+          Cliquez sur le plan à l'endroit de <strong>{@placing.title}</strong>.
+          <button type="button" class="btn btn-small" phx-click="cancel_placing">Annuler</button>
+        </div>
+        <p :if={@level.map == nil} class="empty">
+          Pas de plan pour cet étage : ajoutez-en un depuis la préparation du donjon.
+        </p>
+        <div
+          :if={@level.map}
+          id="play-board"
+          class={["play-board", @placing && "placing"]}
+          phx-hook="DungeonBoard"
+          data-placing={@placing && "true"}
+        >
+          <img src={ImageURL.map_src(@level.map)} alt={@level.map.name} draggable="false" />
+          <button
+            :for={e <- @events}
+            :if={e.x}
+            type="button"
+            class={["play-marker", @selected && @selected.id == e.id && "active"]}
+            style={"left: #{e.x * 100}%; top: #{e.y * 100}%"}
+            phx-click="open_event"
+            phx-value-id={e.id}
+            id={"marker-#{e.id}"}
+            title={e.title}
+          >
+            {Links.code(e) || e.number}
+          </button>
+          <div
+            :for={p <- @pieces}
+            class="play-piece"
+            data-piece={p.id}
+            id={"piece-#{p.id}"}
+            style={"left: #{p.x * 100}%; top: #{p.y * 100}%"}
+            title={p.label}
+          >
+            <img
+              :if={ImageURL.card_image_src(p.card)}
+              src={ImageURL.card_image_src(p.card)}
+              alt=""
+              draggable="false"
+            />
+            <span :if={!ImageURL.card_image_src(p.card)} class="play-piece-initials">
+              {initials(p.card.name)}
+            </span>
+            <span class="play-piece-num">{piece_number(p.label)}</span>
+            <button
+              type="button"
+              class="play-piece-remove"
+              phx-click="remove_piece"
+              phx-value-id={p.id}
+              aria-label={"Retirer #{p.label}"}
+            >
+              ×
+            </button>
+          </div>
+        </div>
+        <div :if={@pieces != []} class="play-board-bar">
+          {length(@pieces)} jeton(s) sur le plan
+          <button
+            type="button"
+            class="btn btn-small"
+            phx-click="clear_pieces"
+            id="clear-pieces"
+            data-confirm="Retirer tous les jetons du plan ?"
+          >
+            Tout retirer
+          </button>
+        </div>
+      </section>
+
+      <aside class="play-side">
+        <h3>Points d'intérêt</h3>
+        <p :if={@events == []} class="hint">Aucun point d'intérêt sur cet étage.</p>
+        <ul class="play-pois" id="play-pois">
+          <li :for={e <- @events} id={"poi-#{e.id}"}>
+            <button type="button" class="play-poi" phx-click="open_event" phx-value-id={e.id}>
+              <span class={["play-poi-dot", e.x && "placed"]}></span>
+              {e.title}
+            </button>
+            <span :if={monster_total(e, @monsters) > 0} class="play-poi-count" title="Monstres cités">
+              {monster_total(e, @monsters)}
+            </span>
+          </li>
+        </ul>
+      </aside>
+    </div>
+
+    <.poi_modal
+      :if={@selected}
+      event={@selected}
+      monsters={@monsters}
+      items={@items}
+      all_events={@all_events}
+      has_map={@level.map != nil}
+    />
+    """
+  end
+
+  defp poi_modal(assigns) do
+    assigns =
+      assign(assigns,
+        found_monsters: Links.monsters(assigns.event.text, assigns.monsters),
+        found_items: Links.items(assigns.event.text, assigns.items),
+        refs: Links.refs(assigns.event.text, assigns.all_events, assigns.event)
+      )
+
+    ~H"""
+    <div class="play-modal-backdrop" id="poi-modal" phx-window-keydown="close_event" phx-key="Escape">
+      <div
+        class="play-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="poi-title"
+        phx-click-away="close_event"
+      >
+        <header class="play-modal-head">
+          <h2 id="poi-title">{@event.title}</h2>
+          <button type="button" class="btn btn-small" phx-click="close_event" aria-label="Fermer">
+            ×
+          </button>
+        </header>
+        <p :if={@event.trigger} class="hint">{@event.trigger}</p>
+
+        <div class="play-modal-text" id="poi-text">
+          <p :for={para <- paragraphs(@event.text)}>
+            <%= for seg <- Links.segments(para, @all_events) do %>
+              <%= case seg do %>
+                <% {:text, t} -> %>
+                  {t}
+                <% {:ref, code, ev} -> %>
+                  <button
+                    type="button"
+                    class="play-ref"
+                    phx-click="open_event"
+                    phx-value-id={ev.id}
+                    title={ev.title}
+                  >
+                    {code}
+                  </button>
+              <% end %>
+            <% end %>
+          </p>
+        </div>
+
+        <section :if={@found_monsters != []} class="play-modal-block" id="poi-monsters">
+          <h3>
+            Monstres
+            <button
+              type="button"
+              class="btn btn-small btn-primary"
+              phx-click="spawn_all"
+              phx-value-event_id={@event.id}
+              id="spawn-all"
+            >
+              Faire apparaître tout
+            </button>
+          </h3>
+          <ul class="play-links">
+            <li :for={{card, n} <- @found_monsters}>
+              <.link navigate={~p"/cards/#{card.id}"}>{card.name}</.link>
+              <span class="play-count">× {n}</span>
+              <button
+                type="button"
+                class="btn btn-small"
+                phx-click="spawn"
+                phx-value-card_id={card.id}
+                phx-value-count={n}
+                phx-value-event_id={@event.id}
+                id={"spawn-#{card.id}"}
+              >
+                Faire apparaître
+              </button>
+            </li>
+          </ul>
+        </section>
+
+        <section :if={@found_items != []} class="play-modal-block" id="poi-items">
+          <h3>Objets</h3>
+          <ul class="play-links">
+            <li :for={card <- @found_items}>
+              <.link navigate={~p"/cards/#{card.id}"}>{card.name}</.link>
+            </li>
+          </ul>
+        </section>
+
+        <section :if={@refs != []} class="play-modal-block">
+          <h3>Lieux cités</h3>
+          <ul class="play-links">
+            <li :for={ev <- @refs}>
+              <button type="button" class="play-ref" phx-click="open_event" phx-value-id={ev.id}>
+                {ev.title}
+              </button>
+            </li>
+          </ul>
+        </section>
+
+        <footer class="play-modal-foot">
+          <button
+            :if={@has_map}
+            type="button"
+            class="btn btn-small"
+            phx-click="start_placing"
+            phx-value-id={@event.id}
+            id="place-poi"
+          >
+            {if @event.x, do: "Déplacer sur le plan", else: "Placer sur le plan"}
+          </button>
+          <button
+            :if={@event.x}
+            type="button"
+            class="btn btn-small"
+            phx-click="unplace_event"
+            phx-value-id={@event.id}
+          >
+            Retirer du plan
+          </button>
+        </footer>
+      </div>
+    </div>
+    """
+  end
+
+  defp paragraphs(text),
+    do:
+      (text || "")
+      |> String.split(~r/\n\s*\n|\n/u, trim: true)
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+
+  defp monster_total(event, monsters),
+    do: event.text |> Links.monsters(monsters) |> Enum.map(&elem(&1, 1)) |> Enum.sum()
+
+  defp initials(name),
+    do:
+      name
+      |> String.split(~r/[\s,'’-]+/u, trim: true)
+      |> Enum.take(2)
+      |> Enum.map_join(&String.first/1)
+      |> String.upcase()
+
+  defp piece_number(label) do
+    case Regex.run(~r/(\d+)$/, label) do
+      [_, n] -> n
+      _ -> ""
+    end
+  end
+end

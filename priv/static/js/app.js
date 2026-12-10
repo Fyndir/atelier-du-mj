@@ -821,6 +821,51 @@
     },
   };
 
+  // ---------------------------------------------------------------------------
+  // Hook LiveView : plan du mode interactif. Les jetons se déplacent au glisser
+  // (position envoyée en fractions de l'image) ; en mode placement, un clic
+  // sur le plan donne la position du point d'intérêt.
+  // ---------------------------------------------------------------------------
+
+  const DungeonBoard = {
+    mounted() {
+      this.drag = null;
+      const frac = (e) => {
+        const r = this.el.querySelector("img").getBoundingClientRect();
+        const clamp = (v) => Math.min(1, Math.max(0, v));
+        return { x: clamp((e.clientX - r.left) / r.width), y: clamp((e.clientY - r.top) / r.height) };
+      };
+      this.el.addEventListener("pointerdown", (e) => {
+        const piece = e.target.closest("[data-piece]");
+        if (!piece || e.target.closest("button")) return;
+        e.preventDefault();
+        piece.setPointerCapture(e.pointerId);
+        piece.classList.add("dragging");
+        this.drag = { piece, moved: false };
+      });
+      this.el.addEventListener("pointermove", (e) => {
+        if (!this.drag) return;
+        const p = frac(e);
+        this.drag.moved = true;
+        Object.assign(this.drag.piece.style, { left: 100 * p.x + "%", top: 100 * p.y + "%" });
+      });
+      const drop = (e) => {
+        if (!this.drag) return;
+        const { piece, moved } = this.drag;
+        this.drag = null;
+        piece.classList.remove("dragging");
+        if (moved) this.pushEvent("move_piece", { id: piece.dataset.piece, ...frac(e) });
+      };
+      this.el.addEventListener("pointerup", drop);
+      this.el.addEventListener("pointercancel", drop);
+      this.el.addEventListener("click", (e) => {
+        if (this.el.dataset.placing !== "true") return;
+        if (e.target.closest("[data-piece], button")) return;
+        this.pushEvent("board_click", frac(e));
+      });
+    },
+  };
+
   const StatBlockOCR = {
     mounted() {
       const input = this.el.querySelector("input[type=file]");
@@ -983,7 +1028,7 @@
     if (!meta || !window.LiveView) return;
     const liveSocket = new LiveView.LiveSocket("/live", Phoenix.Socket, {
       params: { _csrf_token: meta.getAttribute("content") },
-      hooks: { GridCalibrator, CardPreview, StatBlockOCR, FocusPicker },
+      hooks: { GridCalibrator, CardPreview, StatBlockOCR, FocusPicker, DungeonBoard },
     });
     liveSocket.connect();
     window.liveSocket = liveSocket;
