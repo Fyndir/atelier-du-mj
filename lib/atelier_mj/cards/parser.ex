@@ -141,7 +141,7 @@ defmodule AtelierMj.Cards.Parser do
   defp clean_cr(""), do: ""
   defp clean_cr(cr), do: String.trim(cr)
 
-  @known_stat ~r/^(CA|Initiative|P[Vv]|Vitesse|FOR|DEX|CON|INT|SAG|CHA|MOD|JdS|Compétences|Vulnérabilités|Résistances|Immunités|Équipement|Sens|Langues|FP|Facteur)\b|^[+\-−]?\s*\d+(\s*\(\d+\))?$/u
+  @known_stat ~r/^(CA|Initiative|P[Vv]|Vitesse|FOR|DEX|CON|INT|SAG|CHA|MOD|JdS|Compétences|Vulnérabilités|Résistances|Immunités|Équipement(?! spécial\.)|Sens|Langues|FP|Facteur)\b|^[+\-−]?\s*\d+(\s*\(\d+\))?$/u
 
   # Traits placés avant la première rubrique : de la première entrée « Nom. … »
   # à la fin, avec les lignes qui les prolongent.
@@ -182,12 +182,44 @@ defmodule AtelierMj.Cards.Parser do
   # « Nom. Texte » commence une entrée ; les autres lignes la prolongent.
   defp entry_start?(line), do: line =~ ~r/^[[:upper:]][^.]{0,60}(\([^)]*\))?\.\s+\S/u
 
+  # Fin de phrase, ou fin d'une liste de sorts (« 1/jour chacun : prémonition »).
+  defp ends_sentence?(entry) do
+    last = entry |> String.split("\n") |> List.last()
+    last =~ ~r/[.!?:»)]\s*$/u or spell_list?(last)
+  end
+
+  # La ligne prolonge la phrase précédente : « DD 15. … », ou phrase coupée
+  # après un mot de liaison (« revient à la vie dans le » + « Temple des Cinq. »).
+  defp continues?(entry, line) do
+    last = entry |> String.split("\n") |> List.last()
+
+    line =~ ~r/^DD \d/u or
+      last =~
+        ~r/\b(de|du|des|d'|le|la|les|l'|à|au|aux|et|ou|un|une|dans|sur|en|pour|avec|contre|par|son|sa|ses)$/iu
+  end
+
+  defp spell_list?(line),
+    do:
+      line =~
+        ~r/^(À volonté|Tours de magie|\d+\s*\/\s*jour( chacun)?|Niveau \d|\d+\s*(er|e|°)?\s*niveau)\b.*:/iu
+
   defp merge_entries(lines) do
     lines
     |> Enum.reduce([], fn line, acc ->
       cond do
-        acc == [] or entry_start?(line) -> [line | acc]
-        true -> [hd(acc) <> " " <> line | tl(acc)]
+        acc == [] ->
+          [line]
+
+        # « …de Sagesse » puis « DD 15. Si… » : la phrase continue.
+        entry_start?(line) and (ends_sentence?(hd(acc)) or not continues?(hd(acc), line)) ->
+          [line | acc]
+
+        # Liste de sorts (« À volonté : … », « 3/jour chacun : … ») : une ligne chacune.
+        spell_list?(line) ->
+          [hd(acc) <> "\n" <> line | tl(acc)]
+
+        true ->
+          [hd(acc) <> " " <> line | tl(acc)]
       end
     end)
     |> Enum.reverse()
@@ -279,6 +311,7 @@ defmodule AtelierMj.Cards.Parser do
     |> String.replace(~r/^Points de vie\s*:?\s*/iu, "PV ")
     # Zéro lu « O » par l'OCR : « Vitesse O m ».
     |> String.replace(~r/^Vitesse O\s*m\b/u, "Vitesse 0 m")
+    |> spaced_speed()
     |> String.replace(~r/^Dangerosité\s*:?\s*/iu, "FP ")
     # Singulier des traductions (« Compétence Perception +10 », « Langue commun »).
     |> String.replace(~r/^Compétence\b/u, "Compétences")
@@ -295,6 +328,15 @@ defmodule AtelierMj.Cards.Parser do
     |> String.replace(~r/^Immunités? (contre|aux) (les )?dégâts\s*/iu, "Immunités ")
     |> String.replace(~r/^Immunités? (contre|aux) (les )?états\s*/iu, "Immunités (états) ")
   end
+
+  # « Vitesse 9 m, nage9m » : espaces manquants entre mot, nombre et unité.
+  defp spaced_speed("Vitesse" <> _ = line) do
+    line
+    |> String.replace(~r/(\p{L})(\d)/u, "\\1 \\2")
+    |> String.replace(~r/(\d)m\b/u, "\\1 m")
+  end
+
+  defp spaced_speed(line), do: line
 
   # Valeur sur deux lignes (« Résistances … contondants, » puis « perforants et
   # tranchants… ») : la suite, qui commence par une minuscule, rejoint sa ligne.
@@ -362,6 +404,8 @@ defmodule AtelierMj.Cards.Parser do
     |> String.replace("’", "'")
     |> String.replace("ﬁ", "fi")
     |> String.replace("ﬂ", "fl")
+    # Barre oblique parasite en fin de ligne (bord de colonne lu par l'OCR).
+    |> String.replace(~r/\s*\\\s*$/mu, "")
   end
 
   defp lines(text) do
@@ -403,7 +447,7 @@ defmodule AtelierMj.Cards.Parser do
     Enum.find_value(names, "", fn name ->
       re =
         Regex.compile!(
-          "(?:^|\\s)#{Regex.escape(name)}\\s*:?\\s*(.+?)(?=\\s+(?:#{stop})\\b\\s*:?|\\n|$)",
+          "(?:^|\\s)#{Regex.escape(name)}(?!\\s*spécial\\.)\\s*:?\\s*(.+?)(?=\\s+(?:#{stop})\\b\\s*:?|\\n|$)",
           "u"
         )
 
