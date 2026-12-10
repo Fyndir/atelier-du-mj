@@ -51,8 +51,9 @@ defmodule AtelierMj.Cards.Card do
 
   def kinds, do: @kinds
 
+  # Les sorts restent lisibles (anciennes cartes) mais ne se créent plus.
   def kind_options,
-    do: [{"Monstre", "monster"}, {"PNJ", "npc"}, {"Sort", "spell"}, {"Objet magique", "item"}]
+    do: [{"Monstre", "monster"}, {"PNJ", "npc"}, {"Objet magique", "item"}]
 
   @doc "Les PNJ utilisent la mise en page d'un monstre."
   def stat_block?(kind), do: kind in ["monster", "npc"]

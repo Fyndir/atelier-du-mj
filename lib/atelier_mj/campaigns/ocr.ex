@@ -275,7 +275,11 @@ defmodule AtelierMj.Campaigns.Ocr do
 
     content = fill_holes(content, occupied, gw, gh)
     coverage = MapSet.size(content) / max(gw * gh, 1)
-    full_map? = length(good) < 80 and coverage >= 0.35
+    # Peinture pleine page (Sydon, le requin) : presque aucun mot (le crédit de
+    # l'illustrateur), toute la page dessinée ou d'un fond sombre. Ce n'est pas
+    # un plan, qui porte des noms de lieux, des numéros ou une échelle.
+    painting? = length(good) <= 5 and (coverage >= 0.35 or bg < 170)
+    full_map? = not painting? and length(good) < 80 and coverage >= 0.35
 
     # Rectangle candidat pour un plan : la page entière dessinée, la zone dense
     # autour d'une légende lue, ou à défaut le plus grand bloc dense de la page.
@@ -311,6 +315,9 @@ defmodule AtelierMj.Campaigns.Ocr do
     zone = legend.zone || zone(words)
 
     cond do
+      painting? and first.anchor == nil ->
+        crop(pdf, page, {0, 0, gw, gh}, dir, "art", nil, {w, h}, %{title: nil, subtitle: nil})
+
       full_map? ->
         crop(pdf, page, candidate, dir, "map", zone, {w, h}, legend)
 

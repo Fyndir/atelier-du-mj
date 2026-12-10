@@ -88,6 +88,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
     statblocks =
       statblocks
       |> attach_art(images, lines)
+      |> rejoin_names(caps)
       |> mark_characters(caps)
       |> classify_by_appendix(lines, levels)
       |> add_variants(lines, levels)
@@ -103,6 +104,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
       |> Map.put(:caps, caps)
       |> Map.put(:levels, levels)
       |> Map.put(:zone_spans, zone_spans(chapters, lines, levels))
+      |> Map.put(:item_patterns, item_patterns(items, opts[:item_names] || []))
 
     dungeons =
       chapters
@@ -111,7 +113,13 @@ defmodule AtelierMj.Campaigns.Analyzer do
       |> Enum.map(fn {d, i} -> Map.put(d, "id", "d#{i}") end)
 
     used_sb = dungeons |> Enum.flat_map(&statblock_refs/1) |> MapSet.new()
-    used_items = dungeons |> Enum.flat_map(& &1["items"]) |> MapSet.new()
+
+    used_items =
+      dungeons
+      |> Enum.flat_map(fn d ->
+        d["items"] ++ for(l <- d["levels"], it <- l["items"] || [], it["item"], do: it["item"])
+      end)
+      |> MapSet.new()
 
     %{
       "title" => title(lines, levels),
@@ -486,6 +494,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
           "map" => map,
           "locations" => Enum.map(glocs, &"#{&1.code}. #{&1.name}"),
           "creatures" => creatures(lines, section, statblocks, by_name),
+          "items" => level_items(lines, section, by_name),
           :section => section,
           "events" => location_events(lines, by_name[:levels], glocs, section.to)
         }
@@ -494,7 +503,10 @@ defmodule AtelierMj.Campaigns.Analyzer do
     %{
       "name" => ch.name,
       "pages" => [first_page, last_page],
-      "levels" => place_characters(level_list, lines, statblocks, by_name),
+      "levels" =>
+        level_list
+        |> add_domain_characters(ch.name, lines, statblocks)
+        |> place_characters(lines, statblocks, by_name),
       "items" => for(it <- items, it["index"] >= ch.from and it["index"] <= ch.to, do: it["id"]),
       "statblocks" =>
         for(sb <- statblocks, sb["index"] >= ch.from and sb["index"] <= ch.to, do: sb["id"])
@@ -533,13 +545,19 @@ defmodule AtelierMj.Campaigns.Analyzer do
     # Titre trop abîmé : plus de la moitié de ses mots n'ont pas d'équivalent.
     garbled? = length(wanted) * 2 < length(significant(raw))
 
-    best =
+    candidates =
       window
       |> headings(Map.get(ctx, :levels, %{}))
       |> Enum.reject(&map_own_title?(&1, maps))
+
+    best =
+      candidates
       |> Enum.map(fn h -> {h, significant(title_words(h.text))} end)
       |> Enum.filter(fn {_, toks} -> wanted != [] and Enum.all?(wanted, &(&1 in toks)) end)
-      |> Enum.min_by(fn {h, toks} -> {length(toks -- wanted), h.index} end, fn -> nil end)
+      |> Enum.min_by(
+        fn {h, toks} -> {generic_heading?(h.text), length(toks -- wanted), h.index} end,
+        fn -> nil end
+      )
 
     {text, kind} =
       case best do
@@ -547,7 +565,9 @@ defmodule AtelierMj.Campaigns.Analyzer do
           {h.text, :heading}
 
         nil ->
-          case named_phrase(words, window, Map.get(ctx, :caps, %{})) do
+          case proper_heading(words, candidates, Map.get(ctx, :caps, %{})) ||
+                 named_phrase(words, window, Map.get(ctx, :caps, %{})) do
+            %{text: text} -> {text, :heading}
             nil when garbled? or wanted == [] -> {ch.name, :chapter}
             nil -> {Enum.join(words, " "), :words}
             phrase -> {phrase, :phrase}
@@ -601,7 +621,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
     end
   end
 
-  @site_generic ~r/^(POINTS? D.INT|RENCONTRES?|RUMEURS?|ÉV[ÉE]NEMENTS?|HISTOIRE|FACTIONS?|EXPLOR|ENTRER|DIRIGER|PASSAGE SECRET|ÉCLAIRAGE|CRÉATURES|CHAPITRE|RÉSUMÉ|TRÉSORS?|LIEUX|DESCRIPTION|VOYAGE)/iu
+  @site_generic ~r/^(POINTS? D.INT|HABITANTS|CARACT[ÉE]RISTIQUES|RENCONTRES?|RUMEURS?|ÉV[ÉE]NEMENTS?|HISTOIRE|FACTIONS?|EXPLOR|ENTRER|DIRIGER|PASSAGE SECRET|ÉCLAIRAGE|CRÉATURES|CHAPITRE|RÉSUMÉ|TRÉSORS?|LIEUX|DESCRIPTION|VOYAGE)/iu
   @site_pages 4
 
   # Grand titre centré (entre les colonnes) le plus proche avant le premier
@@ -624,6 +644,10 @@ defmodule AtelierMj.Campaigns.Analyzer do
       if levels[i] in [1, 2] and site_text?(t) and centered?(l, by_page[l.page]), do: t
     end)
   end
+
+  # Titre d'une rubrique (« HABITANTS DE PRAXYS », « MINOTAURES DE PRAXYS ») :
+  # écarté au profit du titre du lieu (« PRAXYS, LA TOUR DE SYDON »).
+  defp generic_heading?(t), do: t =~ @site_generic or t =~ ~r/^\p{Lu}+S DE\b/u
 
   defp site_text?(t) do
     letters = String.replace(t, ~r/[^\p{L}]/u, "")
@@ -650,6 +674,27 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
         l.x > left + 80 and (right == nil or l.x < right - 40)
     end
+  end
+
+  # Titre du lieu qui commence par le nom propre du plan : « PRAXYS » (plan
+  # « PRAXYS ÉTAGES INTERMÉDIAIRES ») → « PRAXYS, LA TOUR DE SYDON ».
+  defp proper_heading(words, headings, caps) do
+    proper =
+      for w <- words,
+          {cap, low} = Map.get(caps, normalize_name(w), {0, 0}),
+          String.length(w) >= 3 and cap >= 3 and low * 5 <= cap,
+          do: normalize_name(w)
+
+    Enum.find(headings, fn h ->
+      case String.split(h.text, ~r/[\s,]+/u, trim: true) do
+        [first, _ | _] ->
+          normalize_name(first) in proper and h.text =~ ~r/^\S+,/u and
+            not generic_heading?(h.text)
+
+        _ ->
+          false
+      end
+    end)
   end
 
   # Titre mal lu mais qui garde un nom propre (« … D'ESTORIA ») : la tournure
@@ -858,6 +903,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
               "map" => s.map,
               "locations" => Enum.map(s.locations, &"#{&1.code}. #{&1.name}"),
               "creatures" => creatures(lines, s, statblocks, by_name),
+              "items" => level_items(lines, s, by_name),
               :section => s,
               "events" => location_events(lines, levels, s.locations, s.to)
             }
@@ -866,7 +912,10 @@ defmodule AtelierMj.Campaigns.Analyzer do
         %{
           "name" => name,
           "pages" => [first_page, last_page],
-          "levels" => place_characters(level_list, lines, statblocks, by_name),
+          "levels" =>
+            level_list
+            |> add_domain_characters(name, lines, statblocks)
+            |> place_characters(lines, statblocks, by_name),
           "items" =>
             for(it <- items, it["index"] >= ch.from and it["index"] <= ch.to, do: it["id"]),
           "statblocks" =>
@@ -1168,6 +1217,59 @@ defmodule AtelierMj.Campaigns.Analyzer do
   # là où le texte parle le plus de lui : Versi et Héléka en O8, la chambre de
   # l'Oracle. Il quitte le niveau où il a été repéré pour ce lieu (le dernier
   # en cas d'égalité), sur tous les niveaux du donjon.
+  # Personnage cité seulement par son nom dans son domaine : « Hypnos est le
+  # domaine de Luthéria », « Praxys, la tour de Sydon ». Il rejoint le premier
+  # niveau, puis le lieu où il est le plus cité.
+  @domain ~r/\b(?:domaine|residence|trone|repaire|antre|palais|demeure|royaume|tour)\s+(?:de|d)\s+(?:la\s+|le\s+)?(\w+)/
+
+  defp add_domain_characters([first | rest] = level_list, name, lines, statblocks) do
+    placed = for l <- level_list, c <- l["creatures"], into: MapSet.new(), do: c["statblock"]
+    key = normalize_name(name)
+
+    intro =
+      lines
+      |> Enum.chunk_every(13, 1)
+      |> Enum.filter(fn [{l, _} | _] -> normalize_name(l.text) == key end)
+      |> Enum.map_join(" ", fn chunk ->
+        Enum.map_join(chunk, " ", &normalize_name(elem(&1, 0).text))
+      end)
+
+    # « Hypnos est le domaine de … », ou le nom du donjon lui-même.
+    site = key |> String.split() |> Enum.reject(&(&1 in ~w(le la les l))) |> List.first("")
+    re = ~r/\b#{site} est (?:le |la |l )?(?:lieu de )?#{Regex.source(@domain)}/
+
+    owners =
+      (Regex.scan(@domain, key, capture: :all_but_first) ++
+         Regex.scan(re, intro, capture: :all_but_first))
+      |> List.flatten()
+      |> MapSet.new()
+
+    added =
+      for sb <- statblocks,
+          words = sb["character"],
+          words != nil,
+          sb["id"] not in placed,
+          Enum.any?(words, &(&1 in owners)),
+          do: %{
+            "name" => sb["name"],
+            "count" => 1,
+            "location" => nil,
+            "locations" => [],
+            "statblock" => sb["id"],
+            "page" => nil
+          }
+
+    case added do
+      [] ->
+        level_list
+
+      _ ->
+        [%{first | "creatures" => Enum.sort_by(first["creatures"] ++ added, & &1["name"])} | rest]
+    end
+  end
+
+  defp add_domain_characters([], _, _, _), do: []
+
   defp place_characters(level_list, lines, statblocks, by_name) do
     level_list = Enum.map(level_list, &Map.put_new(&1, :section, nil))
     sb_by_id = Map.new(statblocks, &{&1["id"], &1})
@@ -1243,6 +1345,9 @@ defmodule AtelierMj.Campaigns.Analyzer do
   defp main_place(texts, person) do
     re = ~r/(?:^|\s)#{Regex.escape(person)}(?=\s|$)/
 
+    # Lieu à son nom (« S35. Chambre de Sydon ») d'abord.
+    own = Enum.find(texts, fn {_, loc, _} -> normalize_name(loc) =~ re end)
+
     best =
       texts
       |> Enum.map(fn {li, loc, text} -> {length(Regex.scan(re, text)), li, loc} end)
@@ -1253,7 +1358,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
         _, acc -> acc
       end)
 
-    best && elem(best, 1)
+    if own, do: {elem(own, 0), elem(own, 1)}, else: best && elem(best, 1)
   end
 
   # --- Créatures nommées sans renvoi --------------------------------------------------------
@@ -1566,6 +1671,30 @@ defmodule AtelierMj.Campaigns.Analyzer do
   defp b2i(true), do: 1
   defp b2i(false), do: 0
 
+  # Nom coupé par l'OCR (« Luth éria ») : recollé quand le mot entier est un
+  # nom propre du livre et que l'un de ses morceaux n'y apparaît (presque) pas.
+  defp rejoin_names(statblocks, caps) do
+    seen? = fn w ->
+      {c, l} = Map.get(caps, normalize_name(w), {0, 0})
+      c + l >= 3
+    end
+
+    Enum.map(statblocks, fn sb ->
+      words = String.split(sb["name"], ~r/\s+/u, trim: true)
+      %{sb | "name" => words |> rejoin_pairs(seen?, caps) |> Enum.join(" ")}
+    end)
+  end
+
+  defp rejoin_pairs([a, b | rest], seen?, caps) do
+    {cap, _} = Map.get(caps, normalize_name(a <> b), {0, 0})
+
+    if cap >= 3 and not (seen?.(a) and seen?.(b)),
+      do: rejoin_pairs([a <> b | rest], seen?, caps),
+      else: [a | rejoin_pairs([b | rest], seen?, caps)]
+  end
+
+  defp rejoin_pairs(words, _, _), do: words
+
   # Un bloc dont le nom porte un nom propre (« Gaius », « Pythor ») est celui d'un
   # personnage du livre : un PNJ, même quand c'est un dieu ou un géant.
   defp mark_characters(statblocks, caps) do
@@ -1853,6 +1982,142 @@ defmodule AtelierMj.Campaigns.Analyzer do
   end
 
   defp below_title([], _levels), do: []
+
+  # --- Objets cités dans les lieux --------------------------------------------------------
+  #
+  # « une cuirasse en mithral, une épée courte en adamantium » (F8), « un bandeau
+  # d'intelligence » (F9), « un xiphos en mithral +1 » (F19) : objets de l'annexe
+  # du livre cités par leur nom, objets magiques d'AideDD (index 2024) cités par
+  # leur nom, armes et armures de mithral, d'adamantium ou +1, +2, +3.
+
+  @armor_words ~w(armure cuirasse broigne harnois cotte clibanion brigandine plastron bouclier)
+  @weapon_words ~w(epee lance trident javeline hache xiphos dague marteau masse arc fleche
+                   cimeterre rapiere fleau pique hallebarde glaive coutille kopis)
+
+  @doc false
+  def item_patterns_for_test(items, aidedd_names), do: item_patterns(items, aidedd_names)
+
+  defp item_patterns(items, aidedd_names) do
+    book =
+      for it <- items, words = item_words(it["name"]), words != [] do
+        {item_regex(words), %{"name" => it["name"], "item" => it["id"]}}
+      end
+
+    aidedd =
+      for n <- aidedd_names,
+          words = item_words(n),
+          length(words) >= 2,
+          not String.contains?(n, "+"),
+          do: {item_regex(words), %{"name" => n, "aidedd" => n}}
+
+    %{book: book, aidedd: aidedd, known: MapSet.new(aidedd_names, &item_key/1)}
+  end
+
+  defp item_words(name), do: name |> item_text() |> String.split()
+  defp item_key(name), do: name |> item_text() |> String.trim()
+
+  defp item_text(text) do
+    text
+    |> to_string()
+    |> String.downcase()
+    |> String.normalize(:nfd)
+    |> String.replace(~r/\p{Mn}/u, "")
+    |> String.replace(~r/[^a-z0-9+]+/, " ")
+  end
+
+  # Chaque mot accepte son pluriel (« javelines »).
+  defp item_regex(words) do
+    body = Enum.map_join(words, " ", &(Regex.escape(&1) <> "(?:s|x)?"))
+    Regex.compile!("(?<![a-z0-9+])" <> body <> "(?![a-z0-9])")
+  end
+
+  @doc false
+  def items_in(text, %{book: book, aidedd: aidedd, known: known}) do
+    norm = item_text(text)
+    gear = Enum.join(@armor_words ++ @weapon_words, "|")
+
+    hits = fn re, entry_fun, acc ->
+      re
+      |> Regex.scan(norm, return: :index)
+      |> Enum.reduce(acc, fn [{s, l} | groups], acc ->
+        overlaps? = Enum.any?(acc, fn {s2, l2, _} -> s < s2 + l2 and s2 < s + l end)
+
+        parts =
+          Enum.map(groups, fn {gs, gl} -> if gs < 0, do: "", else: binary_part(norm, gs, gl) end)
+
+        case not overlaps? && entry_fun.(binary_part(norm, s, l), parts) do
+          %{} = entry -> [{s, l, entry} | acc]
+          _ -> acc
+        end
+      end)
+    end
+
+    material = fn _, [kind, metal] ->
+      armor? = kind in @armor_words
+
+      name =
+        case {armor?, metal} do
+          {true, "mithral"} -> "Armure de mithral"
+          {true, "adamantium"} -> "Armure en adamantium"
+          {false, "adamantium"} -> "Arme en adamantium"
+          _ -> nil
+        end
+
+      if name && MapSet.member?(known, item_key(name)), do: %{"name" => name, "aidedd" => name}
+    end
+
+    bonus = fn _, [kind] ->
+      name = if kind in @armor_words, do: "Armure +1, +2 ou +3", else: "Arme +1, +2 ou +3"
+      if MapSet.member?(known, item_key(name)), do: %{"name" => name, "aidedd" => name}
+    end
+
+    acc =
+      Enum.reduce(book ++ aidedd, [], fn {re, entry}, acc ->
+        hits.(re, fn _, _ -> entry end, acc)
+      end)
+
+    acc =
+      hits.(
+        ~r/(?<![a-z0-9])(#{gear})(?:s|x)?(?: [a-z]+){0,2} (?:en|de|d) (mithral|adamantium)(?![a-z])/,
+        material,
+        acc
+      )
+
+    acc = hits.(~r/(?<![a-z0-9])(#{gear})(?:s|x)?(?: [a-z]+){0,3} \+[123](?![0-9])/, bonus, acc)
+
+    acc |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 2)) |> Enum.uniq()
+  end
+
+  defp level_items(lines, section, by_name) do
+    case by_name[:item_patterns] do
+      nil ->
+        []
+
+      patterns ->
+        for {loc, text, marks} <- location_texts(lines, section, Map.get(by_name, :levels, %{})),
+            entry <- items_in(text, patterns) do
+          page =
+            case marks do
+              [{_, p} | _] -> p
+              _ -> nil
+            end
+
+          Map.merge(entry, %{"location" => loc, "page" => page})
+        end
+        |> Enum.group_by(&(&1["item"] || &1["aidedd"]))
+        |> Enum.map(fn {_, [first | _] = all} ->
+          locs = all |> Enum.map(& &1["location"]) |> Enum.reject(&is_nil/1) |> Enum.uniq()
+
+          first
+          |> Map.put("location", locs |> Enum.join(" ; ") |> blank_to_nil())
+          |> Map.put(
+            "page",
+            all |> Enum.map(& &1["page"]) |> Enum.reject(&is_nil/1) |> Enum.min(fn -> nil end)
+          )
+        end)
+        |> Enum.sort_by(& &1["name"])
+    end
+  end
 
   defp location_texts(lines, section, levels) do
     section_lines = Enum.slice(lines, section.from..section.to//1) |> below_title(levels)
@@ -2237,13 +2502,22 @@ defmodule AtelierMj.Campaigns.Analyzer do
     |> String.replace(~r/(\p{L})-\n(\p{Ll})/u, "\\1\\2")
   end
 
-  # Portrait d'une fiche : d'abord une illustration de sa page (ou d'une voisine)
+  # Portrait d'une fiche : d'abord la peinture pleine page qui ouvre sa section,
+  # puis une illustration de sa page (ou d'une voisine)
   # dont la page porte sa légende ou son titre (« Versi [Oradk » pour Versi
   # l'oracle) ; à défaut, une illustration de sa page, puis de la précédente,
   # sauf si celle-ci est légendée au nom d'une autre fiche.
   defp attach_art(statblocks, images, lines) do
     arts = Enum.filter(images, &(&1["role"] == "art"))
     names = Enum.map(statblocks, & &1["name"])
+    max_w = images |> Enum.map(& &1["width"]) |> Enum.max(fn -> 0 end)
+    max_h = images |> Enum.map(& &1["height"]) |> Enum.max(fn -> 0 end)
+
+    full? =
+      &(&1["width"] * &1["height"] >= @map_min_pixels and &1["width"] >= 0.9 * max_w and
+          &1["height"] >= 0.85 * max_h)
+
+    family = &(&1 |> normalize_name() |> String.split() |> List.last())
 
     captioned_on? = fn page, name ->
       Enum.any?(lines, fn {l, _} -> l.page == page and caption_of?(l.text, name) end)
@@ -2266,7 +2540,8 @@ defmodule AtelierMj.Campaigns.Analyzer do
           end)
 
         candidate =
-          captioned ||
+          opener(sb, arts, statblocks, full?, family) ||
+            captioned ||
             Enum.find(free, &(&1["page"] == page)) ||
             Enum.find(free, &(&1["page"] == page - 1 and not foreign?.(&1)))
 
@@ -2277,6 +2552,23 @@ defmodule AtelierMj.Campaigns.Analyzer do
       end)
 
     result
+  end
+
+  # Peinture pleine page qui ouvre la section de la créature (Sydon avant
+  # « Empyréens », le requin avant Cétus) : jusqu'à 3 pages avant sa fiche, sans
+  # autre illustration ni fiche d'une autre famille entre les deux.
+  defp opener(sb, arts, statblocks, full?, family) do
+    page = sb["page"]
+
+    Enum.find(arts, fn img ->
+      between = (img["page"] + 1)..(page - 1)//1
+
+      full?.(img) and img["page"] in (page - 3)..(page - 1) and
+        not Enum.any?(arts, &(&1 != img and &1["page"] in between)) and
+        Enum.all?(statblocks, fn o ->
+          o["page"] not in between or family.(o["name"]) == family.(sb["name"])
+        end)
+    end)
   end
 
   # Illustration d'un objet : une image de sa page (ou de la suivante) dont la

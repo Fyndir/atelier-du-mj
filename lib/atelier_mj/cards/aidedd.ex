@@ -178,6 +178,28 @@ defmodule AtelierMj.Cards.AideDD do
       else: String.replace(word, ~r/(?<=.{3})[sx]$/, "")
   end
 
+  @item_index_url "https://www.aidedd.org/magic-item/fr/"
+
+  @doc "Index des objets magiques 2024 : `[{nom, slug}]` (mis en cache un jour)."
+  def item_index, do: index(@item_index_url)
+
+  @doc """
+  Fiche 2024 d'un objet magique sur AideDD, par son nom exact dans l'index
+  (« Armure de mithral »). Retourne `{:ok, carte}` ou `{:error, raison}`.
+  """
+  def lookup_item(name) do
+    key = slugify(name)
+
+    with {:ok, index} <- item_index(),
+         {_, slug} <-
+           Enum.find(index, fn {n, _} -> slugify(n) == key end) || {:error, :not_found} do
+      case __MODULE__.import(@item_index_url <> slug) do
+        {:error, :not_recognized} -> {:error, :not_found}
+        other -> other
+      end
+    end
+  end
+
   @doc """
   Fiche 2014 d'un monstre sur AideDD, quand il n'a ni version 2024 ni fiche
   dans le livre (« guerrier tribaux » → Guerrier tribal, « reine lézard » →
@@ -273,7 +295,7 @@ defmodule AtelierMj.Cards.AideDD do
 
   @doc false
   def reset_index do
-    for url <- [@index_url, @index_2014_url],
+    for url <- [@index_url, @index_2014_url, @item_index_url],
         do: :persistent_term.erase({__MODULE__, :index, url})
 
     :ok
@@ -285,11 +307,15 @@ defmodule AtelierMj.Cards.AideDD do
     |> Enum.flat_map(fn a ->
       href = a |> Floki.attribute("href") |> List.first("")
 
-      case Regex.run(~r{(?:^|/monster/fr/|monstres\.php\?vf=)([a-z0-9-]+)/?$}, href) do
+      case Regex.run(
+             ~r{(?:^|/monster/fr/|/magic-item/fr/|monstres\.php\?vf=)([a-z0-9-]+)/?$},
+             href
+           ) do
         [_, slug] when href != "" ->
-          if String.contains?(href, ["/monster/fr/", "vf="]) or not String.contains?(href, "/"),
-            do: [{String.trim(Floki.text(a)), slug}],
-            else: []
+          if String.contains?(href, ["/monster/fr/", "/magic-item/fr/", "vf="]) or
+               not String.contains?(href, "/"),
+             do: [{String.trim(Floki.text(a)), slug}],
+             else: []
 
         _ ->
           []

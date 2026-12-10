@@ -138,7 +138,8 @@ defmodule AtelierMj.Campaigns do
           lines
           |> Analyzer.analyze(images,
             outline: PdfExtractor.outline(pdf),
-            creature_names: aidedd_monster_names()
+            creature_names: aidedd_monster_names(),
+            item_names: aidedd_item_names()
           )
           |> Map.put("pages", pages)
           |> Map.put("mode", mode)
@@ -353,26 +354,54 @@ defmodule AtelierMj.Campaigns do
           })
         end
 
-        Enum.reduce(info["creatures"], st, fn creature, st ->
-          add_creature(st, Dungeons.get_level(st.user, dungeon.id, level.id), creature, d, info)
+        st =
+          Enum.reduce(info["creatures"], st, fn creature, st ->
+            add_creature(st, Dungeons.get_level(st.user, dungeon.id, level.id), creature, d, info)
+          end)
+
+        # Objets cités dans les lieux du niveau (annexe du livre ou AideDD).
+        Enum.reduce(info["items"] || [], st, fn entry, st ->
+          {st, card} =
+            if entry["item"],
+              do: book_item_card(st, items[entry["item"]]),
+              else: aidedd_item_card(st, entry["aidedd"])
+
+          if card do
+            Dungeons.add_card(
+              st.user,
+              Dungeons.get_level(st.user, dungeon.id, level.id),
+              card.id,
+              :item
+            )
+          end
+
+          st
         end)
       end)
 
     # Objets du chapitre : sur le premier niveau.
     first = Dungeons.get_level(st.user, dungeon.id, hd(dungeon.levels).id)
 
-    Enum.each(d["items"], fn id ->
-      if card = items[id] && card_from_item(st, items[id]) do
+    placed =
+      for l <- levels, it <- l["items"] || [], it["item"], into: MapSet.new(), do: it["item"]
+
+    Enum.reduce(d["items"], st, fn id, st ->
+      with false <- MapSet.member?(placed, id),
+           %{} = item <- items[id],
+           {st, %{} = card} <- book_item_card(st, item) do
         Dungeons.add_card(
           st.user,
           Dungeons.get_level(st.user, dungeon.id, first.id),
           card.id,
           :item
         )
+
+        st
+      else
+        {st, _} -> st
+        _ -> st
       end
     end)
-
-    st
   end
 
   defp put_map(st, level, info, d) do
@@ -488,6 +517,13 @@ defmodule AtelierMj.Campaigns do
 
   # Noms des monstres AideDD 2024, pour reconnaître les créatures citées sans
   # renvoi (« quatre méphites de vapeur »). Vide si AideDD est injoignable.
+  defp aidedd_item_names do
+    case AideDD.item_index() do
+      {:ok, index} -> Enum.map(index, &elem(&1, 0))
+      _ -> []
+    end
+  end
+
   defp aidedd_monster_names do
     case AideDD.index() do
       {:ok, index} -> Enum.map(index, &elem(&1, 0))
@@ -573,6 +609,54 @@ defmodule AtelierMj.Campaigns do
         )
 
       %{st | cache: Map.put(st.cache, key, true)}
+    end
+  end
+
+  # Une carte par objet du livre, même cité dans plusieurs donjons.
+  defp book_item_card(st, nil), do: {st, nil}
+
+  defp book_item_card(st, item) do
+    key = {:book_item, item["id"]}
+
+    case st.cache[key] do
+      nil ->
+        card = card_from_item(st, item)
+        {%{st | cache: Map.put(st.cache, key, card)}, card}
+
+      card ->
+        {st, card}
+    end
+  end
+
+  # Objet magique d'AideDD (« Armure de mithral ») : une carte par fiche.
+  defp aidedd_item_card(st, name) do
+    key = {:aidedd_item, name}
+
+    case Map.fetch(st.cache, key) do
+      {:ok, card} ->
+        {st, card}
+
+      :error ->
+        card =
+          case AideDD.lookup_item(name) do
+            {:ok, parsed} ->
+              {:ok, card} =
+                Cards.create_card(st.user, %{
+                  kind: "item",
+                  name: String.slice(parsed.name, 0, 160),
+                  data: parsed.data,
+                  source_url: parsed.source_url
+                })
+
+              if st[:aidedd_images] and is_binary(parsed[:image_url]),
+                do: download_image(card, parsed.image_url),
+                else: card
+
+            _ ->
+              nil
+          end
+
+        {%{st | cache: Map.put(st.cache, key, card)}, card}
     end
   end
 
