@@ -289,3 +289,8 @@ h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
 .card-table { border: 1px solid #d8cfc0; border-radius: 6px; padding: 0.5rem 0.75rem; margin: 0.5rem 0; }
 .card-table h4 { margin: 0 0 0.25rem; }
 .card-table p { margin: 0.15rem 0; font-size: 0.9rem; }
+.ref-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.ref-table td { padding: 0.3rem 0.5rem; border-bottom: 1px solid #e3dccf; vertical-align: top; }
+.ref-table tr:first-child td { font-weight: 600; background: #f3ede2; }
+.ref-table tr:nth-child(even) td { background: #faf7f1; }
+.ref-table td:first-child { white-space: nowrap; font-weight: 600; }

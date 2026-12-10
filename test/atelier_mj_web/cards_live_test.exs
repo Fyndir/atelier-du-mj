@@ -101,7 +101,9 @@ defmodule AtelierMjWeb.CardsLiveTest do
     {:ok, _view, html} = live(conn, ~p"/cards/#{roue.id}")
     assert html =~ "Tableaux de référence"
     assert html =~ "Effets de la roue de la fortune"
-    assert html =~ "1 | le Gygan | Un héros gygan vous traque."
+    assert html =~ "ref-table"
+    assert html =~ "le Gygan"
+    assert html =~ "Un héros gygan vous traque."
   end
 
   test "nouvelle carte vierge de chaque type", %{conn: conn, user: user} do

@@ -340,7 +340,11 @@ defmodule AtelierMjWeb.CardLive.Show do
           <h3>Tableaux de référence</h3>
           <article :for={t <- @tables} id={"card-table-#{t.id}"} class="card-table">
             <h4><.link navigate={~p"/cards/#{t.id}"}>{t.name}</.link></h4>
-            <p :for={row <- String.split(t.data["text"] || "", "\n", trim: true)}>{row}</p>
+            <table class="ref-table">
+              <tr :for={row <- String.split(t.data["text"] || "", "\n", trim: true)}>
+                <td :for={cell <- String.split(row, "|")}>{String.trim(cell)}</td>
+              </tr>
+            </table>
           </article>
         </section>
         <p class="hint" id="card-count"></p>

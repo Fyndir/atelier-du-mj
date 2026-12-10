@@ -110,7 +110,7 @@ defmodule AtelierMj.Campaigns.Ocr do
          {:ok, grid} <- read_pgm(base <> "-g.pgm"),
          {:ok, {w, h}} <- pgm_size(base <> ".pgm") do
       words = parse_tsv(tsv)
-      lines = lines(words, n, h)
+      lines = lines(words, n, h, w)
       images = regions(pdf, n, words, grid, {w, h}, dir)
       File.rm(base <> ".pgm")
       File.rm(base <> "-g.pgm")
@@ -152,9 +152,10 @@ defmodule AtelierMj.Campaigns.Ocr do
     end)
   end
 
-  defp lines(words, page, page_h) do
+  defp lines(words, page, page_h, page_w) do
     words
-    |> Enum.chunk_by(& &1.key)
+    |> Enum.chunk_by(&elem(&1.key, 0))
+    |> Enum.flat_map(&block_lines(&1, page_w))
     |> Enum.flat_map(fn ws ->
       conf = Enum.sum(Enum.map(ws, & &1.conf)) / length(ws)
       y = ws |> Enum.map(& &1.y) |> Enum.min()
@@ -184,6 +185,41 @@ defmodule AtelierMj.Campaigns.Ocr do
           ]
       end
     end)
+  end
+
+  # Lignes d'un bloc de l'OCR ; si des lignes chevauchent les deux colonnes, la
+  # colonne de gauche d'abord, puis celle de droite.
+  defp block_lines(block, page_w) do
+    parts = block |> Enum.chunk_by(& &1.key) |> Enum.map(&split_columns(&1, page_w))
+
+    if Enum.any?(parts, &(length(&1) == 2)) do
+      mid = page_w / 2
+      {left, right} = parts |> Enum.concat() |> Enum.split_with(fn ws -> hd(ws).x < mid end)
+      left ++ right
+    else
+      Enum.concat(parts)
+    end
+  end
+
+  # Deux colonnes lues comme une seule ligne (page du blemmye : « BLEMMYE Classe
+  # d'armure 14 ») : coupée au grand blanc qui traverse le milieu de la page.
+  defp split_columns(ws, nil), do: [ws]
+
+  defp split_columns(ws, page_w) do
+    mid = page_w / 2
+    gap_min = 2.5 * median(Enum.map(ws, & &1.h))
+
+    cut =
+      ws
+      |> Enum.chunk_every(2, 1, :discard)
+      |> Enum.find_index(fn [a, b] ->
+        a.x + a.w < mid and b.x > mid and b.x - (a.x + a.w) >= gap_min
+      end)
+
+    case cut do
+      nil -> [ws]
+      k -> Enum.split(ws, k + 1) |> Tuple.to_list()
+    end
   end
 
   defp median(list) do

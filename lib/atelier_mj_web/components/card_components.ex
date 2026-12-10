@@ -85,6 +85,8 @@ defmodule AtelierMjWeb.CardComponents do
             <.monster d={@d} />
           <% "spell" -> %>
             <.spell d={@d} />
+          <% "table" -> %>
+            <.ref_table text={@d["text"]} />
           <% _ -> %>
             <img :if={@d["map_src"]} src={@d["map_src"]} alt="" class="dc-gm-map" data-block />
             <.paragraphs text={@d["text"]} />
@@ -278,6 +280,63 @@ defmodule AtelierMjWeb.CardComponents do
     <.paragraphs text={@d["text"]} />
     <%= if present?(@d["higher_levels"]) do %>
       <.paragraphs text={@d["higher_levels"]} class="dc-higher" />
+    <% end %>
+    """
+  end
+
+  # Tableau de référence : lignes « D20 | Effets », une table par ligne (la carte se
+  # découpe en pages ligne par ligne) aux colonnes de même largeur ; la première
+  # ligne est l'en-tête. Une ligne sans « | » reste un paragraphe.
+  attr :text, :string, default: ""
+
+  defp ref_table(assigns) do
+    rows =
+      (assigns.text || "")
+      |> String.split(~r/\n+/u, trim: true)
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.map(fn line ->
+        if String.contains?(line, "|"),
+          do: {:row, line |> String.split("|") |> Enum.map(&String.trim/1)},
+          else: {:para, line}
+      end)
+
+    all_cells = for {:row, c} <- rows, do: c
+    ncol = all_cells |> Enum.map(&length/1) |> Enum.max(fn -> 0 end)
+
+    widths =
+      for k <- 0..(ncol - 1)//1 do
+        all_cells
+        |> Enum.map(&String.length(Enum.at(&1, k) || ""))
+        |> Enum.max(fn -> 1 end)
+        |> max(3)
+      end
+
+    total = Enum.sum(widths)
+    widths = Enum.map(widths, &Float.round(max(&1 / max(total, 1) * 100, 8.0), 1))
+    first_row = Enum.find_index(rows, &match?({:row, _}, &1))
+
+    assigns =
+      assign(assigns,
+        rows: Enum.with_index(rows),
+        widths: widths,
+        ncol: ncol,
+        first_row: first_row
+      )
+
+    ~H"""
+    <%= for {row, k} <- @rows do %>
+      <%= case row do %>
+        <% {:para, text} -> %>
+          <p class="dc-text" data-block>{text}</p>
+        <% {:row, cells} -> %>
+          <table class={["dc-ref", k == @first_row && "dc-ref-head"]} data-block>
+            <colgroup><col :for={w <- @widths} style={"width: #{w}%"} /></colgroup>
+            <tr>
+              <td :for={i <- 0..(@ncol - 1)//1}>{Enum.at(cells, i) || ""}</td>
+            </tr>
+          </table>
+      <% end %>
     <% end %>
     """
   end

@@ -84,6 +84,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
           "overview" => Map.get(img, :overview)
         }
       end)
+      |> stray_pictures_as_art()
 
     caps = capitalization(lines)
 
@@ -123,9 +124,20 @@ defmodule AtelierMj.Campaigns.Analyzer do
       |> Map.put(:zone_spans, zone_spans(chapters, lines, levels))
       |> Map.put(:item_patterns, item_patterns(items, opts[:item_names] || []))
 
+    build = fn by_name ->
+      Enum.flat_map(
+        chapters,
+        &build_dungeons(&1, lines, levels, statblocks, items, images, by_name)
+      )
+    end
+
+    # Second passage : le grand titre d'un autre donjon (« LA NÉCROPOLE DE
+    # TELAMOK ») termine le dernier lieu du précédent (pas de liche au temple Moussu).
+    titles = build.(by_name) |> Enum.map(&normalize_name(&1["name"])) |> MapSet.new()
+    by_name = Map.put(by_name, :stop_titles, titles)
+
     dungeons =
-      chapters
-      |> Enum.flat_map(&build_dungeons(&1, lines, levels, statblocks, items, images, by_name))
+      build.(by_name)
       |> drop_borrowed_levels()
       |> Enum.with_index(1)
       |> Enum.map(fn {d, i} -> Map.put(d, "id", "d#{i}") end)
@@ -336,6 +348,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
         {code, name} = loc
         %{index: i, page: l.page, code: code, name: clean_location_name(name)}
       end
+      |> drop_legend_entries(lines)
 
     zones =
       locations
@@ -354,7 +367,10 @@ defmodule AtelierMj.Campaigns.Analyzer do
       )
 
     if length(zones) >= 2 or (length(zones) == 1 and titled_maps?) do
-      starts = Enum.map(zones, fn {_, locs} -> Enum.min_by(locs, & &1.index).index end)
+      starts =
+        Enum.map(zones, fn {_, locs} ->
+          locs |> Enum.map(&Map.get(&1, :seen, &1.index)) |> Enum.min()
+        end)
 
       zones
       |> Enum.with_index()
@@ -410,6 +426,60 @@ defmodule AtelierMj.Campaigns.Analyzer do
           levels[i] == 1 and l.page == hl.page and abs(l.y - hl.y) < 30
         end)
     end
+  end
+
+  # Peu après le plan d'une zone (« E », « H »), une image sans lettre de zone ni
+  # titre que l'OCR a prise pour une carte d'ensemble est une illustration (une
+  # rue d'Estoria, Luthéria) : ni niveau, ni carte d'ensemble.
+  defp stray_pictures_as_art(images) do
+    maps = images |> Enum.filter(&(&1["role"] == "map")) |> Enum.sort_by(& &1["page"])
+
+    strays =
+      for {prev, m} <- Enum.zip(maps, Enum.drop(maps, 1)),
+          m["overview"] == true and m["zone"] == nil and m["title"] == nil,
+          prev["zone"] != nil and m["page"] - prev["page"] <= 5,
+          into: MapSet.new(),
+          do: m["key"]
+
+    Enum.map(images, fn img ->
+      if img["key"] in strays, do: %{img | "role" => "art", "overview" => false}, else: img
+    end)
+  end
+
+  # Légende d'un plan (« S27. Écuries des dragons » en petit, à côté du plan) lue
+  # comme un lieu : quand un code revient, seul le titre le plus grand (celui de
+  # la description) compte.
+  defp drop_legend_entries(locations, lines) do
+    arr = List.to_tuple(lines)
+    h = fn loc -> elem(elem(arr, loc.index), 0).h end
+
+    keep =
+      locations
+      |> Enum.group_by(& &1.code)
+      |> Map.new(fn {_, locs} ->
+        {Enum.max_by(locs, h).index, Enum.min_by(locs, & &1.index).index}
+      end)
+
+    # :seen : première mention du code (tableau des habitants), pour situer le
+    # début du donjon et son titre.
+    for loc <- locations, Map.has_key?(keep, loc.index), do: Map.put(loc, :seen, keep[loc.index])
+  end
+
+  # Plan d'un lieu : celui qui suit le grand titre de sa partie (« LA FORGE », puis
+  # le plan de l'étage de la forge une page plus loin) ; sans titre, le dernier
+  # plan imprimé avant le lieu.
+  defp map_owner(maps, loc, openers) do
+    by_heading =
+      case openers |> Enum.filter(&(&1.index < loc.index)) |> List.last() do
+        nil ->
+          nil
+
+        o ->
+          near = Enum.filter(maps, &(&1["page"] >= o.page and &1["page"] <= loc.page + 2))
+          Enum.find(near, &(&1["overview"] != true)) || List.first(near)
+      end
+
+    by_heading || maps |> Enum.filter(&(&1["page"] <= loc.page)) |> List.last() || hd(maps)
   end
 
   defp prefix(code), do: String.replace(code, ~r/\d+$/, "")
@@ -488,7 +558,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
         m -> named_from_map(m["title"], lines, ch, maps, by_name)
       end
 
-    first_loc = locs |> Enum.min_by(& &1.index) |> Map.get(:index)
+    first_loc = locs |> Enum.map(&Map.get(&1, :seen, &1.index)) |> Enum.min()
     ch = %{ch | name: pick_name(from_map, ch.name, lines, first_loc, by_name)}
 
     groups =
@@ -500,12 +570,17 @@ defmodule AtelierMj.Campaigns.Analyzer do
           [{level_name(m, ch.name), m["key"], locs}]
 
         _ ->
+          levels = Map.get(by_name, :levels, %{})
+
+          openers =
+            for {l, i} <- ch_lines, section_opener?(l, levels[i]), do: %{index: i, page: l.page}
+
           maps
           |> Enum.with_index(1)
           |> Enum.map(fn {m, n} ->
             mine =
               Enum.filter(locs, fn loc ->
-                owner = maps |> Enum.filter(&(&1["page"] <= loc.page)) |> List.last() || hd(maps)
+                owner = map_owner(maps, loc, openers)
                 owner["key"] == m["key"]
               end)
 
@@ -1132,7 +1207,13 @@ defmodule AtelierMj.Campaigns.Analyzer do
   @race_suffix ~r/(?<=\S)(?:\s+(?:demi-(?:orc|orque|elfe)|humaine?|elfe|naine?|halfeline?|gnome|tieffeline?|drakéide|goliath|aasimar|genasi)s?)+$/iu
 
   defp creatures(lines, section, statblocks, by_name) do
-    text_by_location = location_texts(lines, section, Map.get(by_name, :levels, %{}))
+    text_by_location =
+      location_texts(
+        lines,
+        section,
+        Map.get(by_name, :levels, %{}),
+        Map.get(by_name, :stop_titles, MapSet.new())
+      )
 
     mentioned =
       Enum.flat_map(text_by_location, fn {location, text, marks} ->
@@ -1324,7 +1405,12 @@ defmodule AtelierMj.Campaigns.Analyzer do
       for {level, li} <- Enum.with_index(level_list),
           level.section != nil,
           {loc, text, _page} <-
-            location_texts(lines, level.section, Map.get(by_name, :levels, %{})),
+            location_texts(
+              lines,
+              level.section,
+              Map.get(by_name, :levels, %{}),
+              Map.get(by_name, :stop_titles, MapSet.new())
+            ),
           loc != nil,
           do: {li, loc, normalize_name(text)}
 
@@ -2246,9 +2332,10 @@ defmodule AtelierMj.Campaigns.Analyzer do
   end
 
   defp rejoin_pairs([a, b | rest], seen?, caps) do
-    {cap, _} = Map.get(caps, normalize_name(a <> b), {0, 0})
+    # « LUTH ÉRIA » (nom propre), « BLE MMYE » (nom commun du livre).
+    {cap, low} = Map.get(caps, normalize_name(a <> b), {0, 0})
 
-    if cap >= 3 and not (seen?.(a) and seen?.(b)),
+    if cap + low >= 3 and not (seen?.(a) and seen?.(b)),
       do: rejoin_pairs([a <> b | rest], seen?, caps),
       else: [a | rejoin_pairs([b | rest], seen?, caps)]
   end
@@ -2654,7 +2741,13 @@ defmodule AtelierMj.Campaigns.Analyzer do
         []
 
       patterns ->
-        for {loc, text, marks} <- location_texts(lines, section, Map.get(by_name, :levels, %{})),
+        for {loc, text, marks} <-
+              location_texts(
+                lines,
+                section,
+                Map.get(by_name, :levels, %{}),
+                Map.get(by_name, :stop_titles, MapSet.new())
+              ),
             entry <- items_in(text, patterns) do
           page =
             case marks do
@@ -2679,20 +2772,58 @@ defmodule AtelierMj.Campaigns.Analyzer do
     end
   end
 
-  defp location_texts(lines, section, levels) do
-    section_lines = Enum.slice(lines, section.from..section.to//1) |> below_title(levels)
+  defp location_texts(lines, section, levels, stops) do
+    opener? = fn l, i -> section_opener?(l, levels[i]) and normalize_name(l.text) in stops end
+
+    section_lines =
+      Enum.slice(lines, section.from..section.to//1)
+      |> below_title(levels)
+      |> above_first(opener?)
 
     # {lieu, texte, [{position dans le texte, page du PDF}]} : la page de chaque
     # ligne, pour situer une mention.
     {acc, current, buf} =
       Enum.reduce(section_lines, {[], nil, []}, fn {l, i}, {acc, cur, buf} ->
         case Enum.find(section.locations, &(&1.index == i)) do
-          nil -> {acc, cur, [l | buf]}
-          loc -> {[chunk(cur, buf) | acc], "#{loc.code}. #{loc.name}", []}
+          nil ->
+            cond do
+              cur == :skip -> {acc, cur, buf}
+              cur != nil and opener?.(l, i) -> {[chunk(cur, buf) | acc], :skip, []}
+              true -> {acc, cur, [l | buf]}
+            end
+
+          loc ->
+            {[chunk(cur, buf) | acc], "#{loc.code}. #{loc.name}", []}
         end
       end)
 
-    Enum.reverse([chunk(current, buf) | acc])
+    [chunk(current, buf) | acc] |> Enum.reverse() |> Enum.reject(&(elem(&1, 0) == :skip))
+  end
+
+  # Grand titre centré sur la page (« LA NÉCROPOLE DE TELAMOK ») : un nouveau
+  # chapitre ou donjon commence, le texte qui suit n'appartient plus au dernier
+  # lieu. Les titres internes (« SE RENDRE… », « POINTS D'INTÉRÊT ») sont alignés
+  # sur une colonne.
+  defp section_opener?(l, level) do
+    level in [1, 2] and l.x > 260 and l.x < 820 and String.length(l.text) <= 60 and
+      String.upcase(l.text) == l.text
+  end
+
+  # Le texte imprimé au-dessus d'un tel titre dans l'autre colonne est lu après
+  # lui : il est remis avant, avec le lieu qu'il termine.
+  defp above_first(section_lines, opener?) do
+    case Enum.find(section_lines, fn {l, i} -> opener?.(l, i) end) do
+      nil ->
+        section_lines
+
+      {h, hi} ->
+        {before, [head | after_head]} = Enum.split_while(section_lines, fn {_, i} -> i != hi end)
+
+        {above, rest} =
+          Enum.split_with(after_head, fn {l, _} -> l.page == h.page and l.y < h.y end)
+
+        before ++ above ++ [head | above_first(rest, opener?)]
+    end
   end
 
   defp chunk(location, buf) do
@@ -2808,6 +2939,8 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
   # --- Blocs de statistiques --------------------------------------------------------------------
 
+  @column_gap 300
+
   defp find_statblocks(lines, levels) do
     arr = List.to_tuple(Enum.map(lines, &elem(&1, 0)))
     n = tuple_size(arr)
@@ -2817,8 +2950,19 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
     anchors
     |> Enum.flat_map(fn i ->
+      a = elem(arr, i)
+
+      # Lignes de la même colonne (une autre colonne peut être lue entre elles).
+      same_column =
+        (i - 1)..max(i - 20, 0)//-1
+        |> Enum.filter(fn j ->
+          l = elem(arr, j)
+          l.page == a.page and abs(l.x - a.x) < @column_gap
+        end)
+        |> Enum.take(4)
+
       meta_i =
-        Enum.find((i - 1)..max(i - 4, 0)//-1, fn j ->
+        Enum.find(same_column, fn j ->
           elem(arr, j).text =~ ~r/\bde\s+(?:\p{L}+\s+){0,2}taille\b/iu
         end)
 
@@ -2834,7 +2978,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
       |> Enum.with_index()
       |> Enum.map(fn {{start, meta_i, anchor}, k} ->
         indexes =
-          if side_by_side?(arr, starts, start, anchor) do
+          if side_by_side?(arr, starts, start, anchor) or interleaved?(arr, meta_i, anchor) do
             column_block(arr, levels, starts, start, meta_i, anchor)
           else
             next_start =
@@ -2884,7 +3028,12 @@ defmodule AtelierMj.Campaigns.Analyzer do
   # Deux blocs côte à côte sur une page (Héros centaure à gauche, Seigneur
   # centaure à droite) : l'OCR entrelace leurs lignes. Chaque bloc est alors
   # recomposé à partir de sa seule colonne.
-  @column_gap 300
+
+  # Texte de l'autre colonne lu entre le type et la CA (OCR).
+  defp interleaved?(arr, meta_i, anchor) do
+    x = elem(arr, anchor).x
+    Enum.any?((meta_i + 1)..(anchor - 1)//1, &(abs(elem(arr, &1).x - x) >= @column_gap))
+  end
 
   defp side_by_side?(arr, starts, start, anchor) do
     page = elem(arr, start).page
@@ -3160,10 +3309,18 @@ defmodule AtelierMj.Campaigns.Analyzer do
             &(kin?(Map.get(used, &1["key"], fam), fam) and not faces_other?.(&1, sb))
           )
 
+        # Deux fiches différentes sur la page (lion d'or, puis bélier d'or) : la
+        # peinture en vis-à-vis montre la dernière.
+        last_on_page = names_on |> Map.get(page, []) |> List.last()
+
         facing_art =
           case facing.(page) do
-            nil -> nil
-            other -> Enum.find(arts, &(&1["page"] == other and full?.(&1)))
+            nil ->
+              nil
+
+            other ->
+              if kin?(last_on_page || fam, fam),
+                do: Enum.find(arts, &(&1["page"] == other and full?.(&1)))
           end
 
         captioned =
@@ -3180,7 +3337,11 @@ defmodule AtelierMj.Campaigns.Analyzer do
             facing_art ||
             captioned ||
             Enum.find(free, &(&1["page"] == page)) ||
-            Enum.find(free, &(&1["page"] == page - 1 and not foreign?.(&1)))
+            Enum.find(
+              free,
+              &(&1["page"] == page - 1 and not foreign?.(&1) and
+                  not (facing.(&1["page"]) == page and not kin?(last_on_page || fam, fam)))
+            )
 
         case candidate do
           nil -> {sb, used}
@@ -3257,6 +3418,39 @@ defmodule AtelierMj.Campaigns.Analyzer do
     arts = Enum.filter(images, &(&1["role"] == "art" and &1["key"] not in used))
     by_page = Enum.group_by(items, & &1["page"])
 
+    caption_line = fn it, page ->
+      Enum.find(lines, fn {l, i} ->
+        i != it["index"] and l.page == page and
+          (caption_of?(l.text, it["name"]) or
+             (l.h >= 26 and caption_start_of?(l.text, it["name"])))
+      end)
+    end
+
+    # Plusieurs vignettes légendées sur une page (bouclier doré de Volkan à
+    # gauche, caducée à droite) : légendes et images appariées dans l'ordre de
+    # lecture (les images sont numérotées de haut en bas, de gauche à droite).
+    paired =
+      arts
+      |> Enum.group_by(& &1["page"])
+      |> Enum.flat_map(fn {page, imgs} ->
+        hits =
+          for it <- items,
+              it["page"] in [page, page - 1],
+              hit = caption_line.(it, page),
+              hit != nil,
+              do: {it["index"], elem(hit, 0)}
+
+        if length(hits) >= 2 and length(hits) == length(imgs) do
+          hits
+          |> Enum.sort_by(fn {_, l} -> {div(l.y, 300), l.x} end)
+          |> Enum.zip(Enum.sort_by(imgs, & &1["key"]))
+          |> Enum.map(fn {{index, _}, img} -> {index, img} end)
+        else
+          []
+        end
+      end)
+      |> Map.new()
+
     {result, _} =
       Enum.map_reduce(items, used, fn it, used ->
         near =
@@ -3271,7 +3465,9 @@ defmodule AtelierMj.Campaigns.Analyzer do
           near
           |> Enum.filter(fn img ->
             Enum.any?(lines, fn {l, i} ->
-              i != it["index"] and l.page == img["page"] and caption_of?(l.text, it["name"])
+              i != it["index"] and l.page == img["page"] and
+                (caption_of?(l.text, it["name"]) or
+                   (l.h >= 26 and caption_start_of?(l.text, it["name"])))
             end)
           end)
           |> Enum.min_by(&(&1["width"] * &1["height"]), fn -> nil end)
@@ -3282,7 +3478,9 @@ defmodule AtelierMj.Campaigns.Analyzer do
             _ -> nil
           end
 
-        case captioned || alone do
+        pair = if (p = paired[it["index"]]) && p["key"] not in used, do: p
+
+        case pair || captioned || alone do
           nil -> {Map.put(it, "image", nil), used}
           img -> {Map.put(it, "image", img["key"]), MapSet.put(used, img["key"])}
         end
@@ -3303,6 +3501,22 @@ defmodule AtelierMj.Campaigns.Analyzer do
     caption != [] and wanted != [] and length(caption) <= length(wanted) + 1 and
       not (text =~ ~r/[.:]\s*$/u) and
       Enum.all?(wanted, fn w -> Enum.any?(caption, &(String.jaro_distance(&1, w) >= 0.75)) end)
+  end
+
+  # Légende manuscrite coupée en deux lignes dont l'OCR n'a lu que la première
+  # (« Heaune des » pour le heaume des ténèbres, « veu des » pour le jeu des
+  # vingt cases) : ses mots sont le début du nom.
+  defp caption_start_of?(text, name) do
+    words = fn s ->
+      s |> normalize_name() |> String.split() |> Enum.filter(&(String.length(&1) >= 3))
+    end
+
+    caption = words.(text)
+    wanted = words.(name)
+
+    caption != [] and length(caption) < length(wanted) and length(caption) <= 2 and
+      not (text =~ ~r/[.:,]\s*$/u) and
+      Enum.zip(caption, wanted) |> Enum.all?(fn {c, w} -> String.jaro_distance(c, w) >= 0.75 end)
   end
 
   # --- Objets magiques -----------------------------------------------------------------------------

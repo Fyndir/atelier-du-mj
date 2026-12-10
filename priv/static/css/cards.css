@@ -104,3 +104,10 @@
 .dc-back-map { margin: 1.5mm 3mm 0; font: italic 11pt/1.2 Georgia, serif; color: var(--dc-accent); text-align: center; }
 .dc-back-dungeon { margin: 2mm 3mm 0; font: bold 12pt/1.2 Georgia, serif; color: var(--dc-accent); text-align: center; }
 .dc-emblem .facet-ink { fill: none; stroke: currentColor; stroke-width: 3; }
+
+/* Tableau de référence : une table par ligne, colonnes alignées. */
+.dc-ref { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 0; font-size: 7.5pt; line-height: 1.25; }
+.dc-ref td { padding: 0.6mm 1mm; vertical-align: top; border-bottom: 0.2mm solid rgba(0, 0, 0, 0.15); overflow-wrap: anywhere; }
+.dc-ref td:first-child { font-weight: bold; }
+.dc-ref-head td { font-weight: bold; color: #fff; background: var(--dc-accent); border-bottom: none; }
+.dc-ref:nth-of-type(even):not(.dc-ref-head) td { background: rgba(0, 0, 0, 0.04); }
