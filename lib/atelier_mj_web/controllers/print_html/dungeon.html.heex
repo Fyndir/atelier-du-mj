@@ -82,7 +82,7 @@
         <h1 class="cover-level">{l.level.name}</h1>
         <p :if={@dungeon.notes && l == hd(@levels)} class="cover-notes">{@dungeon.notes}</p>
         <dl class="cover-contents">
-          <dt :if={"maps" in @parts}>Carte</dt>
+          <dt :if={"maps" in @parts}>Map</dt>
           <dd :if={"maps" in @parts}>
             {if l.map, do: l.map.name, else: "—"}
             <span :if={l.plan}>
