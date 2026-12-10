@@ -295,7 +295,7 @@ defmodule AtelierMjWeb.CardComponents do
     (text || "") |> String.split(~r/\n+/u) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
   end
 
-  @doc "Cartes d'impression (non enregistrées) des événements d'un donjon."
+  @doc "Cartes d'impression (non enregistrées) des points d'intérêt d'un donjon."
   def event_cards(dungeon, events) do
     # Au dos, le nom de la map (niveau) avec le numéro : on sait où chercher.
     level_names =
@@ -321,9 +321,9 @@ defmodule AtelierMjWeb.CardComponents do
   end
 
   @doc """
-  Cartes d'aide du MJ : une par niveau qui a des événements, avec sa map en
-  petit (les marqueurs 1, 2… y montrent où chaque événement se déclenche) puis
-  la liste des événements. Les événements sans niveau ont une carte sans map.
+  Cartes d'aide du MJ : une par niveau qui a des points d'intérêt, avec sa map en
+  petit (les marqueurs 1, 2… y montrent où chaque point d'intérêt se déclenche) puis
+  la liste des points d'intérêt. Les points d'intérêt sans niveau ont une carte sans map.
   """
   def gm_cards(dungeon, events) do
     levels =
@@ -350,7 +350,7 @@ defmodule AtelierMjWeb.CardComponents do
     %AtelierMj.Cards.Card{
       id: id,
       kind: "gm",
-      name: level_name || "Événements",
+      name: level_name || "Points d'intérêt",
       data: %{
         "meta" => dungeon.name,
         "map_src" => map && AtelierMjWeb.ImageURL.map_src(map),

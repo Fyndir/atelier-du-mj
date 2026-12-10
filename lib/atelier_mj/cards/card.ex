@@ -58,7 +58,7 @@ defmodule AtelierMj.Cards.Card do
 
   def kind_label("monster"), do: "Monstre"
   def kind_label("npc"), do: "PNJ"
-  def kind_label("event"), do: "Événement"
+  def kind_label("event"), do: "Point d'intérêt"
   def kind_label("gm"), do: "Aide du MJ"
   def kind_label("spell"), do: "Sort"
   def kind_label("item"), do: "Objet magique"

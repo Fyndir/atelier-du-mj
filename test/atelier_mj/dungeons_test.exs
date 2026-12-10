@@ -99,7 +99,7 @@ defmodule AtelierMj.DungeonsTest do
     refute token.image_path == card.image_path
   end
 
-  test "événements numérotés, renumérotés à la suppression", %{user: user} do
+  test "points d'intérêt numérotés, renumérotés à la suppression", %{user: user} do
     {:ok, d} = Dungeons.create_dungeon(user, %{"name" => "Crypte", "levels" => "2"})
     {:ok, e1} = Dungeons.add_event(d, %{"title" => "Éboulement"})
     {:ok, e2} = Dungeons.add_event(d)
@@ -111,7 +111,7 @@ defmodule AtelierMj.DungeonsTest do
       })
 
     assert {e1.number, e2.number, e3.number} == {1, 2, 3}
-    assert e2.title == "Événement 2"
+    assert e2.title == "Point d'intérêt 2"
 
     {:ok, e3} = Dungeons.update_event(e3, %{"number" => "99", "level_id" => hd(d.levels).id})
     assert e3.number == 3

@@ -189,7 +189,7 @@ defmodule AtelierMjWeb.DungeonLive.Show do
     end
   end
 
-  # --- Événements -------------------------------------------------------------------------
+  # --- Points d'intérêt -------------------------------------------------------------------------
 
   def handle_event("add_event", _params, socket) do
     {:ok, _} = Dungeons.add_event(socket.assigns.dungeon)
@@ -207,7 +207,7 @@ defmodule AtelierMjWeb.DungeonLive.Show do
             {:noreply, load_events(socket)}
 
           {:error, _} ->
-            {:noreply, put_flash(socket, :error, "Titre de l'événement obligatoire.")}
+            {:noreply, put_flash(socket, :error, "Titre du point d'intérêt obligatoire.")}
         end
     end
   end
@@ -622,16 +622,16 @@ defmodule AtelierMjWeb.DungeonLive.Show do
 
     <section class="panel-block events-block" id="dungeon-events">
       <div class="events-head">
-        <h2>Événements</h2>
+        <h2>Points d'intérêt</h2>
         <button type="button" class="btn btn-small" phx-click="add_event" id="add-event">
-          + Événement
+          + Point d'intérêt
         </button>
       </div>
       <p class="hint">
-        Chaque événement devient une carte numérotée ; une petite carte récapitulative (numéros, titres,
+        Chaque point d'intérêt devient une carte numérotée ; une petite carte récapitulative (numéros, titres,
         déclencheurs) est imprimée pour le MJ.
       </p>
-      <p :if={@events == []} class="muted">Aucun événement.</p>
+      <p :if={@events == []} class="muted">Aucun point d'intérêt.</p>
       <form :for={e <- @events} id={"event-#{e.id}"} class="event-row" phx-change="save_event">
         <input type="hidden" name="event_id" value={e.id} />
         <span class="event-number">{e.number}</span>
@@ -673,7 +673,7 @@ defmodule AtelierMjWeb.DungeonLive.Show do
           class="btn btn-small btn-danger"
           phx-click="delete_event"
           phx-value-id={e.id}
-          aria-label={"Supprimer l'événement #{e.number}"}
+          aria-label={"Supprimer le point d'intérêt #{e.number}"}
         >
           ✕
         </button>

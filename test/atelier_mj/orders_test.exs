@@ -123,7 +123,7 @@ defmodule AtelierMj.OrdersTest do
                p == "/api/twosided" and x.set_id == mat.name |> then(fn _ -> x.set_id end)
              end)
 
-    # Cartes : deck poker (PNJ + événement), deck mini (aide du MJ).
+    # Cartes : deck poker (PNJ + point d'intérêt), deck mini (aide du MJ).
     assert Enum.any?(creates, fn {p, x} -> p == "/deck" and x.identity == "PokerDeck" end)
     assert Enum.any?(creates, fn {p, x} -> p == "/deck" and x.identity == "MiniDeck" end)
     # Jetons : le gobelin en 4 exemplaires, pas l'ogre (2 po).

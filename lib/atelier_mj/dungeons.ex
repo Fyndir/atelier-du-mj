@@ -218,7 +218,7 @@ defmodule AtelierMj.Dungeons do
     end
   end
 
-  # --- Événements ----------------------------------------------------------------------
+  # --- Points d'intérêt ----------------------------------------------------------------------
 
   def list_events(%Dungeon{id: id}) do
     Repo.all(from e in Event, where: e.dungeon_id == ^id, order_by: [asc: e.number, asc: e.id])
@@ -227,7 +227,7 @@ defmodule AtelierMj.Dungeons do
   def get_event(%Dungeon{id: dungeon_id}, id),
     do: Repo.get_by(Event, id: id, dungeon_id: dungeon_id)
 
-  @doc "Ajoute un événement, numéroté à la suite."
+  @doc "Ajoute un point d'intérêt, numéroté à la suite."
   def add_event(%Dungeon{} = dungeon, attrs \\ %{}) do
     number =
       (Repo.one(from e in Event, where: e.dungeon_id == ^dungeon.id, select: max(e.number)) || 0) +
@@ -237,7 +237,7 @@ defmodule AtelierMj.Dungeons do
       attrs
       |> Map.new(fn {k, v} -> {to_string(k), v} end)
       |> Map.put("number", number)
-      |> Map.put_new("title", "Événement #{number}")
+      |> Map.put_new("title", "Point d'intérêt #{number}")
 
     %Event{dungeon_id: dungeon.id} |> Event.changeset(attrs) |> Repo.insert()
   end
@@ -254,7 +254,7 @@ defmodule AtelierMj.Dungeons do
     event |> Event.changeset(attrs) |> Repo.update()
   end
 
-  @doc "Supprime un événement ; les suivants sont renumérotés."
+  @doc "Supprime un point d'intérêt ; les suivants sont renumérotés."
   def delete_event(%Event{} = event) do
     Repo.transaction(fn ->
       Repo.delete!(event)
