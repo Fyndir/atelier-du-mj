@@ -1040,7 +1040,9 @@ defmodule AtelierMj.Campaigns.Analyzer do
     text_by_location = location_texts(lines, section, Map.get(by_name, :levels, %{}))
 
     mentioned =
-      Enum.flat_map(text_by_location, fn {location, text, page} ->
+      Enum.flat_map(text_by_location, fn {location, text, marks} ->
+        page_at = fn pos -> page_at(marks, pos) end
+
         # « Gaius, le commandant de l'Ordre de Sydon (cf. appendice) » : le
         # renvoi est celui du personnage nommé juste avant.
         part = fn
@@ -1051,16 +1053,17 @@ defmodule AtelierMj.Campaigns.Analyzer do
         refs =
           for [{start, _}, count, name | _] <- Regex.scan(@mention, text, return: :index) do
             {n, singular} = count_and_name(part.(count), part.(name))
-            {n, appositive(binary_part(text, 0, start), by_name) || singular}
+            {n, appositive(binary_part(text, 0, start), by_name) || singular, page_at.(start)}
           end
 
         aligned =
-          for [_, count, name] <- Regex.scan(@alignment_mention, text) do
-            plural_group(count_and_name(count, name), count)
+          for [{start, _}, count, name] <- Regex.scan(@alignment_mention, text, return: :index) do
+            {n, singular} = plural_group(count_and_name(part.(count), part.(name)), part.(count))
+            {n, singular, page_at.(start)}
           end
 
         cited =
-          for {n, singular} <- refs ++ aligned do
+          for {n, singular, page} <- refs ++ aligned do
             resolve_mention(
               %{"name" => singular, "count" => n, "location" => location, "page" => page},
               by_name
@@ -1071,7 +1074,8 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
         named =
           for {n, entry, key} <- scan_known(text, Map.get(by_name, :known, %{})) do
-            %{"name" => entry.name, "count" => n, "location" => location, "page" => page}
+            %{"name" => entry.name, "count" => n, "location" => location}
+            |> Map.put("page", page_at.(name_position(text, entry.name)))
             |> Map.put("statblock", entry.statblock)
             |> put_named(proper, key)
           end
@@ -1853,24 +1857,56 @@ defmodule AtelierMj.Campaigns.Analyzer do
   defp location_texts(lines, section, levels) do
     section_lines = Enum.slice(lines, section.from..section.to//1) |> below_title(levels)
 
-    # {lieu, texte, page du PDF où commence le texte}
-    first_page = Enum.find_value(section_lines, fn {l, _} -> l.page end)
-
-    {acc, {current, page}, buf} =
-      Enum.reduce(section_lines, {[], {nil, first_page}, []}, fn {l, i}, {acc, cur, buf} ->
+    # {lieu, texte, [{position dans le texte, page du PDF}]} : la page de chaque
+    # ligne, pour situer une mention.
+    {acc, current, buf} =
+      Enum.reduce(section_lines, {[], nil, []}, fn {l, i}, {acc, cur, buf} ->
         case Enum.find(section.locations, &(&1.index == i)) do
-          nil ->
-            {acc, cur, [l.text | buf]}
-
-          loc ->
-            {[chunk(cur, buf) | acc], {"#{loc.code}. #{loc.name}", l.page}, []}
+          nil -> {acc, cur, [l | buf]}
+          loc -> {[chunk(cur, buf) | acc], "#{loc.code}. #{loc.name}", []}
         end
       end)
 
-    Enum.reverse([chunk({current, page}, buf) | acc])
+    Enum.reverse([chunk(current, buf) | acc])
   end
 
-  defp chunk({location, page}, buf), do: {location, join_lines(Enum.reverse(buf)), page}
+  defp chunk(location, buf) do
+    {text, marks} =
+      buf
+      |> Enum.reverse()
+      |> Enum.reduce({"", []}, fn l, {text, marks} ->
+        cond do
+          text == "" ->
+            {l.text, [{0, l.page} | marks]}
+
+          # Mot coupé en fin de ligne (« tis- » + « serands »).
+          text =~ ~r/\p{L}-$/u and l.text =~ ~r/^\p{Ll}/u ->
+            text = String.slice(text, 0..-2//1)
+            {text <> l.text, [{byte_size(text), l.page} | marks]}
+
+          true ->
+            {text <> " " <> l.text, [{byte_size(text) + 1, l.page} | marks]}
+        end
+      end)
+
+    {location, text, Enum.reverse(marks)}
+  end
+
+  defp page_at(marks, pos) do
+    Enum.reduce_while(marks, nil, fn {at, page}, found ->
+      if at <= pos, do: {:cont, page}, else: {:halt, found}
+    end)
+  end
+
+  # Position d'un nom dans le texte (au singulier comme au pluriel), sinon début.
+  defp name_position(text, name) do
+    stem = name |> String.split() |> hd() |> String.slice(0..-2//1)
+
+    case :binary.match(String.downcase(text), String.downcase(stem)) do
+      {pos, _} -> pos
+      :nomatch -> 0
+    end
+  end
 
   # Recolle les mots coupés en fin de ligne (« tis- » + « serands »).
   defp join_lines(texts) do
