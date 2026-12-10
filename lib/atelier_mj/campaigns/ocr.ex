@@ -276,9 +276,10 @@ defmodule AtelierMj.Campaigns.Ocr do
     content = fill_holes(content, occupied, gw, gh)
     coverage = MapSet.size(content) / max(gw * gh, 1)
     # Peinture pleine page (Sydon, le requin) : presque aucun mot (le crédit de
-    # l'illustrateur), toute la page dessinée ou d'un fond sombre. Ce n'est pas
+    # l'illustrateur), sur un fond coloré ou sombre (un plan
+    # d'ensemble est sur parchemin clair). Ce n'est pas
     # un plan, qui porte des noms de lieux, des numéros ou une échelle.
-    painting? = length(good) <= 5 and (coverage >= 0.35 or bg < 170)
+    painting? = length(good) <= 5 and bg < 140
     full_map? = not painting? and length(good) < 80 and coverage >= 0.35
 
     # Rectangle candidat pour un plan : la page entière dessinée, la zone dense
@@ -331,9 +332,27 @@ defmodule AtelierMj.Campaigns.Ocr do
         |> art_rects(occupied, gw, gh)
         |> Enum.with_index(1)
         |> Enum.flat_map(fn {rect, n} ->
-          crop(pdf, page, rect, dir, "art", nil, {w, h}, %{title: nil, subtitle: nil}, n)
+          # Dessin couvert de noms de lieux (« LES TERRES CENTRALES », les
+          # constellations) : une carte d'ensemble, pas une illustration.
+          inside = words_in(good, rect, scale)
+          role = if overview_words?(inside), do: "map", else: "art"
+          crop(pdf, page, rect, dir, role, nil, {w, h}, %{title: nil, subtitle: nil}, n)
         end)
     end
+  end
+
+  defp words_in(words, {x, y, w, h}, scale) do
+    Enum.filter(words, fn wd ->
+      j = wd.x * scale / @cell
+      i = wd.y * scale / @cell
+      j >= x and j <= x + w and i >= y and i <= y + h
+    end)
+  end
+
+  @overview_title ~r/\b(TERRES|CONTINENT|CONSTELLATIONS?|ARCHIPEL|R[ÉE]GION|ROYAUME)\b/u
+
+  defp overview_words?(inside) do
+    length(inside) >= 8 or Enum.any?(inside, &(&1.text =~ @overview_title))
   end
 
   # Illustrations de la page : chaque bloc de dessin d'un seul tenant, cadré en

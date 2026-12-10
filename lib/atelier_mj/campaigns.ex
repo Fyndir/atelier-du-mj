@@ -53,6 +53,18 @@ defmodule AtelierMj.Campaigns do
 
   def campaign_cards(user, %Campaign{card_ids: ids}), do: Cards.get_cards(user, ids)
 
+  @doc "Cartes d'ensemble de la campagne (maps sans grille), dans l'ordre du livre."
+  def campaign_overview_maps(user, %Campaign{overview_map_ids: ids}) do
+    ids = ids || []
+
+    maps =
+      from(m in Maps.DungeonMap, where: m.user_id == ^user.id and m.id in ^ids)
+      |> Repo.all()
+      |> Map.new(&{&1.id, &1})
+
+    for id <- ids, m = maps[id], do: m
+  end
+
   # --- Imports ---------------------------------------------------------------------------
 
   def list_imports(user) do
@@ -297,7 +309,21 @@ defmodule AtelierMj.Campaigns do
         {state, []}
       end
 
-    {:ok, _} = update_campaign(campaign, %{card_ids: loose_ids})
+    # Cartes d'ensemble (continent, îles, cité) : maps sans grille de la campagne.
+    {state, overview_ids} =
+      Enum.reduce(a["overviews"] || [], {state, []}, fn ov, {st, ids} ->
+        name = ov["name"] || "Carte d'ensemble — p. #{book_page(st, ov)}"
+
+        with {:ok, path} <- image_path(st.import, ov["image"]),
+             {:ok, map} <- Maps.create_map_from_upload(st.user, path, String.slice(name, 0, 120)),
+             {:ok, map} <- Maps.set_gridless(map, true) do
+          {st, ids ++ [map.id]}
+        else
+          _ -> {st, ids}
+        end
+      end)
+
+    {:ok, _} = update_campaign(campaign, %{card_ids: loose_ids, overview_map_ids: overview_ids})
     warnings = Enum.reverse(state.warnings) |> Enum.uniq()
 
     progress(import, %{

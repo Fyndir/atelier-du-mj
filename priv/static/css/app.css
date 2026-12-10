@@ -274,3 +274,8 @@ h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
 .framer-zoom { display: flex; align-items: center; gap: .5rem; font-size: .85rem; }
 .framer-zoom input { flex: 1; }
 #frame-card { margin-top: .4rem; }
+
+/* Cartes d'ensemble d'une campagne : vignettes */
+.overview-maps { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 1rem; }
+.overview-maps a { display: flex; flex-direction: column; gap: .35rem; text-decoration: none; }
+.overview-maps img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border: 1px solid var(--border, #ddd); border-radius: 4px; background: #f5f1e8; }

@@ -113,6 +113,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
       |> Enum.map(fn {d, i} -> Map.put(d, "id", "d#{i}") end)
 
     used_sb = dungeons |> Enum.flat_map(&statblock_refs/1) |> MapSet.new()
+    used_maps = for d <- dungeons, l <- d["levels"], l["map"], into: MapSet.new(), do: l["map"]
 
     used_items =
       dungeons
@@ -127,6 +128,19 @@ defmodule AtelierMj.Campaigns.Analyzer do
       "statblocks" => statblocks,
       "items" => items,
       "images" => images,
+      # Plans qui ne sont celui d'aucun niveau : cartes d'ensemble (continent,
+      # îles, cité), sans grille.
+      "overviews" =>
+        for(
+          img <- images,
+          img["role"] == "map",
+          img["key"] not in used_maps,
+          do: %{
+            "image" => img["key"],
+            "page" => img["page"],
+            "name" => img["title"] && display_name(img["title"], caps)
+          }
+        ),
       "loose" => %{
         "statblocks" => for(sb <- statblocks, sb["id"] not in used_sb, do: sb["id"]),
         "items" => for(it <- items, it["id"] not in used_items, do: it["id"])
