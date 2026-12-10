@@ -79,7 +79,9 @@ defmodule AtelierMj.Campaigns.Analyzer do
           "role" => role,
           "zone" => Map.get(img, :zone),
           "title" => Map.get(img, :title),
-          "subtitle" => Map.get(img, :subtitle)
+          "subtitle" => Map.get(img, :subtitle),
+          # Carte d'ensemble selon l'OCR (nil : pas d'OCR, on ne sait pas).
+          "overview" => Map.get(img, :overview)
         }
       end)
 
@@ -138,6 +140,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
           img <- images,
           img["role"] == "map",
           img["key"] not in used_maps,
+          img["overview"] != false,
           do: %{
             "image" => img["key"],
             "page" => img["page"],
@@ -2009,7 +2012,15 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
     Enum.map(statblocks, fn sb ->
       words = String.split(sb["name"], ~r/\s+/u, trim: true)
-      %{sb | "name" => words |> rejoin_pairs(seen?, caps) |> Enum.join(" ")}
+      name = words |> rejoin_pairs(seen?, caps) |> Enum.join(" ")
+
+      # Le titre du bloc aussi (« LUTH ÉRIA » → « LUTHÉRIA »).
+      [title | rest] = String.split(sb["text"], "\n")
+
+      title =
+        title |> String.split(~r/\s+/u, trim: true) |> rejoin_pairs(seen?, caps) |> Enum.join(" ")
+
+      %{sb | "name" => name, "text" => Enum.join([title | rest], "\n")}
     end)
   end
 

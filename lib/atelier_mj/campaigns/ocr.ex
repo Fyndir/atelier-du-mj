@@ -320,7 +320,9 @@ defmodule AtelierMj.Campaigns.Ocr do
         crop(pdf, page, {0, 0, gw, gh}, dir, "art", nil, {w, h}, %{title: nil, subtitle: nil})
 
       full_map? ->
-        crop(pdf, page, candidate, dir, "map", zone, {w, h}, legend)
+        # Presque sans mots ni échelle : carte d'ensemble (continent, îles).
+        overview = length(good) <= 8 and legend.anchor == nil
+        crop(pdf, page, candidate, dir, "map", zone, {w, h}, Map.put(legend, :overview, overview))
 
       # Plan sur une partie de la page (texte au-dessous ou à côté) : repéré par
       # sa légende (« 1 case = 1,5 m », « (Zone E) »).
@@ -336,7 +338,8 @@ defmodule AtelierMj.Campaigns.Ocr do
           # constellations) : une carte d'ensemble, pas une illustration.
           inside = words_in(good, rect, scale)
           role = if overview_words?(inside), do: "map", else: "art"
-          crop(pdf, page, rect, dir, role, nil, {w, h}, %{title: nil, subtitle: nil}, n)
+          legend = %{title: nil, subtitle: nil, overview: role == "map"}
+          crop(pdf, page, rect, dir, role, nil, {w, h}, legend, n)
         end)
     end
   end
@@ -351,8 +354,12 @@ defmodule AtelierMj.Campaigns.Ocr do
 
   @overview_title ~r/\b(TERRES|CONTINENT|CONSTELLATIONS?|ARCHIPEL|R[ÉE]GION|ROYAUME)\b/u
 
+  # Noms de lieux : surtout des mots en capitales (le texte courant est en minuscules).
   defp overview_words?(inside) do
-    length(inside) >= 8 or Enum.any?(inside, &(&1.text =~ @overview_title))
+    caps = Enum.count(inside, &(String.upcase(&1.text) == &1.text))
+
+    (length(inside) >= 8 and caps >= 0.6 * length(inside)) or
+      Enum.any?(inside, &(&1.text =~ @overview_title))
   end
 
   # Illustrations de la page : chaque bloc de dessin d'un seul tenant, cadré en
@@ -802,7 +809,8 @@ defmodule AtelierMj.Campaigns.Ocr do
             role: role,
             zone: zone,
             title: legend.title,
-            subtitle: legend.subtitle
+            subtitle: legend.subtitle,
+            overview: Map.get(legend, :overview, false)
           }
         ]
 

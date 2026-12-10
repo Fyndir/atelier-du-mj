@@ -313,10 +313,11 @@ defmodule AtelierMj.Campaigns do
     # Cartes d'ensemble (continent, îles, cité) : maps sans grille de la campagne.
     {state, overview_ids} =
       Enum.reduce(a["overviews"] || [], {state, []}, fn ov, {st, ids} ->
-        name = ov["name"] || "Carte d'ensemble — p. #{book_page(st, ov)}"
+        name = ov["name"] || "Carte d'ensemble, page #{book_page(st, ov)}"
 
         with {:ok, path} <- image_path(st.import, ov["image"]),
-             {:ok, map} <- Maps.create_map_from_upload(st.user, path, String.slice(name, 0, 120)),
+             {:ok, map} <-
+               Maps.create_map_from_upload(st.user, path, "#{String.slice(name, 0, 120)}.png"),
              {:ok, map} <- Maps.set_gridless(map, true) do
           {st, ids ++ [map.id]}
         else
@@ -435,7 +436,11 @@ defmodule AtelierMj.Campaigns do
     with key when is_binary(key) <- info["map"],
          {:ok, path} <- image_path(st.import, key),
          {:ok, map} <-
-           Maps.create_map_from_upload(st.user, path, Dungeons.label(d["name"], info["name"])) do
+           Maps.create_map_from_upload(
+             st.user,
+             path,
+             "#{Dungeons.label(d["name"], info["name"])}.png"
+           ) do
       Dungeons.set_map(st.user, level, map.id)
       st
     else
