@@ -162,4 +162,23 @@ defmodule AtelierMjWeb.DungeonsLiveTest do
     html = conn |> get(~p"/print/dungeons/#{d.id}?#{[parts: ["maps"]]}") |> html_response(200)
     refute html =~ "data-events-cover"
   end
+
+  test "carte MJ : événements sans déclencheur, étage avec ou sans map", %{
+    conn: conn,
+    user: user
+  } do
+    {:ok, d} = Dungeons.create_dungeon(user, %{"name" => "Crypte", "levels" => "1"})
+    [level] = d.levels
+    map = map_fixture(user, calibrated: true)
+    {:ok, _} = Dungeons.set_map(user, level, map.id)
+
+    {:ok, _} = Dungeons.add_event(d, %{"title" => "C1. Entrée", "level_id" => level.id})
+    {:ok, _} = Dungeons.add_event(d, %{"title" => "Chant"})
+    {:ok, _} = Dungeons.add_event(d, %{"title" => "Éboulement", "trigger" => "Au 3e tour"})
+
+    html = conn |> get(~p"/print/dungeons/#{d.id}") |> html_response(200)
+    assert html =~ "C1. Entrée"
+    assert html =~ "2. Chant"
+    assert html =~ "3. Éboulement — Au 3e tour"
+  end
 end

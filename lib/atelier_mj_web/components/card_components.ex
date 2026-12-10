@@ -334,7 +334,7 @@ defmodule AtelierMjWeb.CardComponents do
           Enum.map_join(events, "\n", fn e ->
             # Sur la map, le lieu (« O1. Geysers… ») suffit : son code est le marqueur.
             if(map, do: e.title, else: "#{e.number}. #{e.title}") <>
-              if((e.trigger && e.trigger != "") and is_nil(map), do: " — #{e.trigger}", else: "")
+              if(e.trigger not in [nil, ""] and is_nil(map), do: " — #{e.trigger}", else: "")
           end),
         "source" => "Aide du MJ"
       }
