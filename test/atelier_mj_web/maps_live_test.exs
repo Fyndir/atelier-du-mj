@@ -7,7 +7,7 @@ defmodule AtelierMjWeb.MapsLiveTest do
 
   test "import d'une carte puis redirection vers le calibrage", %{conn: conn, user: user} do
     {:ok, view, html} = live(conn, ~p"/")
-    assert html =~ "Mes cartes"
+    assert html =~ "Mes maps"
 
     upload =
       file_input(view, "#map-upload-form", :map, [

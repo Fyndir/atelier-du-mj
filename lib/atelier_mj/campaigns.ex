@@ -261,7 +261,9 @@ defmodule AtelierMj.Campaigns do
       cache: %{},
       warnings: [],
       book_versions: [],
-      statblocks: statblocks
+      statblocks: statblocks,
+      # Usage privé : illustrations des fiches AideDD (case cochée à l'import).
+      aidedd_images: opts["aidedd_images"] in [true, "true"]
     }
 
     total = max(length(dungeons), 1)
@@ -469,6 +471,23 @@ defmodule AtelierMj.Campaigns do
     end
   end
 
+  defp aidedd_image(card, %{image_url: url}) when is_binary(url) do
+    with {:ok, path} <- AideDD.download_image(url) do
+      try do
+        case Cards.set_image(card, path, %{credit: "Illustration : AideDD (#{url})"}) do
+          {:ok, card} -> card
+          _ -> card
+        end
+      after
+        File.rm(path)
+      end
+    else
+      _ -> card
+    end
+  end
+
+  defp aidedd_image(card, _parsed), do: card
+
   # Noms des monstres AideDD 2024, pour reconnaître les créatures citées sans
   # renvoi (« quatre méphites de vapeur »). Vide si AideDD est injoignable.
   defp aidedd_monster_names do
@@ -495,6 +514,8 @@ defmodule AtelierMj.Campaigns do
                 data: parsed.data,
                 source_url: parsed.source_url
               })
+
+            card = if st[:aidedd_images], do: aidedd_image(card, parsed), else: card
 
             {%{st | cache: Map.put(st.cache, key, card)}, card}
 

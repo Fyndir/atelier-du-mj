@@ -39,7 +39,11 @@ defmodule AtelierMjWeb.CampaignLive.Import do
 
   def handle_event("options", %{"gen" => opts}, socket) do
     {:noreply,
-     assign(socket, name: opts["name"] || socket.assigns.name, loose: opts["loose"] == "true")}
+     assign(socket,
+       name: opts["name"] || socket.assigns.name,
+       loose: opts["loose"] == "true",
+       aidedd_images: opts["aidedd_images"] == "true"
+     )}
   end
 
   def handle_event("generate", _params, socket) do
@@ -49,7 +53,12 @@ defmodule AtelierMjWeb.CampaignLive.Import do
     if MapSet.size(selected) == 0 and not loose do
       {:noreply, put_flash(socket, :error, "Choisissez au moins un donjon.")}
     else
-      opts = %{"name" => name, "dungeons" => MapSet.to_list(selected), "loose" => loose}
+      opts = %{
+        "name" => name,
+        "dungeons" => MapSet.to_list(selected),
+        "loose" => loose,
+        "aidedd_images" => socket.assigns.aidedd_images
+      }
 
       case Campaigns.generate(user, import, opts) do
         {:ok, _} -> {:noreply, assign_import(socket, Campaigns.get_import(user, import.id))}
@@ -68,13 +77,15 @@ defmodule AtelierMjWeb.CampaignLive.Import do
       assign(socket,
         selected: MapSet.new(dungeons(import), & &1["id"]),
         name: (import.analysis || %{})["title"] || import.filename,
-        loose: true
+        loose: true,
+        aidedd_images: true
       )
     else
       socket
       |> assign_new(:selected, fn -> MapSet.new() end)
       |> assign_new(:name, fn -> import.filename end)
       |> assign_new(:loose, fn -> true end)
+      |> assign_new(:aidedd_images, fn -> true end)
     end
   end
 
@@ -159,6 +170,11 @@ defmodule AtelierMjWeb.CampaignLive.Import do
           Créer aussi les fiches hors donjon ({length(@import.analysis["loose"]["statblocks"])} PNJ / créatures, {length(
             @import.analysis["loose"]["items"]
           )} objets)
+        </label>
+        <label class="check-option">
+          <input type="hidden" name="gen[aidedd_images]" value="false" />
+          <input type="checkbox" name="gen[aidedd_images]" value="true" checked={@aidedd_images} />
+          Illustrations des monstres AideDD (usage privé)
         </label>
       </form>
 

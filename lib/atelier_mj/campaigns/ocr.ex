@@ -301,14 +301,104 @@ defmodule AtelierMj.Campaigns.Ocr do
         crop(pdf, page, candidate, dir, "map", zone, {w, h}, legend)
 
       true ->
-        case largest_rectangle(content, gw, gh) do
-          {area, {_x, _y, rw, rh} = rect} when area >= gw * gh * 0.05 and rw >= 6 and rh >= 6 ->
-            crop(pdf, page, rect, dir, "art", nil, {w, h})
-
-          _ ->
-            []
-        end
+        content
+        |> art_rects(occupied, gw, gh)
+        |> Enum.with_index(1)
+        |> Enum.flat_map(fn {rect, n} ->
+          crop(pdf, page, rect, dir, "art", nil, {w, h}, %{title: nil, subtitle: nil}, n)
+        end)
     end
+  end
+
+  # Illustrations de la page : chaque bloc de dessin d'un seul tenant, cadré en
+  # entier — et non le plus grand rectangle intérieur, qui rognait les dessins
+  # détourés (Versi). Le cadre est resserré sur les lignes et colonnes bien
+  # remplies : une ombre fine le long du bord de page ne l'étire pas sur le texte.
+  @art_min_share 0.03
+  @art_max 4
+  @art_fill 0.25
+
+  def art_rects(content, occupied, gw, gh) do
+    content
+    |> components()
+    |> Enum.filter(&(length(&1) >= gw * gh * @art_min_share / 3))
+    |> Enum.map(fn cells ->
+      {x, y, rw, rh} = rect = bounding_rect(cells)
+      inside = MapSet.new(cells)
+
+      text =
+        Enum.count(occupied, fn {i, j} = c ->
+          i >= y and i < y + rh and j >= x and j < x + rw and not MapSet.member?(inside, c)
+        end)
+
+      if text > rw * rh * 0.15, do: tight_rect(cells), else: rect
+    end)
+    |> Enum.filter(fn {_, _, rw, rh} -> rw * rh >= gw * gh * @art_min_share end)
+    |> Enum.filter(fn {_, _, rw, rh} -> rw >= 6 and rh >= 6 end)
+    |> Enum.sort_by(fn {_, _, rw, rh} -> -rw * rh end)
+    |> Enum.take(@art_max)
+    |> Enum.sort_by(fn {x, y, _, _} -> {y, x} end)
+  end
+
+  defp bounding_rect(cells) do
+    {is, js} = Enum.unzip(cells)
+    {x, y} = {Enum.min(js), Enum.min(is)}
+    {x, y, Enum.max(js) - x + 1, Enum.max(is) - y + 1}
+  end
+
+  defp tight_rect(cells) do
+    {is, js} = Enum.unzip(cells)
+    {y0, y1} = dense_run(is, Enum.max(js) - Enum.min(js) + 1)
+    inner = Enum.filter(cells, fn {i, _} -> i >= y0 and i <= y1 end)
+    {_, js} = Enum.unzip(inner)
+    {x0, x1} = dense_run(js, y1 - y0 + 1)
+    {x0, y0, x1 - x0 + 1, y1 - y0 + 1}
+  end
+
+  # Plus longue suite de rangs (lignes ou colonnes) où le dessin occupe au moins
+  # @art_fill de la largeur `span`.
+  defp dense_run(coords, span) do
+    counts = Enum.frequencies(coords)
+    {lo, hi} = Enum.min_max(coords)
+
+    {best, _} =
+      Enum.reduce(lo..hi, {{lo, lo, 0}, nil}, fn k, {{_, _, best_len} = best, start} ->
+        if Map.get(counts, k, 0) >= span * @art_fill do
+          start = start || k
+          len = k - start + 1
+          {if(len > best_len, do: {start, k, len}, else: best), start}
+        else
+          {best, nil}
+        end
+      end)
+
+    {a, b, _} = best
+    {a, b}
+  end
+
+  # Composantes connexes (voisinage de 2 cellules : un trait fin ne coupe pas un dessin).
+  defp components(cells) do
+    {comps, _} =
+      Enum.reduce(cells, {[], cells}, fn cell, {comps, left} ->
+        if MapSet.member?(left, cell) do
+          {comp, left} = flood([cell], MapSet.delete(left, cell), [cell])
+          {[comp | comps], left}
+        else
+          {comps, left}
+        end
+      end)
+
+    comps
+  end
+
+  defp flood([], left, acc), do: {acc, left}
+
+  defp flood([{i, j} | queue], left, acc) do
+    near =
+      for di <- -2..2, dj <- -2..2, MapSet.member?(left, {i + di, j + dj}), do: {i + di, j + dj}
+
+    left = Enum.reduce(near, left, &MapSet.delete(&2, &1))
+    flood(near ++ queue, left, near ++ acc)
   end
 
   # --- Légende des plans --------------------------------------------------------------------
@@ -644,9 +734,9 @@ defmodule AtelierMj.Campaigns.Ocr do
   defp pop(stack, _hj, _j, _row, best, start), do: {best, stack, start}
 
   # Découpe en couleur de la zone (en cellules) dans le PDF.
-  defp crop(pdf, page, {x, y, w, h}, dir, role, zone, _ocr_size, legend \\ @no_legend) do
+  defp crop(pdf, page, {x, y, w, h}, dir, role, zone, _ocr_size, legend, n \\ 1) do
     f = @crop_dpi / @grid_dpi * @cell
-    key = "img-#{pad(page)}-001"
+    key = "img-#{pad(page)}-#{pad(n)}"
     base = Path.join(dir, key)
 
     args =

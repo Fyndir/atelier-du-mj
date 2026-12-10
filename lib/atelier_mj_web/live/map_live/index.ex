@@ -10,7 +10,7 @@ defmodule AtelierMjWeb.MapLive.Index do
   def mount(_params, _session, socket) do
     {:ok,
      socket
-     |> assign(page_title: "Mes cartes", maps: Maps.list_maps(socket.assigns.current_user))
+     |> assign(page_title: "Mes maps", maps: Maps.list_maps(socket.assigns.current_user))
      |> allow_upload(:map,
        accept: @accept,
        max_entries: 5,
@@ -62,17 +62,16 @@ defmodule AtelierMjWeb.MapLive.Index do
       {:ok, _} = Maps.delete_map(map)
     end
 
-    {:noreply,
-     socket |> put_flash(:info, "Carte supprimée.") |> assign(maps: Maps.list_maps(user))}
+    {:noreply, socket |> put_flash(:info, "Map supprimée.") |> assign(maps: Maps.list_maps(user))}
   end
 
   @impl true
   def render(assigns) do
     ~H"""
     <.header>
-      Mes cartes
+      Mes maps
       <:subtitle>
-        Importez une carte de donjon, calibrez la grille, puis imprimez-la en tuiles (1 case = 1 pouce par défaut).
+        Importez une map de donjon, calibrez la grille, puis imprimez-la en tuiles (1 case = 1 pouce par défaut).
       </:subtitle>
     </.header>
 
@@ -84,7 +83,7 @@ defmodule AtelierMjWeb.MapLive.Index do
       <label class="check-option">
         <input type="hidden" name="clean" value="false" />
         <input type="checkbox" name="clean" value="true" id="clean-option" />
-        Effacer les textes et numéros de la carte
+        Effacer les textes et numéros de la map
         <small class="muted">
           (titre, numéros de salles… détectés automatiquement, vérifiables avant effacement)
         </small>
@@ -110,7 +109,7 @@ defmodule AtelierMjWeb.MapLive.Index do
       </.button>
     </form>
 
-    <p :if={@maps == []} class="empty">Aucune carte pour l'instant.</p>
+    <p :if={@maps == []} class="empty">Aucune map pour l'instant.</p>
 
     <div class="card-grid" id="maps">
       <article :for={map <- @maps} class="card" id={"map-#{map.id}"}>
@@ -137,7 +136,7 @@ defmodule AtelierMjWeb.MapLive.Index do
             class="btn btn-small btn-danger"
             phx-click="delete"
             phx-value-id={map.id}
-            data-confirm="Supprimer cette carte ?"
+            data-confirm="Supprimer cette map ?"
           >
             Supprimer
           </button>

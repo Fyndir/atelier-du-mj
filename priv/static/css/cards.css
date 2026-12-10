@@ -99,5 +99,6 @@
 .dnd-card-event { --dc-accent: #8a6514; }
 .dnd-card-gm { --dc-accent: #333333; }
 .dnd-card-gm .dc-text { margin: 0 0 0.4mm; padding-bottom: 0.4mm; border-bottom: 0.15mm dotted #999; }
+.dnd-card-gm .dc-gm-map { display: block; width: 100%; max-height: 48%; object-fit: contain; margin: 0 0 1mm; }
 .dc-back-number { margin: 0; font: bold 34pt/1 Georgia, serif; color: var(--dc-accent); }
 .dc-emblem .facet-ink { fill: none; stroke: currentColor; stroke-width: 3; }

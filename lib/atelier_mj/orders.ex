@@ -303,7 +303,10 @@ defmodule AtelierMj.Orders do
       cards:
         length(contents.cards) +
           Enum.sum(Enum.map(contents.events, fn {_, evs} -> length(evs) end)),
-      gm_cards: length(contents.events),
+      gm_cards:
+        Enum.sum(
+          Enum.map(contents.events, fn {d, evs} -> length(CardComponents.gm_cards(d, evs)) end)
+        ),
       tokens: Enum.sum(Enum.map(contents.tokens, & &1.quantity)),
       big_tokens: for(t <- contents.tokens, not one_inch?(t.token), do: t.token.name),
       uncalibrated: contents.uncalibrated,
@@ -785,6 +788,7 @@ defmodule AtelierMj.Orders do
         d != nil,
         evs = Dungeons.list_events(d),
         evs != [],
-        do: CardComponents.gm_card(d, evs)
+        card <- CardComponents.gm_cards(d, evs),
+        do: card
   end
 end

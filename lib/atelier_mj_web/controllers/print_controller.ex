@@ -179,7 +179,7 @@ defmodule AtelierMjWeb.PrintController do
           parts: parts,
           events: events,
           event_cards: CardComponents.event_cards(dungeon, events),
-          gm_card: CardComponents.gm_card(dungeon, events),
+          gm_cards: CardComponents.gm_cards(dungeon, events),
           mini: CardComponents.format("mini"),
           selected_levels: selected_levels,
           format: format,

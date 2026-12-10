@@ -133,7 +133,7 @@
         </p>
       </section>
       <.blank_page :if={@backs} page={@card_page} />
-      <.card_group cards={[@gm_card]} fmt={@mini} backs={@backs} page={@card_page} />
+      <.card_group cards={@gm_cards} fmt={@mini} backs={@backs} page={@card_page} />
       <.card_group cards={@event_cards} fmt={@fmt} backs={@backs} page={@card_page} />
     <% end %>
 
