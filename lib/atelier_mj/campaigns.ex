@@ -355,7 +355,7 @@ defmodule AtelierMj.Campaigns do
         {:ok, level} = Dungeons.rename_level(level, String.slice(info["name"], 0, 120))
         st = put_map(st, level, info, d)
 
-        # Une carte d'événement par lieu numéroté du plan (marqueur 1 → « O1. … »).
+        # Une carte de point d'intérêt par lieu numéroté du plan (marqueur 1 → « O1. … »).
         for ev <- info["events"] || [] do
           Dungeons.add_event(dungeon, %{
             "title" => String.slice("#{ev["code"]}. #{ev["name"]}", 0, 120),

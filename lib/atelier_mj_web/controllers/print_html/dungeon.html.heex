@@ -140,9 +140,9 @@
         style={"width: #{css_in(elem(@card_page, 0))}; height: #{css_in(elem(@card_page, 1))}; page: #{page_name(@card_page)};"}
       >
         <p class="cover-dungeon">{@dungeon.name}</p>
-        <h1 class="cover-level">Événements</h1>
+        <h1 class="cover-level">Points d'intérêt</h1>
         <p>
-          Aide du MJ (une feuille par map, au papier de la map) puis {length(@events)} carte(s) événement numérotée(s).
+          Aide du MJ (une feuille par map, au papier de la map) puis {length(@events)} carte(s) point d'intérêt numérotée(s).
         </p>
       </section>
       <.blank_page :if={@backs} page={@card_page} />

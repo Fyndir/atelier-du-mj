@@ -13,7 +13,7 @@ defmodule AtelierMj.Orders do
      - les **plans** à l'échelle, **chacun sur une seule pièce** : le plus petit
        plateau ou tapis où il tient (8×8, 10×10, 9×18, 20×20 po) ; au-delà, il
        est découpé en plateaux de 10×10 po ;
-     - les **cartes** (PNJ, monstres, objets, événements) dans un deck au format
+     - les **cartes** (PNJ, monstres, objets, points d'intérêt) dans un deck au format
        choisi, la carte d'aide du MJ dans un deck mini ;
      - les **jetons** de 1 po en jetons prédécoupés, en quantité ;
      - la **boîte** avec la couverture du livre (ou un dessus générique) ;
@@ -129,7 +129,7 @@ defmodule AtelierMj.Orders do
 
   @doc """
   Ce que contient la boîte : plans, jetons (quantités cumulées), cartes,
-  événements par donjon et couverture.
+  points d'intérêt par donjon et couverture.
   """
   def contents(user, "dungeon", id) do
     case Dungeons.get_dungeon(user, id) do
@@ -771,7 +771,7 @@ defmodule AtelierMj.Orders do
     end
   end
 
-  @doc "Cartes d'événements et cartes du MJ des donjons donnés (pour l'export)."
+  @doc "Cartes de points d'intérêt et cartes du MJ des donjons donnés (pour l'export)."
   def event_cards(user, dungeon_ids, :events) do
     for id <- dungeon_ids,
         d = Dungeons.get_dungeon(user, id),

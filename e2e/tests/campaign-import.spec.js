@@ -5,7 +5,7 @@ const { login, createUser, shot, waitForLiveView } = require("./helpers");
 
 const PDF = path.join(__dirname, "..", "..", "test", "fixtures", "campagne-test.pdf");
 
-test("import d'un livre PDF → sélection → campagne → événements → impression", async ({ page, browser, context }) => {
+test("import d'un livre PDF → sélection → campagne → points d'intérêt → impression", async ({ page, browser, context }) => {
   test.setTimeout(180_000);
   const user = await createUser(browser);
   await login(page, user.email, user.password);
@@ -47,7 +47,7 @@ test("import d'un livre PDF → sélection → campagne → événements → imp
   await expect(page.locator("#level-tokens")).toContainText("Tisserande spectrale");
   await expect(page.locator("#level-items")).toContainText("Fuseau d'argent");
 
-  // Les lieux numérotés du plan (C1, C2, C3) sont déjà des cartes d'événement ;
+  // Les lieux numérotés du plan (C1, C2, C3) sont déjà des cartes de point d'intérêt ;
   // on en ajoute deux.
   const rows = page.locator(".event-row");
   await expect(rows).toHaveCount(3);
@@ -71,11 +71,11 @@ test("import d'un livre PDF → sélection → campagne → événements → imp
   await print.waitForLoadState();
   await expect(print.locator("body[data-cards-ready=true]")).toBeAttached({ timeout: 30_000 });
   // Aide du MJ : une feuille par map, au papier de la map (A4), avec la map
-  // entière et ses lieux ; puis 5 cartes événement, numéro et map au dos.
+  // entière et ses lieux ; puis 5 cartes point d'intérêt, numéro et map au dos.
   const gm = print.locator("[data-gm-sheet]").first();
   await expect(gm.locator(".gm-map")).toBeAttached();
   await expect(gm).toContainText("C3. Salle des métiers");
-  // Les événements ajoutés à la main, sans niveau, ont leur propre feuille (la dernière).
+  // Les points d'intérêt ajoutés à la main, sans niveau, ont leur propre feuille (la dernière).
   await expect(print.locator("[data-gm-sheet]").last()).toContainText("Les métiers s'animent");
   const a4 = [210, 297].map((mm) => (mm * 96) / 25.4);
   const sheet = await gm.boundingBox();
@@ -87,7 +87,7 @@ test("import d'un livre PDF → sélection → campagne → événements → imp
     .locator('.card-sheet-back [data-back-kind="event"] .dc-back-map')
     .evaluateAll((els) => els.map((e) => e.textContent.trim()));
   expect(mapNames.length).toBeGreaterThan(0);
-  // Un texte long peut tenir sur plusieurs cartes : elles gardent le numéro de l'événement.
+  // Un texte long peut tenir sur plusieurs cartes : elles gardent le numéro du point d'intérêt.
   const events = print.locator(".card-sheet-front .dnd-card-event");
   await expect(events.first()).toContainText("1. C1. Entrée");
   await expect(events.last()).toContainText("5. Chant des tisserandes");

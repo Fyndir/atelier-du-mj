@@ -129,7 +129,7 @@ defmodule AtelierMjWeb.DungeonsLiveTest do
     assert conn |> get(~p"/print/dungeons/#{d.id}") |> response(404)
   end
 
-  test "événements : édition et impression (carte MJ + cartes numérotées)", %{
+  test "points d'intérêt : édition et impression (carte MJ + cartes numérotées)", %{
     conn: conn,
     user: user
   } do
@@ -153,7 +153,7 @@ defmodule AtelierMjWeb.DungeonsLiveTest do
 
     html = conn |> get(~p"/print/dungeons/#{d.id}") |> html_response(200)
     assert html =~ "data-events-cover"
-    # Aide du MJ sur sa propre feuille, cartes événement au format A6 par défaut.
+    # Aide du MJ sur sa propre feuille, cartes point d'intérêt au format A6 par défaut.
     assert html =~ "data-gm-sheet"
     assert html =~ ~s(data-width="105")
     assert html =~ "1. Éboulement — En entrant en C2"
@@ -164,7 +164,7 @@ defmodule AtelierMjWeb.DungeonsLiveTest do
     refute html =~ "data-events-cover"
   end
 
-  test "carte MJ : événements sans déclencheur, étage avec ou sans map", %{
+  test "carte MJ : points d'intérêt sans déclencheur, étage avec ou sans map", %{
     conn: conn,
     user: user
   } do
@@ -184,7 +184,7 @@ defmodule AtelierMjWeb.DungeonsLiveTest do
     # Une feuille d'aide du MJ par niveau avec map, plus une pour les autres.
     assert length(Regex.scan(~r/data-gm-sheet=/, html)) == 2
     assert html =~ ~s(class="gm-map")
-    # Au dos de la carte d'un événement du niveau : le nom de sa map.
+    # Au dos de la carte d'un point d'intérêt du niveau : le nom de sa map.
     assert html =~ ~r/class="dc-back-map">\s*#{level.name}\s*</
   end
 end

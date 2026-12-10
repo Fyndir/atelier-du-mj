@@ -13,7 +13,7 @@ defmodule AtelierMj.AnalyzerEventsTest do
   end
 
   # Introduction (« LE TEMPLE ») puis « POINTS D'INTÉRÊT » : un seul donjon ;
-  # chaque lieu numéroté devient une carte d'événement.
+  # chaque lieu numéroté devient une carte de point d'intérêt.
   @temple [
     {1, 25, "LE TEMPLE DE VORN"},
     {1, 10, "Depuis deux semaines, Versi (cf. appendices) est piégée."},
@@ -54,7 +54,7 @@ defmodule AtelierMj.AnalyzerEventsTest do
     %{analysis: analysis, dungeon: dungeon}
   end
 
-  test "une carte d'événement par lieu, avec son texte en paragraphes", %{dungeon: d} do
+  test "une carte de point d'intérêt par lieu, avec son texte en paragraphes", %{dungeon: d} do
     events = Enum.flat_map(d["levels"], & &1["events"])
 
     assert Enum.map(events, &{&1["marker"], &1["code"], &1["name"]}) == [

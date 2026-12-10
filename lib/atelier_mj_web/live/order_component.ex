@@ -116,7 +116,7 @@ defmodule AtelierMjWeb.OrderComponent do
           <li :for={b <- @summary.boards}>{b}</li>
           <li :if={@summary.boards == []}>Aucun plan calibré.</li>
           <li :for={u <- @summary.uncalibrated} class="muted">{u} : plan non calibré, ignoré</li>
-          <li>{@summary.cards} carte(s) (PNJ, monstres, objets, événements)</li>
+          <li>{@summary.cards} carte(s) (PNJ, monstres, objets, points d'intérêt)</li>
           <li :if={@summary.gm_cards > 0}>{@summary.gm_cards} carte(s) d'aide du MJ (mini)</li>
           <li>{@summary.tokens} jeton(s) prédécoupé(s) de 1 po</li>
           <li :if={@summary.big_tokens != []} class="muted">

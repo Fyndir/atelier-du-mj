@@ -6,7 +6,7 @@ Application web pour préparer du matériel de jeu de rôle imprimable :
   (donjons, plans, PNJ, monstres, objets et illustrations repérés automatiquement ;
   monstres manquants cherchés sur AideDD).
 - **Donjons** : étages réunissant carte, jetons, PNJ / monstres et objets magiques,
-  plus des **cartes événement** numérotées ; imprimés d'un coup.
+  plus des **cartes point d'intérêt** numérotées ; imprimés d'un coup.
 - **Cartes de donjon → tuiles** : importez une carte, l'application repère sa grille
   (ou vous laisse placer la case étalon), puis la découpe en tuiles au format papier
   de votre choix, avec **1 case = 1 pouce** par défaut.
@@ -94,7 +94,7 @@ d'achat) ou, à défaut, un dessus générique au nom de la campagne :
   choisit, dans le catalogue de TGC, le plus petit plateau ou tapis rectangulaire où
   le plan tient entier (tourné si besoin). Un plan trop grand pour toute pièce est
   découpé en plateaux de 10 × 10 po (avertissement) ;
-- **cartes** (PNJ, monstres, objets, événements) dans un deck poker, tarot ou mini,
+- **cartes** (PNJ, monstres, objets, points d'intérêt) dans un deck poker, tarot ou mini,
   la **carte d'aide du MJ** dans un deck mini, avec leurs dos et fond perdu ;
 - **jetons de 1 po** prédécoupés, en quantité (cumulée sur les étages) ;
 - **feutres effaçables** (pièces du catalogue TGC), en option.
@@ -116,12 +116,12 @@ exemplaire à usage personnel.
 
 ![Commande de la boîte](docs/screenshots/22-commande-boite.png)
 
-### Événements
+### Points d'intérêt
 
-Dans chaque donjon, des **événements numérotés** (titre, déclencheur pour le MJ,
+Dans chaque donjon, des **points d'intérêt numérotés** (titre, déclencheur pour le MJ,
 étage, texte de la carte). À l'impression du donjon : une **petite carte MJ**
 (44 × 63 mm) qui récapitule numéros, titres et déclencheurs, puis une **carte
-événement** par numéro (format choisi), avec son numéro au dos.
+point d'intérêt** par numéro (format choisi), avec son numéro au dos.
 
 ### Donjons
 
@@ -437,7 +437,7 @@ lib/
     accounts.ex            comptes, administrateur initial
     maps.ex                cartes (import, calibrage, plan de découpe)
     tokens.ex              jetons et planches
-    dungeons.ex            donjons, étages, événements (références vers cartes, planches, fiches)
+    dungeons.ex            donjons, étages, points d'intérêt (références vers cartes, planches, fiches)
     campaigns.ex           campagnes ; import PDF (campaigns/pdf_extractor.ex : Poppler,
                            campaigns/analyzer.ex : repérage des donjons et fiches)
     cards.ex               cartes D&D ; cards/parser.ex (bloc de stats → champs),
