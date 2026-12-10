@@ -161,11 +161,22 @@ defmodule AtelierMj.AnalyzerStatblocksTest do
     {10, "Tricéphale. Le cerbère est avantagé lors des tests."},
     {12, "ACTIONS"},
     {10, "Morsure. Attaque d'arme au corps à corps : +12 pour toucher."},
+    {12, "ACTIONS LÉGENDAIRES"},
+    {10, "Attaque. Le cerbère effectue une attaque."},
+    {10, "Aboiement. Le cerbère aboie. Chaque autre créature située"},
+    {10, "à 18 m ou moins de lui est assourdie."},
+    {10, "+ Du feu jaillit en une sphère de 4,5 m de rayon."},
     {14, "VARIANTE : JEUNE CERBÈRE"},
     {10, "Les cerbères qui n'ont pas atteint l'âge adulte sont désignés"},
     {10, "sous le terme de jeunes cerbères. Leur ID est de 5 (1 800"},
-    {10, "PX). De Grande taille, ils disposent de"},
-    {10, "126 (12d10 + 60) points de vie."}
+    {10, "PX) et ils ne peuvent utiliser ni l'action d'aboiement ni les"},
+    {10, "actions d'antre. De Grande taille, ils disposent de"},
+    {10, "126 (12d10 + 60) points de vie."},
+    {14, "VARIANTE : CERBÈRE HURLEUSE"},
+    {10, "Les cerbères hurleuses ont les mêmes statistiques, avec les"},
+    {10, "ajouts suivants :"},
+    {10, "Hurlement. Au prix d'une action bonus, la cerbère hurle."},
+    {10, "Flair. La cerbère sent les invisibles."}
   ]
 
   test "fiche aux libellés singuliers complète, et sa variante en fiche à part" do
@@ -178,7 +189,7 @@ defmodule AtelierMj.AnalyzerStatblocksTest do
 
     a = Analyzer.analyze(lines, [])
     sbs = Map.new(a["statblocks"], &{&1["name"], &1})
-    assert Map.keys(sbs) |> Enum.sort() == ["Cerbère", "Jeune cerbère"]
+    assert Map.keys(sbs) |> Enum.sort() == ["Cerbère", "Cerbère hurleuse", "Jeune cerbère"]
 
     data = Parser.parse(sbs["Cerbère"]["text"], "monster").data
     assert data["cr"] =~ "12"
@@ -197,6 +208,16 @@ defmodule AtelierMj.AnalyzerStatblocksTest do
     young_sections = Map.new(young["sections"], &{&1["title"], &1["text"]})
     assert young_sections["Traits"] =~ "Variante. Les cerbères"
     assert young_sections["Actions"] =~ "Morsure"
+    assert young_sections["Actions légendaires"] =~ "Attaque."
+    refute young_sections["Actions légendaires"] =~ "Aboiement"
+    refute young_sections["Actions légendaires"] =~ "Du feu"
+    refute sbs["Cerbère"]["text"] =~ "VARIANTE"
+
+    howler = Parser.parse(sbs["Cerbère hurleuse"]["text"], "monster").data
+    howler_sections = Map.new(howler["sections"], &{&1["title"], &1["text"]})
+    assert howler_sections["Traits"] =~ "Flair."
+    assert howler_sections["Actions bonus"] =~ "Hurlement."
+    assert howler_sections["Actions légendaires"] =~ "Aboiement"
   end
 
   test "pluriel en -aux ramené au singulier" do

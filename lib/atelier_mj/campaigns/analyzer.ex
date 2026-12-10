@@ -1447,8 +1447,19 @@ defmodule AtelierMj.Campaigns.Analyzer do
           sb = book_variant(statblocks, words),
           do: {words, %{name: sb["name"], statblock: sb["id"]}}
 
-    Map.new(aidedd ++ aliases ++ variants ++ book)
+    # Fiche au féminin (« Sorcière lestrygonne ») citée au masculin (« sorcière
+    # lestrygon »).
+    book_masculine =
+      for {words, entry} <- book,
+          masc = Enum.map(words, &masculine_word/1),
+          masc != words,
+          do: {masc, entry}
+
+    Map.new(aidedd ++ aliases ++ variants ++ book_masculine ++ book)
   end
+
+  defp masculine_word(w),
+    do: w |> String.replace(~r/enne$/, "en") |> String.replace(~r/onne$/, "on")
 
   # Seuls les âges font une variante : « Chef gobelin » n'est pas « un gobelin ».
   @ages ~w(jeune ancien ancienne adulte vieux vieil vieille)
@@ -1515,6 +1526,10 @@ defmodule AtelierMj.Campaigns.Analyzer do
   # avec la taille, les points de vie et la dangerosité de l'encadré, et son
   # texte en trait.
 
+  # Début d'une capacité (« Morsure. », « Incantation innée. ») et titre de
+  # section (« ACTIONS LÉGENDAIRES »).
+  @entry_start ~r/^\p{Lu}[\p{L}'’ -]{1,40}(?:\s\([^)]*\))?\.\s/u
+  @heading ~r/^[\p{Lu}'’ ]{4,}$/u
   @variant ~r/^VARIANTE\s*:\s*(.+?)\s*$/u
   @variant_cr ~r/\b(?:FP|ID|facteur de puissance|dangerosité)\s+(?:est\s+)?de\s+(\d+(?:\/\d+)?)\s*\(([\d\s ]+?)\s*PX\)/iu
   @variant_size ~r/\bde\s+(très\s+petite|petite|moyenne|très\s+grande|grande|gigantesque)\s+taille\b/iu
@@ -1530,12 +1545,12 @@ defmodule AtelierMj.Campaigns.Analyzer do
         do: {l, i, name}
       )
       |> Enum.map_reduce(length(statblocks), fn {l, i, name}, k ->
-        wanted = normalize_name(name)
+        wanted = String.split(normalize_name(name))
 
         base =
           Enum.find(statblocks, fn sb ->
             sb["page"] in [l.page, l.page - 1] and
-              String.contains?(" #{wanted} ", " #{normalize_name(sb["name"])} ")
+              variant_of?(wanted, String.split(normalize_name(sb["name"])))
           end)
 
         case base do
@@ -1544,21 +1559,44 @@ defmodule AtelierMj.Campaigns.Analyzer do
         end
       end)
 
+    # Le bloc du monstre de base s'arrête à l'encadré de la variante.
+    statblocks = Enum.map(statblocks, &cut_at_variant/1)
     statblocks ++ Enum.reject(variants, &is_nil/1)
+  end
+
+  defp cut_at_variant(sb) do
+    lines = String.split(sb["text"], "\n")
+
+    case Enum.find_index(lines, &(&1 =~ @variant)) do
+      nil -> sb
+      i -> %{sb | "text" => lines |> Enum.take(i) |> Enum.join("\n")}
+    end
+  end
+
+  # Chaque mot du monstre de base se retrouve dans le nom de la variante, au
+  # besoin au féminin (« Lestrygon » → « Sorcière lestrygonne »).
+  defp variant_of?(wanted, base) do
+    base != [] and
+      Enum.all?(base, fn bw ->
+        Enum.any?(wanted, fn w ->
+          w == bw or (String.starts_with?(w, bw) and String.length(w) - String.length(bw) <= 3)
+        end)
+      end)
   end
 
   # Texte de l'encadré : les lignes de sa colonne jusqu'au titre suivant.
   defp variant_body(arr, levels, i) do
     head = elem(arr, i)
 
-    (i + 1)..min(i + 15, tuple_size(arr) - 1)//1
+    (i + 1)..min(i + 30, tuple_size(arr) - 1)//1
     |> Enum.take_while(fn j ->
       l = elem(arr, j)
-      levels[j] not in [1, 2, 3] and l.page == head.page and abs(l.x - head.x) < 80
+
+      not (levels[j] in [1, 2, 3] and l.text =~ @heading) and l.page == head.page and
+        abs(l.x - head.x) < 80
     end)
     |> Enum.map(&elem(arr, &1).text)
     |> join_block()
-    |> String.replace("\n", " ")
   end
 
   # Taille de la ligne de description (« Créature monstrueuse de Très Grande
@@ -1574,24 +1612,31 @@ defmodule AtelierMj.Campaigns.Analyzer do
     end
   end
 
+  @no_use ~r/ne\s+peu(?:t|vent)\s+(?:pas\s+)?utiliser\s+(?:ni\s+)?(.+?)(?:\.|\s+et\s+(?:il|elle)s?\s)/iu
+
   defp variant(base, name, body, index, page, k) do
+    base = cut_at_variant(base)
     name = pretty(name)
+    flat = String.replace(body, "\n", " ")
+
+    # « avec les ajouts suivants : Incantation innée. … Provoquer la rage. … »
+    {intro, additions} = variant_additions(body)
 
     text =
       base["text"]
       |> String.split("\n")
       |> List.replace_at(0, String.upcase(name))
-      |> List.update_at(1, &variant_size(&1, body))
+      |> List.update_at(1, &variant_size(&1, flat))
       |> Enum.map(fn line ->
         cond do
           line =~ ~r/^Points de vie/iu ->
-            case Regex.run(@variant_hp, body) do
+            case Regex.run(@variant_hp, flat) do
               [_, hp, dice] -> "Points de vie #{hp} (#{dice})"
               nil -> line
             end
 
           line =~ ~r/^Dangerosité/iu ->
-            case Regex.run(@variant_cr, body) do
+            case Regex.run(@variant_cr, flat) do
               [_, cr, px] -> "Dangerosité #{cr} (#{String.trim(px)} PX)"
               nil -> line
             end
@@ -1600,10 +1645,19 @@ defmodule AtelierMj.Campaigns.Analyzer do
             line
         end
       end)
+      |> remove_forbidden(flat)
 
-    # L'encadré devient un trait, avant les actions.
-    {traits, actions} = Enum.split_while(text, &(not (&1 =~ ~r/^ACTIONS\b/u)))
-    text = Enum.join(traits ++ ["Variante. #{body}" | actions], "\n")
+    # L'encadré devient un trait, avant les actions ; ses ajouts rejoignent
+    # les traits, les actions ou les actions bonus.
+    {traits, rest} = Enum.split_while(text, &(not (&1 =~ ~r/^ACTIONS\b/u)))
+    by_kind = Enum.group_by(additions, &elem(&1, 0), &elem(&1, 1))
+
+    text =
+      (traits ++ ["Variante. #{intro}" | by_kind[:trait] || []] ++ rest)
+      |> add_to_section("ACTIONS", by_kind[:action] || [])
+      |> add_to_section("ACTIONS BONUS", by_kind[:bonus] || [])
+      |> add_to_section("RÉACTIONS", by_kind[:reaction] || [])
+      |> Enum.join("\n")
 
     base
     |> Map.merge(%{
@@ -1614,6 +1668,111 @@ defmodule AtelierMj.Campaigns.Analyzer do
       "text" => text,
       "variant_of" => base["id"]
     })
+  end
+
+  defp variant_additions(body) do
+    flat = String.replace(body, "\n", " ")
+
+    if flat =~ ~r/ajouts?\s+suivants?/iu do
+      {intro, entries} =
+        body
+        |> String.split("\n")
+        |> Enum.chunk_while(
+          [],
+          fn line, acc ->
+            if line =~ @entry_start and acc != [],
+              do: {:cont, Enum.reverse(acc), [line]},
+              else: {:cont, [line | acc]}
+          end,
+          fn acc -> {:cont, Enum.reverse(acc), []} end
+        )
+        |> Enum.split_while(fn [first | _] -> not (first =~ @entry_start) end)
+
+      additions =
+        for chunk <- entries do
+          entry = Enum.join(chunk, " ")
+
+          kind =
+            cond do
+              entry =~ ~r/action bonus/iu -> :bonus
+              entry =~ ~r/^[^.]+\.\s*(?:Au prix d.une réaction|En réaction)/iu -> :reaction
+              entry =~ ~r/^[^.]+\.\s*(?:Attaque|Corps à corps|À distance)/iu -> :action
+              true -> :trait
+            end
+
+          {kind, entry}
+        end
+
+      intro = intro |> List.flatten() |> Enum.join(" ") |> String.replace(~r/\s*:\s*$/u, ".")
+      {intro, additions}
+    else
+      {flat, []}
+    end
+  end
+
+  # « Ils ne peuvent utiliser ni l'action d'aboiement ni les actions d'antre » :
+  # la capacité (et ce qui la suit jusqu'à la suivante) et la section retirées.
+  defp remove_forbidden(lines, flat) do
+    forbidden =
+      for [_, list] <- Regex.scan(@no_use, flat),
+          part <- String.split(list, ~r/\s+(?:ni|ou)\s+/u),
+          [_, word] <- [Regex.run(~r/(\p{L}+)\s*$/u, part)],
+          do: normalize_name(word)
+
+    Enum.reduce(forbidden, lines, fn word, lines ->
+      if word in ["antre", "repaire"],
+        do: drop_block(lines, &(&1 =~ ~r/^ACTIONS\s+(?:D.ANTRE|DE\s+REPAIRE)/u), @heading),
+        else:
+          drop_block(
+            lines,
+            &(&1 =~ @entry_start and String.starts_with?(normalize_name(&1), word)),
+            @entry_start
+          )
+    end)
+  end
+
+  # Retire la ligne qui répond à `start?` et les suivantes, jusqu'au prochain
+  # titre ou début de capacité.
+  defp drop_block(lines, start?, _stop) do
+    case Enum.find_index(lines, start?) do
+      nil ->
+        lines
+
+      i ->
+        {before, [_ | after_]} = Enum.split(lines, i)
+        rest = Enum.drop_while(after_, &(not (&1 =~ @entry_start or &1 =~ @heading)))
+        before ++ rest
+    end
+  end
+
+  # Ajoute des capacités à la fin d'une section, créée après ACTIONS au besoin.
+  defp add_to_section(lines, _title, []), do: lines
+
+  defp add_to_section(lines, title, entries) do
+    case Enum.find_index(lines, &(&1 == title)) do
+      nil ->
+        # Nouvelle section : après la section ACTIONS (avant la suivante).
+        at =
+          case Enum.find_index(lines, &(&1 == "ACTIONS")) do
+            nil -> length(lines)
+            a -> next_heading(lines, a)
+          end
+
+        List.insert_at(lines, at, [title | entries]) |> List.flatten()
+
+      i ->
+        List.insert_at(lines, next_heading(lines, i), entries) |> List.flatten()
+    end
+  end
+
+  defp next_heading(lines, i) do
+    lines
+    |> Enum.drop(i + 1)
+    |> Enum.find_index(&(&1 =~ @heading))
+    |> case do
+      nil -> length(lines)
+      j -> i + 1 + j
+    end
   end
 
   # --- Annexes du livre -----------------------------------------------------------------------
@@ -1797,7 +1956,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
   defp book_entry(name, by_name) do
     known = Map.get(by_name, :known, %{})
     words = String.split(normalize_name(name))
-    masculine = Enum.map(words, &String.replace(&1, ~r/enne$/, "en"))
+    masculine = Enum.map(words, &masculine_word/1)
     bare = strip_race(masculine)
 
     book = fn w ->
