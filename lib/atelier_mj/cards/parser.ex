@@ -382,27 +382,53 @@ defmodule AtelierMj.Cards.Parser do
     end
   end
 
-  # Ligne d'en-tête « FOR DEX CON INT SAG CHA » suivie des six valeurs, ou
-  # tableau coupé en deux (« FOR DEX CON INT », valeurs, « SAG CHA », valeurs).
-  defp ability_table([head, values | rest]) do
-    abbrs = head |> String.split() |> Enum.map(&String.upcase/1)
-    header? = length(abbrs) >= 2 and Enum.all?(abbrs, &(&1 in @abbrs))
-    scores = Regex.scan(~r/(\d{1,2})\s*\(\s*([+\-−–]?\s*\d+)\s*\)/u, values)
+  # Tableau des caractéristiques : en-têtes (« FOR DEX CON INT SAG CHA ») et
+  # valeurs (« 18(+4) 12(+1) … »), sur une ligne chacun ou éclatés par l'OCR
+  # en plusieurs lignes (« FOR DEX », « CON INT SAG », « 8(-1) 14(+2) »…).
+  # Les en-têtes et les valeurs du bloc sont repris dans l'ordre et associés
+  # s'ils sont aussi nombreux ; le modificateur est recalculé d'après la valeur
+  # (« S(-3) », 5 mal lu).
+  @value_cell ~r/([\dSOlI]{1,2})\s*\(\s*[+\-−–]?\s*[\dSOlI]+\s*\)/u
+  @values_line ~r/^(?:\s*[\dSOlI]{1,2}\s*\(\s*[+\-−–]?\s*[\dSOlI]+\s*\)\s*)+$/u
 
-    if header? and length(scores) == length(abbrs) do
-      line =
-        Enum.zip(abbrs, scores)
-        |> Enum.map_join(" ", fn {abbr, [_, score, mod]} ->
-          "#{abbr} #{score} (#{String.replace(mod, ~r/\s+/u, "") |> String.replace("–", "−")})"
-        end)
+  defp ability_table(lines), do: ability_table(lines, [])
 
-      [line | ability_table(rest)]
+  defp ability_table([], acc), do: Enum.reverse(acc)
+
+  defp ability_table([line | rest] = all, acc) do
+    with true <- header_line?(line),
+         {block, after_block} = Enum.split_while(all, &(header_line?(&1) or &1 =~ @values_line)),
+         headers = block |> Enum.filter(&header_line?/1) |> Enum.flat_map(&abbrs_of/1),
+         scores =
+           block
+           |> Enum.filter(&(&1 =~ @values_line))
+           |> Enum.flat_map(&Regex.scan(@value_cell, &1, capture: :all_but_first))
+           |> Enum.map(fn [s] -> ocr_digits(s) end),
+         true <- scores != [] and length(headers) == length(scores),
+         true <- Enum.uniq(headers) == headers do
+      merged =
+        Enum.zip(headers, scores)
+        |> Enum.map_join(" ", fn {abbr, score} -> "#{abbr} #{score} (#{modifier(score)})" end)
+
+      ability_table(after_block, [merged | acc])
     else
-      [head | ability_table([values | rest])]
+      _ -> ability_table(rest, [line | acc])
     end
   end
 
-  defp ability_table(lines), do: lines
+  defp header_line?(line) do
+    tokens = abbrs_of(line)
+    tokens != [] and Enum.all?(tokens, &(&1 in @abbrs))
+  end
+
+  defp abbrs_of(line), do: line |> String.split() |> Enum.map(&String.upcase/1)
+
+  defp ocr_digits(s) do
+    s
+    |> String.replace(["S", "s"], "5")
+    |> String.replace(["O", "o"], "0")
+    |> String.replace(["l", "I"], "1")
+  end
 
   # --- Outils ----------------------------------------------------------------------
 

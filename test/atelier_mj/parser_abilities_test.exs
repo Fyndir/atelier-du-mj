@@ -78,4 +78,27 @@ defmodule AtelierMj.ParserAbilitiesTest do
              {"cha", "27", "+15"}
            ]
   end
+
+  test "tableau éclaté par l'OCR en plusieurs lignes, chiffre mal lu" do
+    text = """
+    NAÏADE
+    Fée de taille M, chaotique bonne
+    Classe d'armure 15
+    Points de vie 60 (11d8 + 11)
+    Vitesse 9 m
+    FOR DEX
+    CON INT SAG
+    8(-1) 14(+2)
+    S(-3) 12(+1) 14(+2)
+    Dangerosité 4 (1 100 PX)
+    """
+
+    assert scores(text) |> Enum.take(5) == [
+             {"for", "8", "−1"},
+             {"dex", "14", "+2"},
+             {"con", "5", "−3"},
+             {"int", "12", "+1"},
+             {"sag", "14", "+2"}
+           ]
+  end
 end
