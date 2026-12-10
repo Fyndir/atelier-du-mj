@@ -4,7 +4,7 @@ defmodule AtelierMj.Tokens do
   require Logger
 
   alias AtelierMj.{Repo, Storage}
-  alias AtelierMj.Tokens.{Sheet, Token}
+  alias AtelierMj.Tokens.{Framing, Sheet, Token}
   alias AtelierMj.Printing.SheetLayout
 
   # --- Jetons -----------------------------------------------------------------
@@ -66,6 +66,13 @@ defmodule AtelierMj.Tokens do
 
         size = size_from_meta(get_in(card.data, ["meta"]) || "")
 
+        # Cadrage sur le visage ou la créature (image de la fiche seulement).
+        crop =
+          with true <- type != "image/svg+xml",
+               {:ok, abs} <- Storage.absolute_path(rel),
+               do: Framing.crop(abs),
+               else: (_ -> nil)
+
         attrs = %{
           "name" => String.slice(card.name, 0, 120),
           "image_path" => rel,
@@ -73,7 +80,8 @@ defmodule AtelierMj.Tokens do
           "width_in" => size,
           "height_in" => size,
           "shape" => "circle",
-          "card_id" => card.id
+          "card_id" => card.id,
+          "crop" => crop
         }
 
         with {:ok, token} <-

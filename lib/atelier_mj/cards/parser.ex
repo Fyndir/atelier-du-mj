@@ -280,6 +280,11 @@ defmodule AtelierMj.Cards.Parser do
     # Zéro lu « O » par l'OCR : « Vitesse O m ».
     |> String.replace(~r/^Vitesse O\s*m\b/u, "Vitesse 0 m")
     |> String.replace(~r/^Dangerosité\s*:?\s*/iu, "FP ")
+    # Singulier des traductions (« Compétence Perception +10 », « Langue commun »).
+    |> String.replace(~r/^Compétence\b/u, "Compétences")
+    |> String.replace(~r/^Langue\b/u, "Langues")
+    |> String.replace(~r/^Jet de sauvegarde\b/u, "Jets de sauvegarde")
+    |> String.replace(~r/^Sauvegardes\b/u, "Jets de sauvegarde")
     # « Résistances (dégâts) acide… » (2014, certaines traductions).
     |> String.replace(
       ~r/^(Résistances?|Vulnérabilités?|Immunités?) \(dégâts\)\s*/iu,
@@ -293,7 +298,7 @@ defmodule AtelierMj.Cards.Parser do
 
   # Valeur sur deux lignes (« Résistances … contondants, » puis « perforants et
   # tranchants… ») : la suite, qui commence par une minuscule, rejoint sa ligne.
-  @wrapping ~r/^(Résistances?|Immunités?|Vulnérabilités?|Sens|Langues|Compétences|Jets de sauvegarde|Vitesse)\b/iu
+  @wrapping ~r/^(Résistances?|Immunités?|Vulnérabilités?|Sens|Langues?|Compétences?|Jets? de sauvegarde|Vitesse)\b/iu
 
   defp join_wrapped_stats(lines) do
     lines

@@ -24,6 +24,7 @@ defmodule AtelierMj.Maps.DungeonMap do
     field :original_content_type, :string
     # Tuiles décochées au calibrage : pas imprimées par défaut.
     field :excluded_tiles, {:array, :string}, default: []
+    field :gridless, :boolean, default: false
 
     belongs_to :user, AtelierMj.Accounts.User
 
@@ -46,6 +47,11 @@ defmodule AtelierMj.Maps.DungeonMap do
     |> validate_number(:cell_h_px, greater_than_or_equal_to: 4, message: "trop petite (≥ 4 px)")
     |> validate_inclusion(:calibration_source, ["auto", "manual"])
     |> reset_excluded_tiles([:cell_w_px, :cell_h_px, :offset_x, :offset_y])
+  end
+
+  @doc "Map sans grille : pas de calibrage, impression de l'image entière."
+  def gridless_changeset(map, gridless) do
+    map |> change(gridless: gridless) |> reset_excluded_tiles([:gridless])
   end
 
   @doc "Tuiles à ne pas imprimer (libellés du découpage actuel)."
@@ -87,5 +93,10 @@ defmodule AtelierMj.Maps.DungeonMap do
 
   def cleaned?(%__MODULE__{original_image_path: path}), do: is_binary(path)
 
+  def calibrated?(%__MODULE__{gridless: true}), do: false
   def calibrated?(%__MODULE__{cell_w_px: w, cell_h_px: h}), do: is_number(w) and is_number(h)
+
+  @doc "Prête à imprimer : calibrée, ou sans grille."
+  def printable?(%__MODULE__{gridless: true}), do: true
+  def printable?(map), do: calibrated?(map)
 end

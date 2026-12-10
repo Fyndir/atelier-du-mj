@@ -30,7 +30,7 @@ defmodule AtelierMjWeb.MapLive.Show do
            map: map,
            proposal: nil,
            mode: :view,
-           detect: if(calibrated, do: :skipped, else: :pending),
+           detect: if(calibrated or map.gridless, do: :skipped, else: :pending),
            span: 1,
            square: true,
            zones: [],
@@ -96,6 +96,23 @@ defmodule AtelierMjWeb.MapLive.Show do
   def handle_event("detect", _params, socket) do
     {:noreply,
      socket |> assign(detect: :pending, mode: :view, proposal: nil) |> push_event("detect", %{})}
+  end
+
+  # --- Map sans grille ---------------------------------------------------------
+
+  def handle_event("gridless", params, socket) do
+    gridless = params["gridless"] == "true"
+
+    case Maps.set_gridless(socket.assigns.map, gridless) do
+      {:ok, map} ->
+        {:noreply,
+         socket
+         |> assign(map: map, mode: :view, proposal: nil, detect: :skipped)
+         |> assign_plan()}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "Impossible de modifier la map.")}
+    end
   end
 
   # --- Calibrage manuel --------------------------------------------------------
@@ -442,7 +459,7 @@ defmodule AtelierMjWeb.MapLive.Show do
       |> assign(:calib, shown_calibration(assigns))
       |> assign(:calib_form, calib_form(assigns))
       |> assign(:better, better_orientation(assigns.page_counts, assigns.map.orientation))
-      |> assign(:ppi, print_ppi(assigns.map))
+      |> assign(:ppi, print_ppi(Maps.for_print(assigns.map)))
 
     ~H"""
     <.header>
@@ -466,6 +483,10 @@ defmodule AtelierMjWeb.MapLive.Show do
       <section class="stage-wrap">
         <div class="calib-status" id="calib-status">
           <%= cond do %>
+            <% @map.gridless -> %>
+              <p class="alert alert-ok" id="gridless-status">
+                Map sans grille : elle est imprimée en entier, sur une seule feuille.
+              </p>
             <% @mode == :manual -> %>
               <p :if={@detect == :not_found} class="alert alert-error">
                 Aucune case étalon détectée sur la map : placez-la manuellement.
@@ -653,14 +674,32 @@ defmodule AtelierMjWeb.MapLive.Show do
 
         <section class="panel-block">
           <h2>Case étalon</h2>
-          <div class="btn-row">
+          <form id="gridless-form" phx-change="gridless">
+            <input type="hidden" name="gridless" value="false" />
+            <label class="check-option">
+              <input
+                type="checkbox"
+                name="gridless"
+                value="true"
+                checked={@map.gridless}
+                id="gridless-check"
+              /> Map sans grille (plan d'ensemble, illustration)
+            </label>
+          </form>
+          <div :if={!@map.gridless} class="btn-row">
             <.button :if={@mode != :manual} phx-click="start_manual" id="start-manual">
               Placer manuellement
             </.button>
             <.button phx-click="detect" id="redetect">Détecter automatiquement</.button>
           </div>
 
-          <.form for={@calib_form} id="calib-form" phx-change="tune" phx-submit="save_calibration">
+          <.form
+            :if={!@map.gridless}
+            for={@calib_form}
+            id="calib-form"
+            phx-change="tune"
+            phx-submit="save_calibration"
+          >
             <div :if={@mode == :manual} class="field-row">
               <.input
                 field={@calib_form[:span]}
@@ -729,6 +768,7 @@ defmodule AtelierMjWeb.MapLive.Show do
             />
             <div class="field-row">
               <.input
+                :if={!@map.gridless}
                 field={@print_form[:cell_size_in]}
                 type="number"
                 label="Taille d'une case (po)"
@@ -749,7 +789,12 @@ defmodule AtelierMjWeb.MapLive.Show do
           </.form>
 
           <div :if={@plan} class="plan-summary" id="plan-summary">
-            <p id="tiles-choice">
+            <p :if={@map.gridless} id="gridless-size">
+              <strong>1 page</strong>
+              — map imprimée en {num(@plan.image_width_in, 1)} × {num(@plan.image_height_in, 1)} po
+              ({cm(@plan.image_width_in)} × {cm(@plan.image_height_in)} cm).
+            </p>
+            <p :if={!@map.gridless} id="tiles-choice">
               <strong>
                 {length(Maps.default_tiles(@map, @plan))} / {length(@plan.tiles)} tuile(s) à imprimer
               </strong>
@@ -768,14 +813,14 @@ defmodule AtelierMjWeb.MapLive.Show do
                 Tout décocher
               </.button>
             </p>
-            <p>
+            <p :if={!@map.gridless}>
               <strong>{length(@plan.tiles)} page(s)</strong>
               — {@plan.cols} × {@plan.rows} tuiles de {elem(@plan.cells_per_tile, 0)} × {elem(
                 @plan.cells_per_tile,
                 1
               )} cases max.
             </p>
-            <p class="muted">
+            <p :if={!@map.gridless} class="muted">
               Map entière : {@plan.cells_x} × {@plan.cells_y} cases,
               soit {num(@plan.image_width_in, 1)} × {num(@plan.image_height_in, 1)} po
               ({cm(@plan.image_width_in)} × {cm(@plan.image_height_in)} cm).
@@ -783,9 +828,9 @@ defmodule AtelierMjWeb.MapLive.Show do
             <p class="hint" id="print-resolution">
               Résolution à l'impression : <strong>{@ppi} ppp</strong>
               <span :if={@ppi < 100} class="field-error">
-                — faible, le rendu sera flou. Utilisez si possible une version haute définition de la map (150 ppp ou plus, soit {round(
-                  150 * @map.cell_size_in
-                )} px par case).
+                — faible, le rendu sera flou. Utilisez si possible une version haute définition de la map (150 ppp ou plus<span :if={
+                  !@map.gridless
+                }>, soit {round(150 * @map.cell_size_in)} px par case</span>).
               </span>
             </p>
             <p :if={@better} class="hint">

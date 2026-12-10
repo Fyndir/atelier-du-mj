@@ -16,10 +16,18 @@
   <body>
     <%= for t <- @tokens do %>
       <section class="export-page">
-        <img src={AtelierMjWeb.ImageURL.token_src(t, :front)} alt="" />
+        <img
+          src={AtelierMjWeb.ImageURL.token_src(t, :front)}
+          style={AtelierMjWeb.ImageURL.token_style(t, :front)}
+          alt=""
+        />
       </section>
       <section class="export-page">
-        <img src={AtelierMjWeb.ImageURL.token_src(t, :back)} alt="" />
+        <img
+          src={AtelierMjWeb.ImageURL.token_src(t, :back)}
+          style={AtelierMjWeb.ImageURL.token_style(t, :back)}
+          alt=""
+        />
       </section>
     <% end %>
   </body>

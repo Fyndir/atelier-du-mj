@@ -145,11 +145,13 @@ defmodule AtelierMjWeb.SheetLive.Show do
                   >
                     <img
                       src={token_src(p.token, :front)}
+                      style={token_style(p.token, :front)}
                       alt={p.token.name}
                       class={"token-#{p.token.shape}"}
                     />
                     <img
                       src={token_src(p.token, :back)}
+                      style={token_style(p.token, :back)}
                       alt=""
                       class={"flipped token-#{p.token.shape}"}
                     />
@@ -157,6 +159,7 @@ defmodule AtelierMjWeb.SheetLive.Show do
                 <% else %>
                   <img
                     src={token_src(p.token, p.side)}
+                    style={token_style(p.token, p.side)}
                     alt={p.token.name}
                     class={"token-#{p.token.shape}"}
                     style={"left: #{px(@arrangement.margin + p.x, @ppi)}; top: #{px(@arrangement.margin + p.y, @ppi)}; width: #{px(p.width, @ppi)}; height: #{px(p.height, @ppi)};"}
@@ -218,7 +221,7 @@ defmodule AtelierMjWeb.SheetLive.Show do
           </p>
           <ul class="qty-list" id="qty-list">
             <li :for={t <- @tokens} id={"qty-#{t.id}"} class={qty(@items, t.id) > 0 && "selected"}>
-              <img src={token_src(t)} alt="" class={"thumb token-#{t.shape}"} />
+              <img src={token_src(t)} style={token_style(t)} alt="" class={"thumb token-#{t.shape}"} />
               <span class="qty-name">
                 {t.name}<br />
                 <small class="muted">

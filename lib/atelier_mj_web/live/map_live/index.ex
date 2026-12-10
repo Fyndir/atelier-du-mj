@@ -119,12 +119,13 @@ defmodule AtelierMjWeb.MapLive.Index do
         <div class="card-body">
           <h2><.link navigate={~p"/maps/#{map.id}"}>{map.name}</.link></h2>
           <p class="muted">{map.width_px} × {map.height_px} px</p>
+          <span :if={map.gridless} class="badge">Sans grille</span>
           <span :if={DungeonMap.calibrated?(map)} class="badge badge-ok">Calibrée</span>
-          <span :if={!DungeonMap.calibrated?(map)} class="badge badge-warn">À calibrer</span>
+          <span :if={!DungeonMap.printable?(map)} class="badge badge-warn">À calibrer</span>
         </div>
         <div class="card-actions">
           <a
-            :if={DungeonMap.calibrated?(map)}
+            :if={DungeonMap.printable?(map)}
             href={~p"/print/maps/#{map.id}"}
             target="_blank"
             class="btn btn-small"

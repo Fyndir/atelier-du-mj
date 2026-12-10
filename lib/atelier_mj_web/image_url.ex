@@ -13,6 +13,12 @@ defmodule AtelierMjWeb.ImageURL do
 
   def token_src(%{id: id, image_path: path}, _side), do: "/files/tokens/#{id}?v=#{version(path)}"
 
+  @doc "Style du cadrage de l'image d'un jeton (recto, ou verso sans image propre)."
+  def token_style(token, side \\ :front)
+  def token_style(%{back_image_path: back}, :back) when is_binary(back), do: nil
+  def token_style(%{crop: crop}, _side), do: AtelierMj.Tokens.Framing.style(crop)
+  def token_style(_, _), do: nil
+
   def card_image_src(%{id: id, image_path: path}) when is_binary(path),
     do: "/files/cards/#{id}?v=#{version(path)}"
 

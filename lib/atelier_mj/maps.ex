@@ -5,7 +5,7 @@ defmodule AtelierMj.Maps do
 
   alias AtelierMj.{Repo, Storage}
   alias AtelierMj.Maps.DungeonMap
-  alias AtelierMj.Printing.Tiler
+  alias AtelierMj.Printing.{Paper, Tiler}
 
   def list_maps(user) do
     Repo.all(
@@ -158,9 +158,35 @@ defmodule AtelierMj.Maps do
   end
 
   @doc "Plan de découpe en tuiles pour la carte (voir `AtelierMj.Printing.Tiler`)."
-  def tile_plan(%DungeonMap{} = map), do: Tiler.plan(Map.from_struct(map))
+  def tile_plan(%DungeonMap{} = map), do: map |> for_print() |> Map.from_struct() |> Tiler.plan()
 
-  def page_counts(%DungeonMap{} = map), do: Tiler.page_counts(Map.from_struct(map))
+  def page_counts(%DungeonMap{} = map),
+    do: map |> for_print() |> Map.from_struct() |> Tiler.page_counts()
+
+  @doc """
+  Map telle qu'imprimée. Sans grille, une « case » vaut un pixel, à l'échelle
+  qui fait tenir l'image entière dans la zone imprimable : une seule tuile.
+  """
+  def for_print(%DungeonMap{gridless: true} = map) do
+    {pw, ph} = Paper.printable_area(map.paper, map.orientation, map.margin_in)
+    scale = min(pw / map.width_px, ph / map.height_px)
+
+    %{map | cell_w_px: 1.0, cell_h_px: 1.0, offset_x: 0.0, offset_y: 0.0, cell_size_in: scale}
+  end
+
+  def for_print(map), do: map
+
+  @doc "Marque une map comme sans grille (ou avec)."
+  def set_gridless(%DungeonMap{} = map, gridless) when is_boolean(gridless) do
+    with {:ok, map} <- map |> DungeonMap.gridless_changeset(gridless) |> Repo.update() do
+      Logger.info("Map « #{map.name} » : #{if gridless, do: "sans grille", else: "avec grille"}",
+        event: :map_gridless,
+        map_id: map.id
+      )
+
+      {:ok, map}
+    end
+  end
 
   defp default_name(nil), do: "Carte sans nom"
 

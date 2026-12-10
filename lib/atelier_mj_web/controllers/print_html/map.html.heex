@@ -14,12 +14,12 @@
       <a href={~p"/maps/#{@map.id}"} class="btn">← Retour</a>
       <strong>{@map.name}</strong>
       <span id="print-count">
-        {length(@selected)} page(s) sur {length(@plan.tiles)} · {@plan.cols} × {@plan.rows} tuiles · case de {num(
-          @map.cell_size_in
-        )} po
+        {length(@selected)} page(s) sur {length(@plan.tiles)} · {@plan.cols} × {@plan.rows} tuiles<span :if={
+          !@map.gridless
+        }> · case de {num(@map.cell_size_in)} po</span>
       </span>
       <a
-        :if={!@show_grid}
+        :if={!@show_grid and !@map.gridless}
         href={map_print_path(@map, true, selection(@selected, @map, @plan))}
         class="btn"
       >

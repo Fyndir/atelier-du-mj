@@ -219,6 +219,7 @@ defmodule AtelierMjWeb.TokenLive.Index do
           <figure>
             <img
               src={token_src(t)}
+              style={token_style(t)}
               alt={t.name}
               class={"token-#{t.shape}"}
               style={"width: #{min(t.width_in * @preview_ppi, 160)}px; height: #{min(t.height_in * @preview_ppi, 160)}px;"}
@@ -228,6 +229,7 @@ defmodule AtelierMjWeb.TokenLive.Index do
           <figure :if={t.back_image_path} class="token-back-preview">
             <img
               src={token_src(t, :back)}
+              style={token_style(t, :back)}
               alt={"Verso de #{t.name}"}
               class={"token-#{t.shape}"}
               style={"width: #{min(t.width_in * @preview_ppi, 160)}px; height: #{min(t.height_in * @preview_ppi, 160)}px;"}

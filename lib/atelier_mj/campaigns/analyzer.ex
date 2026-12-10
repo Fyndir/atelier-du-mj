@@ -90,6 +90,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
       |> attach_art(images, lines)
       |> mark_characters(caps)
       |> classify_by_appendix(lines, levels)
+      |> add_variants(lines, levels)
 
     items = attach_item_art(items, images, lines, MapSet.new(statblocks, & &1["image"]))
 
@@ -1161,6 +1162,115 @@ defmodule AtelierMj.Campaigns.Analyzer do
     end
   end
 
+  # --- Variantes d'un monstre -----------------------------------------------------------------
+  #
+  # « VARIANTE : JEUNE CERBÈRE. Les cerbères qui n'ont pas atteint l'âge adulte…
+  # Leur FP est de 5 (1 800 PX)… De Grande taille, ils disposent de 126
+  # (12d10 + 60) points de vie. » : une fiche à part, celle du monstre de base
+  # avec la taille, les points de vie et la dangerosité de l'encadré, et son
+  # texte en trait.
+
+  @variant ~r/^VARIANTE\s*:\s*(.+?)\s*$/u
+  @variant_cr ~r/\b(?:FP|ID|facteur de puissance|dangerosité)\s+(?:est\s+)?de\s+(\d+(?:\/\d+)?)\s*\(([\d\s ]+?)\s*PX\)/iu
+  @variant_size ~r/\bde\s+(très\s+petite|petite|moyenne|très\s+grande|grande|gigantesque)\s+taille\b/iu
+  @variant_hp ~r/(\d+)\s*\((\d+d\d+(?:\s*[+−-]\s*\d+)?)\)\s*points de vie/iu
+
+  defp add_variants(statblocks, lines, levels) do
+    arr = List.to_tuple(Enum.map(lines, &elem(&1, 0)))
+
+    {variants, _} =
+      for(
+        {l, i} <- lines,
+        [_, name] <- [Regex.run(@variant, String.trim(l.text))],
+        do: {l, i, name}
+      )
+      |> Enum.map_reduce(length(statblocks), fn {l, i, name}, k ->
+        wanted = normalize_name(name)
+
+        base =
+          Enum.find(statblocks, fn sb ->
+            sb["page"] in [l.page, l.page - 1] and
+              String.contains?(" #{wanted} ", " #{normalize_name(sb["name"])} ")
+          end)
+
+        case base do
+          nil -> {nil, k}
+          sb -> {variant(sb, name, variant_body(arr, levels, i), i, l.page, k + 1), k + 1}
+        end
+      end)
+
+    statblocks ++ Enum.reject(variants, &is_nil/1)
+  end
+
+  # Texte de l'encadré : les lignes de sa colonne jusqu'au titre suivant.
+  defp variant_body(arr, levels, i) do
+    head = elem(arr, i)
+
+    (i + 1)..min(i + 15, tuple_size(arr) - 1)//1
+    |> Enum.take_while(fn j ->
+      l = elem(arr, j)
+      levels[j] not in [1, 2, 3] and l.page == head.page and abs(l.x - head.x) < 80
+    end)
+    |> Enum.map(&elem(arr, &1).text)
+    |> join_block()
+    |> String.replace("\n", " ")
+  end
+
+  # Taille de la ligne de description (« Créature monstrueuse de Très Grande
+  # taille ») remplacée par celle de l'encadré (« De Grande taille »).
+  defp variant_size(meta, body) do
+    case Regex.run(@variant_size, body) do
+      [_, size] ->
+        size = size |> String.split() |> Enum.map_join(" ", &String.capitalize/1)
+        Regex.replace(@variant_size, meta, "de #{size} taille")
+
+      nil ->
+        meta
+    end
+  end
+
+  defp variant(base, name, body, index, page, k) do
+    name = pretty(name)
+
+    text =
+      base["text"]
+      |> String.split("\n")
+      |> List.replace_at(0, String.upcase(name))
+      |> List.update_at(1, &variant_size(&1, body))
+      |> Enum.map(fn line ->
+        cond do
+          line =~ ~r/^Points de vie/iu ->
+            case Regex.run(@variant_hp, body) do
+              [_, hp, dice] -> "Points de vie #{hp} (#{dice})"
+              nil -> line
+            end
+
+          line =~ ~r/^Dangerosité/iu ->
+            case Regex.run(@variant_cr, body) do
+              [_, cr, px] -> "Dangerosité #{cr} (#{String.trim(px)} PX)"
+              nil -> line
+            end
+
+          true ->
+            line
+        end
+      end)
+
+    # L'encadré devient un trait, avant les actions.
+    {traits, actions} = Enum.split_while(text, &(not (&1 =~ ~r/^ACTIONS\b/u)))
+    text = Enum.join(traits ++ ["Variante. #{body}" | actions], "\n")
+
+    base
+    |> Map.merge(%{
+      "id" => "sb#{k}",
+      "index" => index,
+      "name" => name,
+      "page" => page,
+      "text" => text,
+      "variant_of" => base["id"]
+    })
+  end
+
   # --- Annexes du livre -----------------------------------------------------------------------
   #
   # « APPENDICE D : DRAMATIS PERSONAE » : fiches des PNJ ; « APPENDICE E : MONSTRES »
@@ -1478,6 +1588,8 @@ defmodule AtelierMj.Campaigns.Analyzer do
   defp singular_word(w) do
     cond do
       String.ends_with?(w, "eaux") -> String.slice(w, 0..-2//1)
+      # « brutaux » → « brutal », « chevaux » → « cheval ».
+      String.length(w) > 4 and String.ends_with?(w, "aux") -> String.slice(w, 0..-4//1) <> "al"
       String.ends_with?(w, ["ours", "os"]) -> w
       String.length(w) > 3 and String.ends_with?(w, ["s", "x"]) -> String.slice(w, 0..-2//1)
       true -> w
@@ -1563,16 +1675,29 @@ defmodule AtelierMj.Campaigns.Analyzer do
   # Fin du bloc : titre de chapitre ou de section, lieu numéroté, objet magique,
   # ou titre de niveau 3 qui n'est pas une rubrique du bloc (Actions…).
   defp block_end(arr, levels, from, limit) do
+    head = elem(arr, from - 1)
+
     Enum.find(from..(limit - 1)//1, limit, fn j ->
       l = elem(arr, j)
       lvl = levels[j]
 
       cond do
+        # Haut de la colonne voisine, au-dessus du début du bloc : un autre
+        # texte (encadré, histoire) ; la suite du bloc, plus bas, est reprise
+        # par next_column.
+        l.page == head.page and l.x > head.x + 300 and l.y < head.y - 3 * head.h ->
+          true
+
         lvl in [1, 2] ->
           true
 
         l.text =~ @location and lvl == 3 ->
           true
+
+        # Suite d'une ligne de caractéristiques (« Compétences Athlétisme +7, »
+        # puis « Perception +6 ») : pas un titre.
+        lvl == 3 and String.ends_with?(String.trim(elem(arr, j - 1).text), ",") ->
+          false
 
         lvl == 3 and heading_line?(l.text) and not item_meta_next?(arr, j) and j > from + 2 ->
           true
@@ -1653,12 +1778,17 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
   # Rubriques et lignes d'un bloc de stats, souvent en capitales (donc « titres »).
   defp in_block?(text) do
+    # Bruit OCR en marge (« F Compétence… », « À | Immunité… »).
+    text = Regex.replace(~r/^(?:\S{1,2}\s+)?(?:[|?]\s+)?(?=\p{Lu}\p{Ll}{3})/u, text, "")
     t = text |> String.trim() |> String.trim_trailing(":") |> String.downcase()
 
+    # Liste de sorts : « Niveau 1 (4/jour) », « À volonté : … », « 3/jour chacun ».
     t in Enum.map(@stat_titles, &String.downcase/1) or
       text =~ ~r/^(FOR|DEX|CON|INT|SAG|CHA)\b/u or
       text =~
-        ~r/^(Classe d|Points de vie|Vitesse|Compétences|Sens|Langues|Dangerosité|FP|Jets de sauvegarde|Immunit|Résistance|Vulnérabilit)/iu
+        ~r/^(Classe d|Points de vie|Vitesse|Compétences?|Sens|Langues?|Dangerosité|FP|Jets? de sauvegarde|Sauvegardes|Immunit|Résistance|Vulnérabilit)/iu or
+      text =~
+        ~r/^(Niveau \d+|\d+(?:er|e|ème)? niveau|À volonté|Tours? de magie|Sorts mineurs|\d+\s*\/\s*jour)\b/iu
   end
 
   defp item_meta_next?(arr, j) do

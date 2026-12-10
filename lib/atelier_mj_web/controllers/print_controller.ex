@@ -27,10 +27,10 @@ defmodule AtelierMjWeb.PrintController do
       |> put_layout(false)
       |> put_root_layout(false)
       |> render(:map,
-        map: map,
+        map: Maps.for_print(map),
         plan: plan,
         selected: selected,
-        show_grid: params["grid"] == "1",
+        show_grid: params["grid"] == "1" and not map.gridless,
         page_title: "Impression — #{map.name}"
       )
     else
@@ -247,7 +247,7 @@ defmodule AtelierMjWeb.PrintController do
 
     %{
       level: level,
-      map: level.map,
+      map: level.map && Maps.for_print(level.map),
       map_issue:
         cond do
           "maps" not in parts -> nil

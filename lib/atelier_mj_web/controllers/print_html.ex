@@ -53,7 +53,9 @@ defmodule AtelierMjWeb.PrintHTML do
           class="tile-label"
           style={"left: #{css_in(@map.margin_in)}; top: #{css_in(@map.margin_in + tile.height_in + 0.03)};"}
         >
-          {@map.name} — tuile {tile.label} (ligne {tile.row + 1}, colonne {tile.col + 1}) · {tile.cells_w} × {tile.cells_h} cases
+          {@map.name} — tuile {tile.label} (ligne {tile.row + 1}, colonne {tile.col + 1})<span :if={
+            !@map.gridless
+          }> · {tile.cells_w} × {tile.cells_h} cases</span>
         </div>
       </section>
       <.blank_page :if={@duplex} page={@plan.page} />
@@ -242,14 +244,22 @@ defmodule AtelierMjWeb.PrintHTML do
         class={["token-half", "token-#{@placement.token.shape}"]}
         style={"height: #{css_in(@placement.height)};"}
       >
-        <img src={token_src(@placement.token, :front)} alt={@placement.token.name} />
+        <img
+          src={token_src(@placement.token, :front)}
+          style={token_style(@placement.token, :front)}
+          alt={@placement.token.name}
+        />
         <span :if={@placement.number} class="token-num">{@placement.number}</span>
       </div>
       <div
         class={["token-half", "token-half-back", "token-#{@placement.token.shape}"]}
         style={"height: #{css_in(@placement.height)};"}
       >
-        <img src={token_src(@placement.token, :back)} alt="" />
+        <img
+          src={token_src(@placement.token, :back)}
+          style={token_style(@placement.token, :back)}
+          alt=""
+        />
         <span :if={@placement.number} class="token-num">{@placement.number}</span>
       </div>
     </div>
@@ -265,7 +275,11 @@ defmodule AtelierMjWeb.PrintHTML do
       data-number={@placement.number}
       style={"left: #{css_in(@margin + @placement.x)}; top: #{css_in(@margin + @placement.y)}; width: #{css_in(@placement.width)}; height: #{css_in(@placement.height)};"}
     >
-      <img src={token_src(@placement.token, @placement.side)} alt={@placement.token.name} />
+      <img
+        src={token_src(@placement.token, @placement.side)}
+        style={token_style(@placement.token, @placement.side)}
+        alt={@placement.token.name}
+      />
       <span :if={@placement.number} class="token-num">{@placement.number}</span>
     </div>
     """

@@ -141,4 +141,66 @@ defmodule AtelierMj.AnalyzerStatblocksTest do
     assert images["XIPHOS DE MASSACRE"] == "img-002-001"
     assert images["TORCHE INEXTINGUIBLE"] == nil
   end
+
+  # Bestiaire traduit : libellés au singulier (« Compétence », « Langue »), et
+  # un encadré « VARIANTE : JEUNE CERBÈRE » qui décrit un second monstre.
+  @cerbere [
+    {25, "LES SERVITEURS DE LA MORT"},
+    {10, "Certains monstres gardent les enfers."},
+    {14, "CERBÈRE"},
+    {10, "Créature monstrueuse de Très Grande taille, Neutre Mauvais"},
+    {10, "Classe d'armure 16 (armure naturelle)"},
+    {10, "Points de vie 210 (20d10 + 100)"},
+    {10, "Vitesse 15 m"},
+    {10, "FOR DEX CON INT SAG CHA"},
+    {10, "26(+8) 14(+2) 20(+5) 8(-1) 18(+4) 10(+0)"},
+    {10, "Compétence Perception +10"},
+    {10, "Sens vision parfaite 18 m, Perception passive 20"},
+    {12, "Langue comprend l'abyssal mais ne peut le parler"},
+    {10, "Dangerosité 12 (8 400 PX)"},
+    {10, "Tricéphale. Le cerbère est avantagé lors des tests."},
+    {12, "ACTIONS"},
+    {10, "Morsure. Attaque d'arme au corps à corps : +12 pour toucher."},
+    {14, "VARIANTE : JEUNE CERBÈRE"},
+    {10, "Les cerbères qui n'ont pas atteint l'âge adulte sont désignés"},
+    {10, "sous le terme de jeunes cerbères. Leur ID est de 5 (1 800"},
+    {10, "PX). De Grande taille, ils disposent de"},
+    {10, "126 (12d10 + 60) points de vie."}
+  ]
+
+  test "fiche aux libellés singuliers complète, et sa variante en fiche à part" do
+    lines =
+      @cerbere
+      |> Enum.with_index()
+      |> Enum.map(fn {{h, t}, i} ->
+        %Line{page: 4, x: 50, y: 40 + i * 30, h: h * 1.0, text: t}
+      end)
+
+    a = Analyzer.analyze(lines, [])
+    sbs = Map.new(a["statblocks"], &{&1["name"], &1})
+    assert Map.keys(sbs) |> Enum.sort() == ["Cerbère", "Jeune cerbère"]
+
+    data = Parser.parse(sbs["Cerbère"]["text"], "monster").data
+    assert data["cr"] =~ "12"
+    assert data["skills"] == "Perception +10"
+    assert data["languages"] =~ "abyssal"
+    sections = Map.new(data["sections"], &{&1["title"], &1["text"]})
+    assert sections["Traits"] =~ "Tricéphale"
+    assert sections["Actions"] =~ "Morsure"
+    refute sections["Actions"] =~ "jeunes cerbères"
+
+    young = Parser.parse(sbs["Jeune cerbère"]["text"], "monster").data
+    assert young["cr"] == "5 (1 800 PX)"
+    assert young["hp"] == "126 (12d10 + 60)"
+    assert young["meta"] =~ "de Grande taille"
+    assert young["ac"] =~ "16"
+    young_sections = Map.new(young["sections"], &{&1["title"], &1["text"]})
+    assert young_sections["Traits"] =~ "Variante. Les cerbères"
+    assert young_sections["Actions"] =~ "Morsure"
+  end
+
+  test "pluriel en -aux ramené au singulier" do
+    assert Analyzer.normalize_name("troglodytes brutaux") ==
+             Analyzer.normalize_name("Troglodyte brutal")
+  end
 end

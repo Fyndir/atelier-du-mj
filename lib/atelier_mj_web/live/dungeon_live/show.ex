@@ -493,9 +493,10 @@ defmodule AtelierMjWeb.DungeonLive.Show do
             </.link>
             <p>
               <strong>{@level.map.name}</strong>
+              <span :if={@level.map.gridless} class="badge">Sans grille</span>
               <span :if={DungeonMap.calibrated?(@level.map)} class="badge badge-ok">Calibrée</span>
               <.link
-                :if={!DungeonMap.calibrated?(@level.map)}
+                :if={!DungeonMap.printable?(@level.map)}
                 navigate={~p"/maps/#{@level.map.id}"}
                 class="badge badge-warn"
               >
@@ -530,7 +531,7 @@ defmodule AtelierMjWeb.DungeonLive.Show do
               id={"level-token-#{t.id}"}
               class="selected"
             >
-              <img src={token_src(t)} alt="" class={"thumb token-#{t.shape}"} />
+              <img src={token_src(t)} style={token_style(t)} alt="" class={"thumb token-#{t.shape}"} />
               <span class="qty-name">{t.name} <small class="muted">{num(t.width_in)} po</small></span>
               <div class="qty-controls">
                 <button

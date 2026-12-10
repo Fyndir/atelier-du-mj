@@ -83,6 +83,41 @@ defmodule AtelierMjWeb.MapsLiveTest do
     assert html =~ ~s(data-tile="A1")
   end
 
+  test "map sans grille : pas de calibrage, impression entière sur une feuille", %{
+    conn: conn,
+    user: user
+  } do
+    map = map_fixture(user)
+    {:ok, view, _html} = live(conn, ~p"/maps/#{map.id}")
+
+    html = view |> element("#gridless-form") |> render_change(%{"gridless" => "true"})
+    assert html =~ "Map sans grille"
+    assert html =~ "1 page"
+    refute html =~ "calib-form"
+
+    map = Maps.get_map(user, map.id)
+    assert map.gridless
+    {:ok, plan} = Maps.tile_plan(map)
+    assert [tile] = plan.tiles
+    # 400 × 300 px sur un A4 portrait (marges 0,25 po) : toute la largeur utile.
+    {pw, _ph} = AtelierMj.Printing.Paper.printable_area("a4", "portrait", 0.25)
+    assert_in_delta tile.width_in, pw, 0.01
+    assert_in_delta tile.height_in, pw * 300 / 400, 0.01
+
+    html = conn |> get(~p"/print/maps/#{map.id}") |> html_response(200)
+    assert html =~ ~s(data-tile="A1")
+    refute html =~ "Afficher la grille"
+
+    {:ok, _view, html} = live(conn, ~p"/")
+    assert html =~ "Sans grille"
+    refute html =~ "À calibrer"
+
+    # Retour à une map avec grille.
+    {:ok, view, _html} = live(conn, ~p"/maps/#{map.id}")
+    view |> element("#gridless-form") |> render_change(%{"gridless" => "false"})
+    refute Maps.get_map(user, map.id).gridless
+  end
+
   test "choix des tuiles à imprimer", %{conn: conn, user: user} do
     map = map_fixture(user, calibrated: true)
     # Grandes cases : la carte tient sur plusieurs pages.
