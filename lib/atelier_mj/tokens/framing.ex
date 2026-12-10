@@ -195,6 +195,29 @@ defmodule AtelierMj.Tokens.Framing do
   end
 
   @doc """
+  Cadrage choisi à la main : un carré centré sur (`cx`, `cy`), fractions de
+  l'image, dont le côté vaut `zoom` fois le petit côté de l'image (0,2 à 1).
+  `iw` × `ih` : taille de l'image en pixels. Le carré reste dans l'image.
+  """
+  def centered(cx, cy, zoom, iw, ih) when iw > 0 and ih > 0 do
+    side = min(iw, ih) * clamp(zoom, 0.2, 1.0)
+
+    fractions(
+      clamp(cx * iw - side / 2, 0, iw - side),
+      clamp(cy * ih - side / 2, 0, ih - side),
+      side,
+      iw,
+      ih
+    )
+  end
+
+  @doc "Centre (fractions) et zoom d'un cadrage ; sans cadrage, le centre et tout le petit côté."
+  def center_zoom(%{"x" => x, "y" => y, "w" => w, "h" => h}, iw, ih) when iw > 0 and ih > 0,
+    do: {x + w / 2, y + h / 2, w * iw / min(iw, ih)}
+
+  def center_zoom(_, _, _), do: {0.5, 0.5, 1.0}
+
+  @doc """
   Style CSS d'une image de jeton cadrée : `object-view-box` (Chromium) et, pour
   les autres navigateurs, `object-position` sur le centre du cadrage.
   """

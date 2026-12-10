@@ -67,6 +67,12 @@ defmodule AtelierMjWeb.DungeonsLiveTest do
 
     # Changement d'étage, renommage.
     view |> element("#level-tab-#{l2.id}") |> render_click()
+    assert_patch(view, ~p"/dungeons/#{d.id}?#{[level: l2.id]}")
+
+    # Retour arrière : l'adresse rouvre le même étage.
+    {:ok, back, _html} = live(conn, ~p"/dungeons/#{d.id}?#{[level: l2.id]}")
+    assert has_element?(back, "#level-tab-#{l2.id}.active")
+
     view |> form("#rename-level", level: %{name: "Galeries"}) |> render_change()
     assert render(view) =~ "Galeries"
 

@@ -162,18 +162,20 @@ defmodule AtelierMj.Cards.AideDD do
   defp singular([first | rest]), do: [String.replace(first, ~r/(?<=.{3})[sx]$/, "") | rest]
 
   @doc "Index des monstres 2024 : `[{nom, slug}]` (mis en cache un jour)."
-  def index do
+  def index, do: index(@index_url)
+
+  defp index(url) do
     now = System.monotonic_time(:millisecond)
 
-    case :persistent_term.get({__MODULE__, :index}, nil) do
+    case :persistent_term.get({__MODULE__, :index, url}, nil) do
       {at, list} when now - at < @index_ttl_ms ->
         {:ok, list}
 
       _ ->
-        with {:ok, html} <- fetcher().fetch(@index_url),
+        with {:ok, html} <- fetcher().fetch(url),
              {:ok, doc} <- Floki.parse_document(html),
              list when list != [] <- index_links(doc) do
-          :persistent_term.put({__MODULE__, :index}, {now, list})
+          :persistent_term.put({__MODULE__, :index, url}, {now, list})
           {:ok, list}
         else
           {:error, reason} -> {:error, reason}
@@ -182,8 +184,48 @@ defmodule AtelierMj.Cards.AideDD do
     end
   end
 
+  @index_2014_url "https://www.aidedd.org/monster-dnd5/fr/"
+  @page_2014_url "https://www.aidedd.org/dnd/monstres.php?vf="
+
+  @doc """
+  Illustration d'un monstre dans les fiches 2014 d'AideDD, quand la version
+  2024 n'existe pas ou n'a pas d'image. Le nom est cherché dans l'index 2014
+  (lu une fois par jour) ; une variante du livre (« Troglodyte brutal »,
+  « Jeune cerbère ») prend à défaut l'image de la créature de base.
+  Retourne `{:ok, adresse_image}` ou `{:error, raison}`.
+  """
+  def image_2014(name) do
+    with {:ok, index} <- index(@index_2014_url),
+         slug when is_binary(slug) <- find_2014(name, index) || {:error, :not_found},
+         page = @page_2014_url <> slug,
+         {:ok, html} <- fetcher().fetch(page),
+         url when is_binary(url) <- image_url(html, page) || {:error, :no_image} do
+      {:ok, url}
+    end
+  end
+
   @doc false
-  def reset_index, do: :persistent_term.erase({__MODULE__, :index})
+  def find_2014(name, index) do
+    words = name |> slugify() |> String.split("-", trim: true)
+
+    # Le nom entier, puis sans son premier ou son dernier mot (variante).
+    shorter =
+      if length(words) > 1,
+        do: [Enum.drop(words, -1), tl(words)],
+        else: []
+
+    [words | shorter]
+    |> Enum.reject(fn ws -> Enum.all?(ws, &(&1 in @stopwords)) end)
+    |> Enum.find_value(fn ws -> find_2024(Enum.join(ws, " "), index) end)
+  end
+
+  @doc false
+  def reset_index do
+    for url <- [@index_url, @index_2014_url],
+        do: :persistent_term.erase({__MODULE__, :index, url})
+
+    :ok
+  end
 
   defp index_links(doc) do
     doc
@@ -191,9 +233,9 @@ defmodule AtelierMj.Cards.AideDD do
     |> Enum.flat_map(fn a ->
       href = a |> Floki.attribute("href") |> List.first("")
 
-      case Regex.run(~r{(?:^|/monster/fr/)([a-z0-9-]+)/?$}, href) do
+      case Regex.run(~r{(?:^|/monster/fr/|monstres\.php\?vf=)([a-z0-9-]+)/?$}, href) do
         [_, slug] when href != "" ->
-          if String.contains?(href, "/monster/fr/") or not String.contains?(href, "/"),
+          if String.contains?(href, ["/monster/fr/", "vf="]) or not String.contains?(href, "/"),
             do: [{String.trim(Floki.text(a)), slug}],
             else: []
 
@@ -288,7 +330,10 @@ defmodule AtelierMj.Cards.AideDD do
         _ -> page_url
       end
 
-    case Regex.run(~r{<img[^>]+src=['"]([^'"]*img/[^'"]+\.(?:jpe?g|png|webp))['"]}iu, html) do
+    case Regex.run(
+           ~r{<img[^>]+src=['"]([^'"]*(?:img|images)/[^'"]+\.(?:jpe?g|png|webp))['"]}iu,
+           html
+         ) do
       [_, src] -> base |> URI.merge(src) |> to_string()
       _ -> nil
     end

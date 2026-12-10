@@ -100,4 +100,50 @@ defmodule AtelierMjWeb.TokensLiveTest do
     assert Tokens.get_token(user, token.id).back_image_path
     assert conn |> get(~p"/files/tokens/#{token.id}/back") |> response(200)
   end
+
+  test "aperçu à la taille du jeton, même cadré sur un visage", %{conn: conn, user: user} do
+    token =
+      token_fixture(user, %{
+        width_in: 1.0,
+        height_in: 1.0,
+        crop: %{"x" => 0.2, "y" => 0.1, "w" => 0.4, "h" => 0.4}
+      })
+
+    {:ok, _view, html} = live(conn, ~p"/tokens")
+
+    # Un seul attribut style : le cadrage et la taille d'aperçu (64 px par pouce).
+    [img] = html |> Floki.parse_document!() |> Floki.find("#token-#{token.id} .token-preview img")
+    {"img", attrs, _} = img
+    assert [style] = for({"style", s} <- attrs, do: s)
+    assert style =~ "object-view-box"
+    assert style =~ "width: 64.0px"
+  end
+
+  test "recadrage à la main d'un jeton, puis retour au cadrage automatique", %{
+    conn: conn,
+    user: user
+  } do
+    token = token_fixture(user)
+    {:ok, view, _html} = live(conn, ~p"/tokens")
+
+    view |> element("#frame-btn-#{token.id}") |> render_click()
+
+    # Image 200 × 100 : carré de 50 px (zoom 50 %) centré sur (0,9 ; 0,5), calé dans l'image.
+    view
+    |> element("#framer-#{token.id}")
+    |> render_hook("frame_token", %{
+      "id" => token.id,
+      "x" => 0.9,
+      "y" => 0.5,
+      "zoom" => 0.5,
+      "iw" => 200,
+      "ih" => 100
+    })
+
+    assert %{"x" => 0.75, "y" => 0.25, "w" => 0.25, "h" => 0.5} =
+             Tokens.get_token(user, token.id).crop
+
+    view |> element("button[phx-click=auto_frame]") |> render_click()
+    assert render(view) =~ "Cadrage automatique rétabli"
+  end
 end

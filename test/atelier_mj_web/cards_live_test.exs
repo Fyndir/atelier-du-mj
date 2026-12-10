@@ -199,4 +199,39 @@ defmodule AtelierMjWeb.CardsLiveTest do
     view |> form("#image-search-form", search: %{q: "introuvable"}) |> render_submit()
     assert render_async(view) =~ "Aucune image trouvée"
   end
+
+  test "point focal de l'illustration recadrée", %{conn: conn, user: user} do
+    {:ok, card} = Cards.create_card(user, %{kind: "monster", name: "Vouivre", data: %{}})
+    {:ok, card} = Cards.set_image(card, tmp_png(AtelierMj.TestPNG.solid(40, 20)))
+    {:ok, view, _html} = live(conn, ~p"/cards/#{card.id}")
+
+    html = view |> element("#card-focus") |> render_hook("focus_image", %{"x" => 0.25, "y" => 1})
+
+    assert %{"x" => 0.25, "y" => 1.0} = Cards.get_card(user, card.id).image_focus
+    assert html =~ "object-position: 25.0% 100.0%"
+
+    # Nouvelle illustration : de nouveau centrée.
+    {:ok, card} =
+      Cards.set_image(Cards.get_card(user, card.id), tmp_png(AtelierMj.TestPNG.solid(10, 10)))
+
+    assert card.image_focus == nil
+  end
+
+  test "filtre et format gardés dans l'adresse (retour arrière)", %{conn: conn, user: user} do
+    {:ok, _} = Cards.create_card(user, %{kind: "spell", name: "Boule de feu", data: %{}})
+    {:ok, _} = Cards.create_card(user, %{kind: "item", name: "Anneau de saut", data: %{}})
+    {:ok, view, _html} = live(conn, ~p"/cards")
+
+    view |> form("#card-filter", kind: "spell") |> render_change()
+    assert_patch(view, ~p"/cards?#{[kind: "spell"]}")
+
+    view |> form("#card-format", format: "tarot") |> render_change()
+    assert_patch(view, ~p"/cards?#{[kind: "spell", format: "tarot"]}")
+
+    {:ok, back, html} = live(conn, ~p"/cards?#{[kind: "spell", format: "tarot"]}")
+    assert html =~ "Boule de feu"
+    refute html =~ "Anneau de saut"
+    assert has_element?(back, ~s(#card-filter option[value="spell"][selected]))
+    assert has_element?(back, ~s(#card-format option[value="tarot"][selected]))
+  end
 end

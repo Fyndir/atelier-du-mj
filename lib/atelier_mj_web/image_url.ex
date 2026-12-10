@@ -19,6 +19,20 @@ defmodule AtelierMjWeb.ImageURL do
   def token_style(%{crop: crop}, _side), do: AtelierMj.Tokens.Framing.style(crop)
   def token_style(_, _), do: nil
 
+  @doc "Cadrage du jeton suivi d'autres déclarations CSS (taille, position), en un seul attribut style."
+  def token_style(token, side, extra) do
+    [token_style(token, side), extra] |> Enum.reject(&is_nil/1) |> Enum.join("; ")
+  end
+
+  @doc """
+  Position de l'illustration recadrée d'une carte : son point focal reste
+  visible, au centre autant que possible.
+  """
+  def focus_style(%{image_fit: fit, image_focus: %{"x" => x, "y" => y}}) when fit != "contain",
+    do: "object-position: #{Float.round(x * 100.0, 2)}% #{Float.round(y * 100.0, 2)}%"
+
+  def focus_style(_), do: nil
+
   def card_image_src(%{id: id, image_path: path}) when is_binary(path),
     do: "/files/cards/#{id}?v=#{version(path)}"
 

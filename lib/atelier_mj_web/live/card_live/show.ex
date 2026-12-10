@@ -61,6 +61,19 @@ defmodule AtelierMjWeb.CardLive.Show do
     end
   end
 
+  # Format d'aperçu dans l'adresse (?format=tarot) : gardé au retour arrière.
+  @impl true
+  def handle_params(params, _uri, %{assigns: %{card: _}} = socket) do
+    format =
+      if params["format"] in CardComponents.format_keys(),
+        do: params["format"],
+        else: CardComponents.default_format()
+
+    {:noreply, assign(socket, format: format)}
+  end
+
+  def handle_params(_params, _uri, socket), do: {:noreply, socket}
+
   @impl true
   def handle_event("save", %{"card" => attrs}, socket) do
     case Cards.update_card(socket.assigns.card, attrs) do
@@ -75,11 +88,21 @@ defmodule AtelierMjWeb.CardLive.Show do
     end
   end
 
+  def handle_event("focus_image", %{"x" => x, "y" => y}, socket) do
+    {:ok, card} = Cards.set_image_focus(socket.assigns.card, x, y)
+    {:noreply, assign(socket, card: card)}
+  end
+
   def handle_event("format", %{"format" => format}, socket) do
     format =
       if format in CardComponents.format_keys(), do: format, else: CardComponents.default_format()
 
-    {:noreply, assign(socket, format: format)}
+    to =
+      if format == CardComponents.default_format(),
+        do: ~p"/cards/#{socket.assigns.card.id}",
+        else: ~p"/cards/#{socket.assigns.card.id}?#{[format: format]}"
+
+    {:noreply, push_patch(socket, to: to, replace: true)}
   end
 
   def handle_event("add_section", _params, socket) do
@@ -303,6 +326,28 @@ defmodule AtelierMjWeb.CardLive.Show do
                 </option>
                 <option value="contain" selected={@card.image_fit == "contain"}>Image entière</option>
               </select>
+              <div :if={@card.image_fit != "contain"} class="framer-panel">
+                <div
+                  id="card-focus"
+                  class="framer"
+                  phx-hook="FocusPicker"
+                  data-event="focus_image"
+                  data-mode="point"
+                  data-id={@card.id}
+                  data-crop={Jason.encode!(@card.image_focus)}
+                >
+                  <div class="framer-image">
+                    <img
+                      src={AtelierMjWeb.ImageURL.card_image_src(@card)}
+                      alt={"Illustration entière de #{@card.name}"}
+                    />
+                    <span class="framer-dot" data-mark hidden></span>
+                  </div>
+                </div>
+                <p class="hint">
+                  Cliquez sur l'image pour choisir le point qui reste visible au centre de la carte.
+                </p>
+              </div>
             </div>
             <div class="field">
               <label for="card_name">Nom</label>

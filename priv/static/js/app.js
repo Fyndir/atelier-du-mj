@@ -761,6 +761,66 @@
     },
   };
 
+  // Recadrage à la main : un clic sur l'image entière choisit le point à garder
+  // au centre ; pour un jeton (data-mode="square"), un curseur règle le zoom et
+  // un carré montre la partie gardée.
+  const FocusPicker = {
+    mounted() {
+      this.img = this.el.querySelector("img");
+      this.mark = this.el.querySelector("[data-mark]");
+      this.zoom = this.el.querySelector("input[data-zoom]");
+      this.img.addEventListener("click", (e) => {
+        const r = this.img.getBoundingClientRect();
+        this.push((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+      });
+      if (this.zoom) {
+        this.zoom.addEventListener("change", () => {
+          const c = this.center();
+          this.push(c.x, c.y);
+        });
+      }
+      if (this.img.complete) this.draw();
+      else this.img.addEventListener("load", () => this.draw());
+    },
+    updated() { this.draw(); },
+    crop() {
+      try { return JSON.parse(this.el.dataset.crop || "null"); } catch (_) { return null; }
+    },
+    center() {
+      const c = this.crop();
+      if (!c) return { x: 0.5, y: 0.5 };
+      if (c.w !== undefined) return { x: c.x + c.w / 2, y: c.y + c.h / 2 };
+      return { x: c.x, y: c.y };
+    },
+    push(x, y) {
+      const clamp = (v) => Math.min(1, Math.max(0, v));
+      const payload = { id: this.el.dataset.id, x: clamp(x), y: clamp(y) };
+      if (this.zoom) {
+        payload.zoom = parseFloat(this.zoom.value) / 100;
+        payload.iw = this.img.naturalWidth;
+        payload.ih = this.img.naturalHeight;
+      }
+      this.pushEvent(this.el.dataset.event, payload);
+    },
+    draw() {
+      if (!this.mark) return;
+      const c = this.crop();
+      const pct = (v) => 100 * v + "%";
+      if (this.el.dataset.mode === "square") {
+        const box = c && c.w !== undefined ? c : null;
+        if (!box) { this.mark.hidden = true; return; }
+        this.mark.hidden = false;
+        Object.assign(this.mark.style, {
+          left: pct(box.x), top: pct(box.y), width: pct(box.w), height: pct(box.h),
+        });
+      } else {
+        const p = this.center();
+        this.mark.hidden = false;
+        Object.assign(this.mark.style, { left: pct(p.x), top: pct(p.y) });
+      }
+    },
+  };
+
   const StatBlockOCR = {
     mounted() {
       const input = this.el.querySelector("input[type=file]");
@@ -923,7 +983,7 @@
     if (!meta || !window.LiveView) return;
     const liveSocket = new LiveView.LiveSocket("/live", Phoenix.Socket, {
       params: { _csrf_token: meta.getAttribute("content") },
-      hooks: { GridCalibrator, CardPreview, StatBlockOCR },
+      hooks: { GridCalibrator, CardPreview, StatBlockOCR, FocusPicker },
     });
     liveSocket.connect();
     window.liveSocket = liveSocket;

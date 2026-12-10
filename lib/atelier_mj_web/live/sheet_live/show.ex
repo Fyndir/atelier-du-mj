@@ -159,10 +159,15 @@ defmodule AtelierMjWeb.SheetLive.Show do
                 <% else %>
                   <img
                     src={token_src(p.token, p.side)}
-                    style={token_style(p.token, p.side)}
                     alt={p.token.name}
                     class={"token-#{p.token.shape}"}
-                    style={"left: #{px(@arrangement.margin + p.x, @ppi)}; top: #{px(@arrangement.margin + p.y, @ppi)}; width: #{px(p.width, @ppi)}; height: #{px(p.height, @ppi)};"}
+                    style={
+                      token_style(
+                        p.token,
+                        p.side,
+                        "left: #{px(@arrangement.margin + p.x, @ppi)}; top: #{px(@arrangement.margin + p.y, @ppi)}; width: #{px(p.width, @ppi)}; height: #{px(p.height, @ppi)};"
+                      )
+                    }
                   />
                 <% end %>
               <% end %>
