@@ -104,6 +104,12 @@ defmodule AtelierMj.Cards.Parser do
   end
 
   defp abilities(flat) do
+    # « Jets de sauvegarde For +17, Int +12 » : sauvegardes maîtrisées.
+    saves =
+      for [_, abbr, v] <- Regex.scan(~r/\b(For|Dex|Con|Int|Sag|Cha)\s*([+\-−]\s*\d+)/u, flat),
+          into: %{},
+          do: {String.upcase(abbr), sign(v)}
+
     for {key, abbr} <- @ability_names, into: %{} do
       # « FOR 18 +4 +7 » (score, modificateur, sauvegarde) ou « FOR 18 (+4) ».
       re =
@@ -116,7 +122,8 @@ defmodule AtelierMj.Cards.Parser do
         [_ | groups] ->
           [score, mod, save] = Enum.map(groups ++ List.duplicate("", 3 - length(groups)), &sign/1)
           mod = if mod == "" and score != "", do: modifier(score), else: mod
-          {key, %{"score" => score, "mod" => mod, "save" => if(save == "", do: mod, else: save)}}
+          save = if(save == "", do: Map.get(saves, abbr, mod), else: save)
+          {key, %{"score" => score, "mod" => mod, "save" => save}}
 
         nil ->
           {key, %{"score" => "", "mod" => "", "save" => ""}}
@@ -299,6 +306,8 @@ defmodule AtelierMj.Cards.Parser do
     text
     |> String.split("\n")
     |> join_wrapped_stats()
+    # AideDD écrit « For », « Dex »… seuls sur leur ligne, la valeur en dessous.
+    |> Enum.map(&if(&1 =~ ~r/^(For|Dex|Con|Int|Sag|Cha)$/u, do: String.upcase(&1), else: &1))
     |> ability_table()
     |> Enum.map(&relabel/1)
     |> merge_immunities()
@@ -373,14 +382,16 @@ defmodule AtelierMj.Cards.Parser do
     end
   end
 
-  # Ligne d'en-tête « FOR DEX CON INT SAG CHA » suivie des six valeurs.
+  # Ligne d'en-tête « FOR DEX CON INT SAG CHA » suivie des six valeurs, ou
+  # tableau coupé en deux (« FOR DEX CON INT », valeurs, « SAG CHA », valeurs).
   defp ability_table([head, values | rest]) do
-    header? = String.split(head) |> Enum.map(&String.upcase/1) == @abbrs
+    abbrs = head |> String.split() |> Enum.map(&String.upcase/1)
+    header? = length(abbrs) >= 2 and Enum.all?(abbrs, &(&1 in @abbrs))
     scores = Regex.scan(~r/(\d{1,2})\s*\(\s*([+\-−–]?\s*\d+)\s*\)/u, values)
 
-    if header? and length(scores) == 6 do
+    if header? and length(scores) == length(abbrs) do
       line =
-        Enum.zip(@abbrs, scores)
+        Enum.zip(abbrs, scores)
         |> Enum.map_join(" ", fn {abbr, [_, score, mod]} ->
           "#{abbr} #{score} (#{String.replace(mod, ~r/\s+/u, "") |> String.replace("–", "−")})"
         end)

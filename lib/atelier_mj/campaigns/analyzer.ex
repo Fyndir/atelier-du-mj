@@ -36,7 +36,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
     "douze" => 12
   }
 
-  @item_meta ~r/^(Objet merveilleux|Arme|Armure|Anneau|Baguette|Bâton|Potion|Parchemin|Sceptre|Bouclier)\b.*\b(commun|peu commun|rare|très rare|légendaire|artefact)\b/iu
+  @item_meta ~r/^(Objet merveilleux|Arme|Armure|Anneau|Baguette|Bâton|Potion|Parchemin|Sceptre|Bouclier)\b.*\b(commun|peu commun|courant|peu courant|rare|très rare|légendaire|artefact)\b/iu
   @location ~r/^([A-Z]{0,2}\d{1,3})\.?\s+(\p{Lu}.{1,80})$/u
   # Même chose lue par OCR : « ES. L'AGORA » (5 lu S), « TI. ENTRÉE » (1 lu I).
   @ocr_location ~r/^([A-Z]{1,2})([\dSOIl]{1,3})\.\s+(\p{Lu}[^\p{Ll}]{1,80})$/u
@@ -98,6 +98,19 @@ defmodule AtelierMj.Campaigns.Analyzer do
     {statblocks, tables} = add_tables(statblocks, lines)
 
     items = attach_item_art(items, images, lines, MapSet.new(statblocks, & &1["image"]))
+    {items, item_tables} = item_tables(items, lines, length(tables))
+    tables = tables ++ item_tables
+
+    # Noms à afficher sur les cartes : « SYDON » → « Sydon », « COURONNE DE
+    # SEIGNEUR DRAGON » → « Couronne de Seigneur Dragon » (noms propres du livre).
+    statblocks = Enum.map(statblocks, &Map.put(&1, "title", display_name(&1["name"], caps)))
+    items = Enum.map(items, &Map.put(&1, "title", display_name(&1["name"], caps)))
+
+    tables =
+      Enum.map(tables, fn t ->
+        %{t | "name" => display_name(t["name"], caps)}
+        |> Map.update("group", nil, &(&1 && display_name(&1, caps)))
+      end)
 
     by_name =
       statblocks
@@ -113,11 +126,20 @@ defmodule AtelierMj.Campaigns.Analyzer do
     dungeons =
       chapters
       |> Enum.flat_map(&build_dungeons(&1, lines, levels, statblocks, items, images, by_name))
+      |> drop_borrowed_levels()
       |> Enum.with_index(1)
       |> Enum.map(fn {d, i} -> Map.put(d, "id", "d#{i}") end)
 
     used_sb = dungeons |> Enum.flat_map(&statblock_refs/1) |> MapSet.new()
     used_maps = for d <- dungeons, l <- d["levels"], l["map"], into: MapSet.new(), do: l["map"]
+
+    # Plans des niveaux après le premier plan du donjon : jamais des cartes d'ensemble (le
+    # rez-de-chaussée de Praxys, sombre, sans légende lisible).
+    later_maps =
+      for d <- dungeons,
+          l <- d["levels"] |> Enum.filter(& &1["map"]) |> Enum.drop(1),
+          into: MapSet.new(),
+          do: l["map"]
 
     used_items =
       dungeons
@@ -140,12 +162,15 @@ defmodule AtelierMj.Campaigns.Analyzer do
         for(
           img <- images,
           img["role"] == "map",
+          img["key"] not in later_maps,
           img["overview"] == true or
             (img["key"] not in used_maps and img["overview"] != false),
           do: %{
             "image" => img["key"],
             "page" => img["page"],
-            "name" => img["title"] && display_name(img["title"], caps)
+            "name" =>
+              (img["title"] && display_name(img["title"], caps)) ||
+                overview_name(img, dungeons, opts[:outline] || [], opts[:page_offset] || 0)
           }
         ),
       "loose" => %{
@@ -1782,6 +1807,201 @@ defmodule AtelierMj.Campaigns.Analyzer do
     end
   end
 
+  # Nom d'une carte d'ensemble dont l'OCR n'a pas lu le titre (dessiné dans
+  # l'image) : le donjon dont elle est le plan ou qui la contient, sinon le
+  # chapitre du livre ; avec sa page.
+  defp overview_name(img, dungeons, outline, offset) do
+    page = img["page"]
+
+    used = Enum.find(dungeons, fn d -> Enum.any?(d["levels"], &(&1["map"] == img["key"])) end)
+
+    around =
+      Enum.find(dungeons, fn d ->
+        case d["pages"] do
+          [from, to] -> page >= from and page <= to
+          _ -> false
+        end
+      end)
+
+    chapter =
+      outline
+      |> Enum.filter(&(&1.page <= page))
+      |> Enum.max_by(& &1.page, fn -> nil end)
+      |> case do
+        nil ->
+          nil
+
+        e ->
+          e.title
+          |> String.replace(~r/^(?:Chapitre|Appendice)\s+[\w]+\s*:\s*/u, "")
+      end
+
+    case (used && used["name"]) || (around && around["name"]) || chapter do
+      nil -> nil
+      name -> "#{name} (p. #{page - offset})"
+    end
+  end
+
+  # Plan sur la page où un donjon finit et le suivant commence (Hypnos après
+  # la Prison cubique) : rattaché aux deux. Le niveau sans aucun lieu qui
+  # reprend le plan d'un niveau d'un autre donjon, qui lui en a, est retiré.
+  defp drop_borrowed_levels(dungeons) do
+    owned =
+      for d <- dungeons,
+          l <- d["levels"],
+          l["map"] && (l["events"] || []) != [],
+          into: MapSet.new(),
+          do: {l["map"], d["name"]}
+
+    Enum.map(dungeons, fn d ->
+      levels =
+        Enum.reject(d["levels"], fn l ->
+          (l["events"] || []) == [] and l["map"] != nil and
+            Enum.any?(owned, fn {map, name} -> map == l["map"] and name != d["name"] end)
+        end)
+
+      cond do
+        levels == [] -> d
+        length(levels) == length(d["levels"]) -> d
+        # Un seul niveau restant : il porte le nom du donjon, sans « — niveau 1 ».
+        length(levels) == 1 -> %{d | "levels" => [%{hd(levels) | "name" => d["name"]}]}
+        true -> %{d | "levels" => levels}
+      end
+    end)
+  end
+
+  # --- Tables des objets ----------------------------------------------------------------
+  #
+  # Objet qui renvoie à une table (« Reportez-vous à la table ci-dessous »,
+  # « ci-contre ») : la table dont le titre contient son nom (« OBJETS À CRÉER
+  # AVEC LE MARTEAU DE PYTHOR », « EFFETS DE LA ROUE DE LA FORTUNE »), sur sa
+  # page ou l'une des deux suivantes, devient une carte « tableau de référence ».
+
+  defp item_tables(items, lines, n) do
+    all = Enum.map(lines, &elem(&1, 0))
+
+    {items, tables} =
+      Enum.map_reduce(items, [], fn it, tables ->
+        wanted = normalize_name(it["name"])
+
+        heading =
+          if it["text"] =~ ~r/\btable\b/iu do
+            Enum.find(all, fn l ->
+              l.page in it["page"]..(it["page"] + 2) and caps_heading?(l.text) and
+                normalize_name(l.text) != wanted and
+                String.contains?(" #{normalize_name(l.text)} ", " #{wanted} ")
+            end)
+          end
+
+        rows = if heading, do: item_table_rows(all, heading), else: []
+
+        if length(rows) >= 2 do
+          id = "ti#{n + length(tables) + 1}"
+
+          table = %{
+            "id" => id,
+            "name" => pretty(heading.text),
+            "group" => pretty(it["name"]),
+            "page" => heading.page,
+            "text" => Enum.join(rows, "\n")
+          }
+
+          {Map.put(it, "tables", [id]), tables ++ [table]}
+        else
+          {it, tables}
+        end
+      end)
+
+    {items, tables}
+  end
+
+  # Lignes de la table : sous son titre, jusqu'au titre suivant. Une ligne de
+  # la table commence à chaque entrée de sa colonne « clé » (la colonne de
+  # textes courts la plus remplie) ; les morceaux des autres colonnes à la
+  # même hauteur ou plus bas s'y rattachent (« le Gygan » + son effet sur trois
+  # lignes).
+  defp item_table_rows(all, heading) do
+    below = Enum.filter(all, &(&1.page == heading.page and &1.y > heading.y))
+
+    stop =
+      below
+      |> Enum.filter(&caps_heading?(&1.text))
+      |> Enum.map(& &1.y)
+      |> Enum.min(fn -> :infinity end)
+
+    cells =
+      below
+      |> Enum.filter(&(&1.y < stop))
+      |> Enum.map(&%{&1 | text: String.trim(&1.text)})
+      # Bruit d'OCR (« il », « À » lus à la place des numéros).
+      |> Enum.reject(&(&1.text =~ ~r/^\D{0,2}$/u))
+
+    columns =
+      cells
+      |> Enum.sort_by(& &1.x)
+      |> Enum.chunk_while(
+        [],
+        fn c, acc ->
+          case acc do
+            [prev | _] when c.x - prev.x <= 30 -> {:cont, [c | acc]}
+            [] -> {:cont, [c]}
+            _ -> {:cont, acc, [c]}
+          end
+        end,
+        fn
+          [] -> {:cont, []}
+          acc -> {:cont, acc, []}
+        end
+      )
+
+    case columns do
+      [] ->
+        []
+
+      _ ->
+        key =
+          columns
+          |> Enum.filter(fn col -> Enum.all?(col, &(String.length(&1.text) <= 40)) end)
+          |> case do
+            [] -> hd(columns)
+            short -> Enum.max_by(short, &length/1)
+          end
+
+        # En-tête : la première ligne de la table ; une entrée au-dessus de la
+        # première clé (clé illisible) forme sa propre ligne.
+        top = cells |> Enum.map(& &1.y) |> Enum.min()
+        starts = key |> Enum.map(& &1.y) |> Enum.filter(&(&1 > top + 14)) |> Enum.sort()
+
+        starts =
+          case Enum.filter(cells, &(&1.y > top + 14 and (starts == [] or &1.y < hd(starts) - 8))) do
+            [] -> starts
+            early -> [early |> Enum.map(& &1.y) |> Enum.min() | starts]
+          end
+
+        header =
+          cells
+          |> Enum.filter(&(&1.y <= top + 14))
+          |> Enum.sort_by(& &1.x)
+          |> Enum.map_join(" | ", & &1.text)
+
+        body =
+          starts
+          |> Enum.zip(tl(starts) ++ [:infinity])
+          |> Enum.map(fn {from, to} ->
+            cells
+            |> Enum.filter(&(&1.y >= from - 8 and (to == :infinity or &1.y < to - 8)))
+            |> Enum.group_by(fn c -> Enum.find_index(columns, &(c in &1)) end)
+            |> Enum.sort_by(&elem(&1, 0))
+            |> Enum.map_join(" | ", fn {_, parts} ->
+              parts |> Enum.sort_by(& &1.y) |> Enum.map_join(" ", & &1.text)
+            end)
+            |> String.replace(~r/(\p{L})- (\p{Ll})/u, "\\1\\2")
+          end)
+
+        Enum.reject([header | body], &(&1 == ""))
+    end
+  end
+
   # --- Tableaux de référence ------------------------------------------------------------------
   #
   # Fiche qui renvoie à un tableau du livre (« cf. liste de sorts de domaine »
@@ -3045,12 +3265,16 @@ defmodule AtelierMj.Campaigns.Analyzer do
             &(&1["key"] not in used and &1["page"] in [it["page"], it["page"] + 1])
           )
 
+        # Plusieurs images sur la page de la légende : la vignette légendée
+        # (l'épée), pas la peinture en bandeau.
         captioned =
-          Enum.find(near, fn img ->
+          near
+          |> Enum.filter(fn img ->
             Enum.any?(lines, fn {l, i} ->
               i != it["index"] and l.page == img["page"] and caption_of?(l.text, it["name"])
             end)
           end)
+          |> Enum.min_by(&(&1["width"] * &1["height"]), fn -> nil end)
 
         alone =
           case {near, by_page[it["page"]]} do
@@ -3083,6 +3307,20 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
   # --- Objets magiques -----------------------------------------------------------------------------
 
+  # Titre en capitales (« CHAKRAM EN MITHRAL +1 », « PENDENTIF DE BULLE »).
+  defp caps_heading?(text) do
+    t = String.trim(text)
+    String.length(t) <= 60 and String.upcase(t) == t and t =~ ~r/\p{Lu}{3,}.*\p{Lu}{2,}/u
+  end
+
+  defp continues?(prev, line) do
+    prev = String.trim(prev)
+
+    line =~ ~r/^\p{Ll}/u or
+      (prev != "" and not String.ends_with?(prev, [".", ":", "!", "?", "»"]) and
+         not (String.upcase(String.trim(line)) == String.trim(line) and line =~ ~r/\p{Lu}{3}/u))
+  end
+
   defp find_items(lines, levels) do
     arr = List.to_tuple(Enum.map(lines, &elem(&1, 0)))
     n = tuple_size(arr)
@@ -3094,9 +3332,15 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
       stop =
         Enum.find((meta_i + 1)..(n - 1)//1, n, fn j ->
-          levels[j] != nil or elem(arr, j).text =~ ~r/^(CA|Classe d['’]armure)\s+\d+/u or
+          # Ligne un peu plus haute (jambages, accents) qui continue la phrase
+          # d'avant (« ensor- » puis « celeur… », « de » puis « Sagesse. ») :
+          # pas un titre.
+          (levels[j] != nil and not continues?(elem(arr, j - 1).text, elem(arr, j).text)) or
+            caps_heading?(elem(arr, j).text) or
+            elem(arr, j).text =~ ~r/^(CA|Classe d['’]armure)\s+\d+/u or
             (j + 1 < n and elem(arr, j + 1).text =~ @item_meta) or
-            (j + 1 < n and elem(arr, j + 1).text =~ ~r/\bde\s+(?:\p{L}+\s+){0,2}taille\b/iu)
+            (j + 2 < n and elem(arr, j + 1).text =~ ~r/\bde\s+(?:\p{L}+\s+){0,2}taille\b/iu and
+               elem(arr, j + 2).text =~ ~r/^(CA|Classe d['’]armure)\s+\d+/u)
         end)
 
       text = start..(stop - 1)//1 |> Enum.map(&elem(arr, &1).text) |> join_block()

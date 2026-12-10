@@ -43,6 +43,7 @@ defmodule AtelierMjWeb.CardLive.Show do
            card: card,
            page_title: card.name,
            format: CardComponents.default_format(),
+           tables: Cards.tables_of(socket.assigns.current_user, card),
            errors: []
          )
          |> assign(
@@ -335,6 +336,13 @@ defmodule AtelierMjWeb.CardLive.Show do
             </div>
           </figure>
         </div>
+        <section :if={@tables != []} id="card-tables" class="card-tables">
+          <h3>Tableaux de référence</h3>
+          <article :for={t <- @tables} id={"card-table-#{t.id}"} class="card-table">
+            <h4><.link navigate={~p"/cards/#{t.id}"}>{t.name}</.link></h4>
+            <p :for={row <- String.split(t.data["text"] || "", "\n", trim: true)}>{row}</p>
+          </article>
+        </section>
         <p class="hint" id="card-count"></p>
         <p :if={@card.source_url} class="hint">
           Fiche d'origine :

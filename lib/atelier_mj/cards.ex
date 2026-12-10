@@ -36,6 +36,19 @@ defmodule AtelierMj.Cards do
 
   def update_card(card, attrs), do: card |> Card.changeset(attrs) |> Repo.update()
 
+  @doc "Rattache des tableaux de référence à une carte (sans doublon)."
+  def link_tables(%Card{} = card, ids) do
+    card
+    |> Ecto.Changeset.change(table_ids: Enum.uniq((card.table_ids || []) ++ ids))
+    |> Repo.update()
+  end
+
+  @doc "Tableaux de référence d'une carte, dans l'ordre."
+  def tables_of(user, %Card{table_ids: ids}) when is_list(ids) and ids != [],
+    do: get_cards(user, ids)
+
+  def tables_of(_user, _card), do: []
+
   def delete_card(card) do
     with {:ok, card} <- Repo.delete(card) do
       if card.image_path, do: Storage.delete(card.image_path)

@@ -87,6 +87,23 @@ defmodule AtelierMjWeb.CardsLiveTest do
     refute html =~ "Rôdeur ancien"
   end
 
+  test "tableaux de référence affichés sur la carte qui les cite", %{conn: conn, user: user} do
+    {:ok, table} =
+      Cards.create_card(user, %{
+        kind: "table",
+        name: "Effets de la roue de la fortune",
+        data: %{"text" => "D20 | Effets\n1 | le Gygan | Un héros gygan vous traque."}
+      })
+
+    {:ok, roue} = Cards.create_card(user, %{kind: "item", name: "Roue de la fortune", data: %{}})
+    {:ok, roue} = Cards.link_tables(roue, [table.id])
+
+    {:ok, _view, html} = live(conn, ~p"/cards/#{roue.id}")
+    assert html =~ "Tableaux de référence"
+    assert html =~ "Effets de la roue de la fortune"
+    assert html =~ "1 | le Gygan | Un héros gygan vous traque."
+  end
+
   test "nouvelle carte vierge de chaque type", %{conn: conn, user: user} do
     for kind <- ~w(monster npc item table) do
       {:ok, view, _html} = live(conn, ~p"/cards")

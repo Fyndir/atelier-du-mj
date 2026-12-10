@@ -279,3 +279,13 @@ h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
 .overview-maps { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 1rem; }
 .overview-maps a { display: flex; flex-direction: column; gap: .35rem; text-decoration: none; }
 .overview-maps img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border: 1px solid var(--border, #ddd); border-radius: 4px; background: #f5f1e8; }
+
+/* Renommer une map */
+.map-rename { display: flex; gap: 0.5rem; align-items: center; margin: 0 0 1rem; }
+.map-rename input { flex: 1; max-width: 28rem; }
+
+/* Tableaux de référence d'une carte */
+.card-tables { margin-top: 1rem; }
+.card-table { border: 1px solid #d8cfc0; border-radius: 6px; padding: 0.5rem 0.75rem; margin: 0.5rem 0; }
+.card-table h4 { margin: 0 0 0.25rem; }
+.card-table p { margin: 0.15rem 0; font-size: 0.9rem; }

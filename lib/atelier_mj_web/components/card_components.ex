@@ -140,6 +140,9 @@ defmodule AtelierMjWeb.CardComponents do
           <span class="dc-corner dc-corner-br"></span>
           <.emblem :if={!@card.data["number"]} kind={@card.kind} />
           <p :if={@card.data["number"]} class="dc-back-number">{@card.data["number"]}</p>
+          <p :if={@card.data["dungeon"] not in [nil, ""]} class="dc-back-dungeon">
+            {@card.data["dungeon"]}
+          </p>
           <p :if={@card.data["map"] not in [nil, ""]} class="dc-back-map">{@card.data["map"]}</p>
           <p class="dc-back-label">{AtelierMj.Cards.Card.kind_label(@card.kind)}</p>
         </div>
@@ -319,9 +322,27 @@ defmodule AtelierMjWeb.CardComponents do
           "text" => e.text || "",
           "source" => dungeon.name,
           "number" => e.number,
-          "map" => level_names[e.level_id]
+          "dungeon" => dungeon.name,
+          "map" => level_label(level_names[e.level_id], dungeon.name)
         }
       }
+    end
+  end
+
+  # Nom du niveau au dos, sans répéter le donjon (« Praxys, la tour de Sydon —
+  # niveau 2 » → « niveau 2 » ; un niveau qui porte le nom du donjon → rien).
+  defp level_label(nil, _dungeon), do: nil
+
+  defp level_label(level, dungeon) do
+    case String.trim_leading(level, dungeon) do
+      ^level ->
+        level
+
+      rest ->
+        rest
+        |> String.replace(~r/^\s*[—–-]\s*/u, "")
+        |> String.trim()
+        |> then(&if(&1 == "", do: nil, else: &1))
     end
   end
 

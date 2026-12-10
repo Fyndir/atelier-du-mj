@@ -302,10 +302,22 @@ defmodule AtelierMj.Campaigns do
           {st, card} =
             case entry do
               {:sb, s} -> card_from_statblock(st, s)
-              {:item, it} -> {st, card_from_item(st, it)}
+              {:item, it} -> book_item_card(st, it)
             end
 
-          {st, if(card, do: ids ++ [card.id], else: ids)}
+          ids = if(card, do: ids ++ [card.id], else: ids)
+
+          # Tables de l'objet (roue de la fortune) : à côté de sa carte.
+          tables =
+            case entry do
+              {:item, it} -> it["tables"] || []
+              _ -> []
+            end
+
+          Enum.reduce(tables, {st, ids}, fn id, {st, ids} ->
+            {st, table} = table_card(st, id)
+            {st, if(table && card, do: ids ++ [table.id], else: ids)}
+          end)
         end)
       else
         {state, []}
@@ -314,7 +326,7 @@ defmodule AtelierMj.Campaigns do
     # Cartes d'ensemble (continent, îles, cité) : maps sans grille de la campagne.
     {state, overview_ids} =
       Enum.reduce(a["overviews"] || [], {state, []}, fn ov, {st, ids} ->
-        name = ov["name"] || "Carte d'ensemble, page #{book_page(st, ov)}"
+        name = ov["name"] || "Carte d'ensemble (p. #{book_page(st, ov)})"
 
         with {:ok, path} <- image_path(st.import, ov["image"]),
              {:ok, map} <-
@@ -404,7 +416,8 @@ defmodule AtelierMj.Campaigns do
             )
           end
 
-          st
+          tables = if entry["item"], do: (items[entry["item"]] || %{})["tables"], else: nil
+          if card, do: add_tables(st, dungeon.id, level.id, tables, :item), else: st
         end)
       end)
 
@@ -425,7 +438,7 @@ defmodule AtelierMj.Campaigns do
           :item
         )
 
-        st
+        add_tables(st, dungeon.id, first.id, item["tables"], :item)
       else
         {st, _} -> st
         _ -> st
@@ -498,6 +511,40 @@ defmodule AtelierMj.Campaigns do
     end
   end
 
+  # Tableaux cités par la carte (fiche ou objet) : rattachés à elle.
+  defp link_tables(st, card, ids) when is_list(ids) and ids != [] do
+    {st, tables} =
+      Enum.reduce(ids, {st, []}, fn id, {st, acc} ->
+        {st, table} = table_card(st, id)
+        {st, if(table, do: acc ++ [table.id], else: acc)}
+      end)
+
+    case Cards.link_tables(card, tables) do
+      {:ok, card} -> {st, card}
+      _ -> {st, card}
+    end
+  end
+
+  defp link_tables(st, card, _ids), do: {st, card}
+
+  # Tableaux de référence d'une fiche ou d'un objet, ajoutés au même niveau.
+  defp add_tables(st, dungeon_id, level_id, ids, role) do
+    Enum.reduce(ids || [], st, fn id, st ->
+      {st, table} = table_card(st, id)
+
+      if table,
+        do:
+          Dungeons.add_card(
+            st.user,
+            Dungeons.get_level(st.user, dungeon_id, level_id),
+            table.id,
+            role
+          )
+
+      st
+    end)
+  end
+
   defp table_card(st, id) do
     case Map.fetch(st.cache, {:table, id}) do
       {:ok, card} ->
@@ -537,7 +584,7 @@ defmodule AtelierMj.Campaigns do
         {:ok, card} =
           Cards.create_card(st.user, %{
             kind: kind,
-            name: String.slice(present(parsed.name, sb["name"]), 0, 160),
+            name: String.slice(card_name(parsed.name, sb), 0, 160),
             data:
               Map.put(parsed.data, "source", present(parsed.data["source"], st.import.filename))
           })
@@ -560,6 +607,7 @@ defmodule AtelierMj.Campaigns do
              do: image_2014(card, card.name),
              else: card
 
+        {st, card} = link_tables(st, card, sb["tables"])
         {%{st | cache: Map.put(st.cache, {:sb, sb["id"]}, card)}, card}
 
       card ->
@@ -699,7 +747,7 @@ defmodule AtelierMj.Campaigns do
 
     case st.cache[key] do
       nil ->
-        card = card_from_item(st, item)
+        {st, card} = link_tables(st, card_from_item(st, item), item["tables"])
         {%{st | cache: Map.put(st.cache, key, card)}, card}
 
       card ->
@@ -739,13 +787,23 @@ defmodule AtelierMj.Campaigns do
     end
   end
 
+  # Nom de la carte : celui du bloc, sauf s'il est en capitales (« SYDON ») ;
+  # alors le nom mis en forme par l'analyse (« Sydon »).
+  defp card_name(parsed, entry) do
+    name = present(parsed, entry["name"])
+
+    if String.upcase(name) == name and is_binary(entry["title"]) and entry["title"] != "",
+      do: entry["title"],
+      else: name
+  end
+
   defp card_from_item(st, item) do
     parsed = Parser.parse(item["text"], "item")
 
     {:ok, card} =
       Cards.create_card(st.user, %{
         kind: "item",
-        name: String.slice(present(parsed.name, item["name"]), 0, 160),
+        name: String.slice(card_name(parsed.name, item), 0, 160),
         data: Map.put(parsed.data, "source", present(parsed.data["source"], st.import.filename))
       })
 

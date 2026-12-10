@@ -45,6 +45,8 @@ defmodule AtelierMj.Cards.Card do
     field :image_credit, :string
     field :image_source_url, :string
     field :image_focus, :map
+    # Cartes « tableau de référence » citées par cette carte.
+    field :table_ids, {:array, :integer}, default: []
 
     belongs_to :user, AtelierMj.Accounts.User
 

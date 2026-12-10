@@ -102,4 +102,5 @@
 .dnd-card-gm .dc-gm-map { display: block; width: 100%; max-height: 62%; object-fit: contain; margin: 0 0 1mm; }
 .dc-back-number { margin: 0; font: bold 34pt/1 Georgia, serif; color: var(--dc-accent); }
 .dc-back-map { margin: 1.5mm 3mm 0; font: italic 11pt/1.2 Georgia, serif; color: var(--dc-accent); text-align: center; }
+.dc-back-dungeon { margin: 2mm 3mm 0; font: bold 12pt/1.2 Georgia, serif; color: var(--dc-accent); text-align: center; }
 .dc-emblem .facet-ink { fill: none; stroke: currentColor; stroke-width: 3; }

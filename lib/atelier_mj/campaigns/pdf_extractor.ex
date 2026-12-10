@@ -66,12 +66,22 @@ defmodule AtelierMj.Campaigns.PdfExtractor do
       {:ok, out} ->
         for line <- String.split(out, "\n"),
             [_, title, page] <- [Regex.run(~r/^[|+-]\t"(.*)"\t#page=(\d+)/u, line)] do
-          %{title: title, page: String.to_integer(page)}
+          %{title: pdf_doc_text(title), page: String.to_integer(page)}
         end
 
       _ ->
         []
     end
+  end
+
+  # Titres du sommaire en PDFDocEncoding : guillemets et apostrophes typographiques
+  # (octets 0x8D–0x90) lus comme des caractères de contrôle (« l\u0090Ultros »).
+  defp pdf_doc_text(text) do
+    text
+    |> String.replace("\u008D", "“")
+    |> String.replace("\u008E", "”")
+    |> String.replace("\u008F", "‘")
+    |> String.replace("\u0090", "’")
   end
 
   @doc "Lignes de texte de tout le document (ou des pages `first..last`)."
