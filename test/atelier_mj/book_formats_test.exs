@@ -84,6 +84,9 @@ defmodule AtelierMj.BookFormatsTest do
         |> List.flatten()
         |> Kernel.++([line(4, 2180, 13.0, "Jean Dupont (Order #12345678)")])
 
+      # Pages 1 à 4 du PDF numérotées 41 à 44 dans le livre.
+      assert Ocr.page_offset(lines) == -40
+
       kept = Ocr.drop_running_heads(lines)
       assert Enum.map(kept, & &1.text) |> Enum.all?(&String.starts_with?(&1, ["Texte", "Jean"]))
 

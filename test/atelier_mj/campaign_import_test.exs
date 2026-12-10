@@ -140,6 +140,7 @@ defmodule AtelierMj.CampaignImportTest do
     assert [warning] = import.warnings
     assert warning =~ "krakoulibou"
     assert warning =~ "La Tour Effondrée — T3. Nid"
+    assert warning =~ ~r/, p\. \d+\)/
 
     # La fiche du gobelours (annexe) n'est créée qu'une fois.
     assert user |> Cards.list_cards() |> Enum.count(&(&1.name == "Gobelours des brumes")) == 1

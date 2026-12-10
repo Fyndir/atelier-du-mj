@@ -1040,7 +1040,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
     text_by_location = location_texts(lines, section, Map.get(by_name, :levels, %{}))
 
     mentioned =
-      Enum.flat_map(text_by_location, fn {location, text} ->
+      Enum.flat_map(text_by_location, fn {location, text, page} ->
         # « Gaius, le commandant de l'Ordre de Sydon (cf. appendice) » : le
         # renvoi est celui du personnage nommé juste avant.
         part = fn
@@ -1061,14 +1061,17 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
         cited =
           for {n, singular} <- refs ++ aligned do
-            resolve_mention(%{"name" => singular, "count" => n, "location" => location}, by_name)
+            resolve_mention(
+              %{"name" => singular, "count" => n, "location" => location, "page" => page},
+              by_name
+            )
           end
 
         proper = proper_names(text)
 
         named =
           for {n, entry, key} <- scan_known(text, Map.get(by_name, :known, %{})) do
-            %{"name" => entry.name, "count" => n, "location" => location}
+            %{"name" => entry.name, "count" => n, "location" => location, "page" => page}
             |> Map.put("statblock", entry.statblock)
             |> put_named(proper, key)
           end
@@ -1103,6 +1106,10 @@ defmodule AtelierMj.Campaigns.Analyzer do
       |> Map.put("locations", places)
       |> Map.put("statblock", statblock)
       |> put_if("named", Enum.find_value(all, & &1["named"]))
+      |> Map.put(
+        "page",
+        all |> Enum.map(& &1["page"]) |> Enum.reject(&is_nil/1) |> Enum.min(fn -> nil end)
+      )
     end)
     |> Enum.sort_by(& &1["name"])
   end
@@ -1164,7 +1171,8 @@ defmodule AtelierMj.Campaigns.Analyzer do
     texts =
       for {level, li} <- Enum.with_index(level_list),
           level.section != nil,
-          {loc, text} <- location_texts(lines, level.section, Map.get(by_name, :levels, %{})),
+          {loc, text, _page} <-
+            location_texts(lines, level.section, Map.get(by_name, :levels, %{})),
           loc != nil,
           do: {li, loc, normalize_name(text)}
 
@@ -1650,13 +1658,30 @@ defmodule AtelierMj.Campaigns.Analyzer do
       entry && entry.statblock && entry
     end
 
+    # Peuple + profil (« sirène noble », « mage sirène ») : le profil, s'il a
+    # une fiche.
+    profile = strip_people(bare)
+
     cond do
       entry = book.(words) || book.(masculine) -> entry
       Map.has_key?(known, words) or Map.has_key?(known, masculine) -> nil
       bare != masculine and Map.has_key?(known, bare) -> known[bare]
+      profile != bare and Map.has_key?(known, profile) -> known[profile]
       true -> unordered_book_entry(known, bare)
     end
   end
+
+  @peoples ~w(sirene centaure triton minotaure gygan satyre)
+
+  defp strip_people([first, second]) do
+    cond do
+      first in @peoples -> [second]
+      second in @peoples -> [first]
+      true -> [first, second]
+    end
+  end
+
+  defp strip_people(words), do: words
 
   @races ~w(humain humaine elfe nain naine halfelin halfeline gnome
             tieffelin tieffeline drakeide goliath aasimar genasi)
@@ -1828,16 +1853,24 @@ defmodule AtelierMj.Campaigns.Analyzer do
   defp location_texts(lines, section, levels) do
     section_lines = Enum.slice(lines, section.from..section.to//1) |> below_title(levels)
 
-    {acc, current, buf} =
-      Enum.reduce(section_lines, {[], nil, []}, fn {l, i}, {acc, cur, buf} ->
+    # {lieu, texte, page du PDF où commence le texte}
+    first_page = Enum.find_value(section_lines, fn {l, _} -> l.page end)
+
+    {acc, {current, page}, buf} =
+      Enum.reduce(section_lines, {[], {nil, first_page}, []}, fn {l, i}, {acc, cur, buf} ->
         case Enum.find(section.locations, &(&1.index == i)) do
-          nil -> {acc, cur, [l.text | buf]}
-          loc -> {[{cur, join_lines(Enum.reverse(buf))} | acc], "#{loc.code}. #{loc.name}", []}
+          nil ->
+            {acc, cur, [l.text | buf]}
+
+          loc ->
+            {[chunk(cur, buf) | acc], {"#{loc.code}. #{loc.name}", l.page}, []}
         end
       end)
 
-    Enum.reverse([{current, join_lines(Enum.reverse(buf))} | acc])
+    Enum.reverse([chunk({current, page}, buf) | acc])
   end
+
+  defp chunk({location, page}, buf), do: {location, join_lines(Enum.reverse(buf)), page}
 
   # Recolle les mots coupés en fin de ligne (« tis- » + « serands »).
   defp join_lines(texts) do

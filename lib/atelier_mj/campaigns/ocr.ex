@@ -72,9 +72,9 @@ defmodule AtelierMj.Campaigns.Ocr do
       end)
 
     File.rm_rf(work)
-    lines = results |> Enum.flat_map(&elem(&1, 0)) |> drop_running_heads()
+    raw = Enum.flat_map(results, &elem(&1, 0))
     images = Enum.flat_map(results, &elem(&1, 1))
-    {:ok, lines, images}
+    {:ok, drop_running_heads(raw), images, page_offset(raw)}
   end
 
   # --- Une page --------------------------------------------------------------------------------
@@ -189,6 +189,25 @@ defmodule AtelierMj.Campaigns.Ocr do
   defp median(list) do
     sorted = Enum.sort(list)
     Enum.at(sorted, div(length(sorted), 2)) * 1.0
+  end
+
+  # Décalage entre la page du PDF et le numéro imprimé (couverture et pages de
+  # garde non numérotées) : le plus fréquent parmi les numéros lus en marge.
+  @doc false
+  def page_offset(lines) do
+    page_h = lines |> Enum.map(&(&1.y + &1.h)) |> Enum.max(fn -> 0 end)
+
+    lines
+    |> Enum.filter(&(&1.y < page_h * 0.06 or &1.y > page_h * 0.92))
+    |> Enum.flat_map(fn l ->
+      case Regex.run(~r/^\W*(\d{1,4})\b|\b(\d{1,4})\W*$/u, l.text, capture: :all_but_first) do
+        nil -> []
+        groups -> [l.page - (groups |> Enum.find(&(&1 != "")) |> String.to_integer())]
+      end
+    end)
+    |> Enum.frequencies()
+    |> Enum.max_by(&elem(&1, 1), fn -> {0, 0} end)
+    |> then(fn {offset, n} -> if n >= 3, do: offset, else: 0 end)
   end
 
   # Titres courants et numéros de page : lignes des bords haut et bas qui se

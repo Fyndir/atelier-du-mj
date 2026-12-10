@@ -159,6 +159,7 @@ defmodule AtelierMj.AnalyzerEventsTest do
         {2, 10, "Il y a aussi Versi, la prisonnière du temple (cf. appendice)."}
       )
       |> List.insert_at(10, {2, 10, "Un garde (vétéran demi-elfe LN) surveille."})
+      |> List.insert_at(11, {2, 10, "Une sirène (sirène noble CN) chante."})
       |> Kernel.++([
         {4, 25, "APPENDICE E : MONSTRES"},
         {4, 18, "SOLDAT, CAPITAINE"},
@@ -174,7 +175,7 @@ defmodule AtelierMj.AnalyzerEventsTest do
       ])
 
     images = [%{key: "img-2", page: 2, width: 1100, height: 1500, role: "map", zone: "A"}]
-    a = Analyzer.analyze(lines(book), images, creature_names: @names)
+    a = Analyzer.analyze(lines(book), images, creature_names: ["Noble" | @names])
     [d] = a["dungeons"]
     creatures = Enum.flat_map(d["levels"], & &1["creatures"])
     sb = fn re -> Enum.find(a["statblocks"], &(&1["name"] =~ re))["id"] end
@@ -185,5 +186,7 @@ defmodule AtelierMj.AnalyzerEventsTest do
     assert sb.(~r/versi/i) in linked
     refute Enum.any?(creatures, &(&1["name"] =~ ~r/prisonni|tieffelin|demi-elfe/i))
     assert Enum.any?(creatures, &(&1["name"] =~ ~r/^vétéran$/i))
+    assert Enum.any?(creatures, &(&1["name"] == "Noble"))
+    refute Enum.any?(creatures, &(&1["name"] =~ ~r/sirène noble/i))
   end
 end
