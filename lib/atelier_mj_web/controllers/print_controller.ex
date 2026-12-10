@@ -221,7 +221,7 @@ defmodule AtelierMjWeb.PrintController do
         cond do
           "maps" not in parts -> nil
           level.map == nil -> "aucune carte"
-          plan == nil -> "carte non calibrée : tuiles non générées"
+          plan == nil -> "map non calibrée : tuiles non générées"
           true -> nil
         end,
       plan: plan,
