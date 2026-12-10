@@ -858,6 +858,14 @@
       };
       this.el.addEventListener("pointerup", drop);
       this.el.addEventListener("pointercancel", drop);
+      // Plan non calibré : la taille d'une case est cherchée dans l'image.
+      if (this.el.dataset.detectGrid === "true") {
+        const img = this.el.querySelector("img");
+        whenLoaded(img)
+          .then((im) => detectGrid(im))
+          .then((g) => this.pushEvent("grid_detected", g ? { cell: g.cell_w / img.naturalWidth } : {}))
+          .catch(() => this.pushEvent("grid_detected", {}));
+      }
       this.el.addEventListener("click", (e) => {
         if (this.el.dataset.placing !== "true") return;
         if (e.target.closest("[data-piece], button")) return;

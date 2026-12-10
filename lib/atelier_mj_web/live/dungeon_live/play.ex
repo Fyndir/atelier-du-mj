@@ -11,6 +11,9 @@ defmodule AtelierMjWeb.DungeonLive.Play do
   alias AtelierMj.Dungeons.Links
   alias AtelierMjWeb.ImageURL
 
+  # Case par défaut (fraction de la largeur du plan) quand rien ne la donne.
+  @default_cell 0.025
+
   @impl true
   def mount(%{"id" => id}, _session, socket) do
     case Dungeons.get_dungeon(socket.assigns.current_user, id) do
@@ -69,8 +72,20 @@ defmodule AtelierMjWeb.DungeonLive.Play do
       monsters: if(level, do: Dungeons.level_cards(user, level, :npc), else: []),
       items: if(level, do: Dungeons.level_cards(user, level, :item), else: []),
       pieces: if(level, do: Dungeons.list_pieces(level), else: []),
+      cell: level && Dungeons.play_cell(level),
       selected: nil,
       placing: nil
+    )
+  end
+
+  defp put_level(socket, level) do
+    dungeon = socket.assigns.dungeon
+    levels = Enum.map(dungeon.levels, &if(&1.id == level.id, do: level, else: &1))
+
+    assign(socket,
+      level: level,
+      dungeon: %{dungeon | levels: levels},
+      cell: Dungeons.play_cell(level)
     )
   end
 
@@ -188,6 +203,27 @@ defmodule AtelierMjWeb.DungeonLive.Play do
     end
   end
 
+  # Échelle : case détectée dans l'image (plan non calibré) ou réglée à la main.
+  def handle_event("grid_detected", %{"cell" => cell}, %{assigns: %{cell: nil}} = socket)
+      when is_number(cell) and cell > 0 do
+    {:ok, level} = Dungeons.set_play_cell(socket.assigns.level, cell)
+    {:noreply, put_level(socket, level)}
+  end
+
+  def handle_event("grid_detected", _params, socket), do: {:noreply, socket}
+
+  def handle_event("scale", %{"by" => by}, socket) do
+    factor = if by == "up", do: 1.12, else: 1 / 1.12
+
+    {:ok, level} =
+      Dungeons.set_play_cell(
+        socket.assigns.level,
+        (socket.assigns.cell || @default_cell) * factor
+      )
+
+    {:noreply, put_level(socket, level)}
+  end
+
   def handle_event("move_piece", %{"id" => id, "x" => x, "y" => y}, socket)
       when is_number(x) and is_number(y) do
     Dungeons.move_piece(socket.assigns.level, to_int(id), x, y)
@@ -266,6 +302,7 @@ defmodule AtelierMjWeb.DungeonLive.Play do
           class={["play-board", @placing && "placing"]}
           phx-hook="DungeonBoard"
           data-placing={@placing && "true"}
+          data-detect-grid={@cell == nil && !@level.map.gridless && "true"}
         >
           <img src={ImageURL.map_src(@level.map)} alt={@level.map.name} draggable="false" />
           <button
@@ -286,7 +323,7 @@ defmodule AtelierMjWeb.DungeonLive.Play do
             class="play-piece"
             data-piece={p.id}
             id={"piece-#{p.id}"}
-            style={"left: #{p.x * 100}%; top: #{p.y * 100}%"}
+            style={"left: #{p.x * 100}%; top: #{p.y * 100}%; width: #{piece_width(p, @cell)}%"}
             title={p.label}
           >
             <img
@@ -310,8 +347,31 @@ defmodule AtelierMjWeb.DungeonLive.Play do
             </button>
           </div>
         </div>
-        <div :if={@pieces != []} class="play-board-bar">
-          {length(@pieces)} jeton(s) sur le plan
+        <div :if={@level.map} class="play-board-bar">
+          <span class="play-scale" id="play-scale">
+            Échelle des jetons
+            <button
+              type="button"
+              class="btn btn-small"
+              phx-click="scale"
+              phx-value-by="down"
+              id="scale-down"
+              aria-label="Jetons plus petits"
+            >
+              −
+            </button>
+            <button
+              type="button"
+              class="btn btn-small"
+              phx-click="scale"
+              phx-value-by="up"
+              id="scale-up"
+              aria-label="Jetons plus grands"
+            >
+              +
+            </button>
+          </span>
+          <span :if={@pieces != []}>{length(@pieces)} jeton(s) sur le plan</span>
           <button
             type="button"
             class="btn btn-small"
@@ -493,6 +553,12 @@ defmodule AtelierMjWeb.DungeonLive.Play do
       |> Enum.take(2)
       |> Enum.map_join(&String.first/1)
       |> String.upcase()
+
+  # Largeur du jeton en % du plan : case × taille de la créature (G : 2 cases…).
+  defp piece_width(piece, cell) do
+    size = AtelierMj.Tokens.size_from_meta(get_in(piece.card.data || %{}, ["meta"]) || "")
+    Float.round((cell || @default_cell) * size * 100, 3)
+  end
 
   defp piece_number(label) do
     case Regex.run(~r/(\d+)$/, label) do

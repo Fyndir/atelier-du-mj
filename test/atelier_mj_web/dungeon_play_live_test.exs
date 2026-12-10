@@ -70,6 +70,43 @@ defmodule AtelierMjWeb.DungeonPlayLiveTest do
     assert Dungeons.list_pieces(level) == []
   end
 
+  test "jetons à l'échelle des cases du plan", %{conn: conn, user: user, dungeon: d, level: level} do
+    {:ok, blemmye} =
+      Cards.create_card(user, %{
+        kind: "monster",
+        name: "Blemmye",
+        data: %{"meta" => "Géant de Très Grande taille, Chaotique Mauvais"}
+      })
+
+    {:ok, _} = Dungeons.spawn_pieces(user, level, blemmye.id, 1)
+    {:ok, view, _} = live(conn, ~p"/dungeons/#{d.id}/play")
+
+    # Plan calibré (fixture) : case = cell_w_px / width_px ; Très Grande = 3 cases.
+    cell = Dungeons.play_cell(Dungeons.get_level(user, d.id, level.id))
+    [piece] = Dungeons.list_pieces(level)
+    assert render(view) =~ "width: #{Float.round(cell * 3 * 100, 3)}%"
+    assert has_element?(view, "#piece-#{piece.id}")
+
+    # Réglage à la main : plus grand.
+    view |> element("#scale-up") |> render_click()
+    assert Dungeons.get_level(user, d.id, level.id).play_cell > cell
+
+    # Une case détectée n'écrase pas un réglage existant.
+    before = Dungeons.get_level(user, d.id, level.id).play_cell
+    view |> element("#play-board") |> render_hook("grid_detected", %{"cell" => 0.1})
+    assert Dungeons.get_level(user, d.id, level.id).play_cell == before
+  end
+
+  test "taille des créatures écrite en toutes lettres" do
+    assert AtelierMj.Tokens.size_from_meta("Géant de Très Grande taille, Chaotique Mauvais") ==
+             3.0
+
+    assert AtelierMj.Tokens.size_from_meta("Monstruosité de Grande taille") == 2.0
+    assert AtelierMj.Tokens.size_from_meta("Dragon de taille Gigantesque") == 4.0
+    assert AtelierMj.Tokens.size_from_meta("Humanoïde de taille Moyenne") == 1.0
+    assert AtelierMj.Tokens.size_from_meta("Élémentaire de taille G, Neutre") == 2.0
+  end
+
   test "lien depuis la préparation du donjon", %{conn: conn, dungeon: d} do
     {:ok, view, _} = live(conn, ~p"/dungeons/#{d.id}")
     assert has_element?(view, "#play-dungeon[href='/dungeons/#{d.id}/play']")

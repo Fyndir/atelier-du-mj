@@ -113,11 +113,13 @@ defmodule AtelierMj.Tokens do
 
   @doc "Taille du jeton (pouces) d'après « de taille G », « taille TG »…"
   def size_from_meta(meta) do
-    case Regex.run(~r/\btaille\s+(Gig|TG|G|M|P|TP)\b/u, meta) do
-      [_, "Gig"] -> 4.0
-      [_, "TG"] -> 3.0
-      [_, "G"] -> 2.0
-      _ -> 1.0
+    m = String.downcase(meta || "")
+
+    cond do
+      m =~ ~r/\btaille\s+gig\b|gigantesque/u -> 4.0
+      m =~ ~r/\btaille\s+tg\b|tr[eè]s\s+grande/u -> 3.0
+      m =~ ~r/\btaille\s+g\b|\bgrande\s+taille|taille\s+grande/u -> 2.0
+      true -> 1.0
     end
   end
 

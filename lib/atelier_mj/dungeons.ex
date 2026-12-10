@@ -295,6 +295,25 @@ defmodule AtelierMj.Dungeons do
 
   # --- Mode interactif ---------------------------------------------------------------
 
+  @doc """
+  Taille d'une case (1,5 m) sur le plan de l'étage, en fraction de sa largeur :
+  réglée en mode interactif, sinon celle du calibrage du plan, sinon nil.
+  """
+  def play_cell(%Level{play_cell: cell}) when is_number(cell), do: cell
+
+  def play_cell(%Level{map: %{cell_w_px: w, width_px: total, gridless: false}})
+      when is_number(w) and is_integer(total) and total > 0,
+      do: w / total
+
+  def play_cell(_), do: nil
+
+  @doc "Règle la taille d'une case du plan de l'étage pour le mode interactif."
+  def set_play_cell(%Level{} = level, cell) when is_number(cell) do
+    level
+    |> Ecto.Changeset.change(play_cell: cell |> max(0.004) |> min(0.25) |> Float.round(5))
+    |> Repo.update()
+  end
+
   @doc "Place un point d'intérêt sur le plan de son étage (x, y entre 0 et 1) ; nil l'enlève."
   def place_event(%Event{} = event, nil, nil),
     do: event |> Event.position_changeset(nil, nil) |> Repo.update()
