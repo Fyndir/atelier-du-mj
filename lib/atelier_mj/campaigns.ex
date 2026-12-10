@@ -260,7 +260,6 @@ defmodule AtelierMj.Campaigns do
       import: import,
       cache: %{},
       warnings: [],
-      book_versions: [],
       statblocks: statblocks,
       # Usage privé : illustrations des fiches AideDD (case cochée à l'import).
       aidedd_images: opts["aidedd_images"] in [true, "true"]
@@ -298,19 +297,6 @@ defmodule AtelierMj.Campaigns do
 
     {:ok, _} = update_campaign(campaign, %{card_ids: loose_ids})
     warnings = Enum.reverse(state.warnings) |> Enum.uniq()
-
-    warnings =
-      case Enum.reverse(state.book_versions) do
-        [] ->
-          warnings
-
-        names ->
-          warnings ++
-            [
-              "Pas de version 2024 sur AideDD, fiche du livre utilisée : " <>
-                Enum.join(names, ", ") <> "."
-            ]
-      end
 
     progress(import, %{
       status: "generated",
@@ -405,24 +391,17 @@ defmodule AtelierMj.Campaigns do
     where = Dungeons.label(d["name"], creature["location"] || info["name"])
     sb = creature["statblock"] && st.statblocks[creature["statblock"]]
 
-    # Personnage du livre : sa propre fiche. Sinon version 2024 d'abord (AideDD),
-    # puis la fiche du livre, sinon alerte.
-    character? = sb != nil and (sb["character"] != nil or sb["book"] == true)
-
+    # La fiche du livre prime (personnage ou monstre, même s'il existe sur
+    # AideDD : l'empyréen du livre n'est pas celui du Manuel des monstres).
+    # Sinon la version 2024 d'AideDD, sinon alerte.
     {st, card} =
-      case if(character?, do: {st, :book}, else: card_from_aidedd(st, creature["name"])) do
-        {st, :book} ->
-          card_from_statblock(st, sb)
-
-        {st, card} when card != nil ->
-          {st, card}
-
-        {st, nil} when sb != nil ->
-          st = note_2014(st, creature["name"])
-          card_from_statblock(st, sb)
-
-        {st, nil} ->
-          {warn_missing(st, creature["name"], where), nil}
+      if sb != nil do
+        card_from_statblock(st, sb)
+      else
+        case card_from_aidedd(st, creature["name"]) do
+          {st, nil} -> {warn_missing(st, creature["name"], where), nil}
+          found -> found
+        end
       end
 
     if card do
@@ -468,7 +447,7 @@ defmodule AtelierMj.Campaigns do
         # génériques seulement, pas les personnages du livre).
         card =
           if st[:aidedd_images] == true and is_nil(card.image_path) and sb["character"] == nil and
-               sb["book"] != true,
+               sb["kind"] != "npc",
              do: image_2014(card, card.name),
              else: card
 
@@ -568,17 +547,6 @@ defmodule AtelierMj.Campaigns do
         )
 
       %{st | cache: Map.put(st.cache, key, true)}
-    end
-  end
-
-  # Créature sans version 2024 : la fiche du livre (format 2014) est utilisée.
-  defp note_2014(st, name) do
-    key = {:note_2014, Analyzer.normalize_name(name)}
-
-    if st.cache[key] do
-      st
-    else
-      %{st | cache: Map.put(st.cache, key, true), book_versions: [name | st.book_versions]}
     end
   end
 

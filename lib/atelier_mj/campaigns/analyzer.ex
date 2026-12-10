@@ -1297,7 +1297,39 @@ defmodule AtelierMj.Campaigns.Analyzer do
         {String.split(normalize_name(sb["name"])), %{name: sb["name"], statblock: sb["id"]}}
       end
 
-    Map.new(aidedd ++ aliases ++ book)
+    # Nom générique cité seul (« Talieus (empyréen LN) ») alors que le livre n'a
+    # que des variantes (« Jeune empyréen », « Ancien empyréen ») : la fiche du
+    # livre prime sur AideDD, la variante la plus puissante.
+    variants =
+      for {words, %{statblock: nil}} <- aidedd ++ aliases,
+          sb = book_variant(statblocks, words),
+          do: {words, %{name: sb["name"], statblock: sb["id"]}}
+
+    Map.new(aidedd ++ aliases ++ variants ++ book)
+  end
+
+  # Seuls les âges font une variante : « Chef gobelin » n'est pas « un gobelin ».
+  @ages ~w(jeune ancien ancienne adulte vieux vieil vieille)
+
+  defp book_variant(statblocks, words) do
+    n = length(words)
+
+    statblocks
+    |> Enum.filter(fn sb ->
+      own = String.split(normalize_name(sb["name"] || ""))
+
+      sb["character"] == nil and (sb["kind"] == "monster" or sb["book"] == true) and
+        length(own) == n + 1 and Enum.take(own, -n) == words and hd(own) in @ages
+    end)
+    |> Enum.max_by(&challenge/1, fn -> nil end)
+  end
+
+  defp challenge(sb) do
+    case Regex.run(~r/(?:Dangerosité|FP)\s*:?\s*(\d+)(?:\s*\/\s*(\d+))?/iu, sb["text"] || "") do
+      [_, a, b] -> String.to_integer(a) / String.to_integer(b)
+      [_, a] -> String.to_integer(a)
+      _ -> 0
+    end
   end
 
   defp scan_known(_text, known) when map_size(known) == 0, do: []
@@ -1571,6 +1603,11 @@ defmodule AtelierMj.Campaigns.Analyzer do
       Map.has_key?(by_name, normalize_name(name)) ->
         mention
 
+      # Fiche du livre sous un nom générique ou au féminin (« empyréen » →
+      # « Ancien empyréen », « jeune empyréenne » → « Jeune empyréen »).
+      entry = book_entry(name, by_name) ->
+        %{mention | "name" => entry.name} |> Map.put("statblock", entry.statblock)
+
       sb = mentioned_character(name, characters) ->
         %{mention | "name" => sb["name"], "count" => 1} |> Map.put("statblock", sb["id"])
 
@@ -1580,6 +1617,17 @@ defmodule AtelierMj.Campaigns.Analyzer do
       true ->
         mention
     end
+  end
+
+  defp book_entry(name, by_name) do
+    known = Map.get(by_name, :known, %{})
+    words = String.split(normalize_name(name))
+    masculine = Enum.map(words, &String.replace(&1, ~r/enne$/, "en"))
+
+    Enum.find_value([words, masculine], fn w ->
+      entry = known[w]
+      entry && entry.statblock && entry
+    end)
   end
 
   # Nom propre de la mention qui est celui d'un personnage, sauf en complément
