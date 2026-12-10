@@ -238,6 +238,7 @@ defmodule AtelierMjWeb.CardLive.Show do
           case assigns.card.kind do
             "monster" -> @monster_fields
             "spell" -> @spell_fields
+            "table" -> [{"meta", "Sous-titre (ex. : livre, chapitre)"}]
             _ -> [{"meta", "Type, rareté, harmonisation"}]
           end,
         fmt: CardComponents.format(assigns.format)
@@ -446,7 +447,7 @@ defmodule AtelierMjWeb.CardLive.Show do
               </button>
             <% end %>
 
-            <%= if @card.kind in ["spell", "item"] do %>
+            <%= if @card.kind in ["spell", "item", "table"] do %>
               <div class="field">
                 <label for="card_data_text">Description</label>
                 <textarea name="card[data][text]" id="card_data_text" rows="10" phx-debounce="600">{@d["text"]}</textarea>

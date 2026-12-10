@@ -1,6 +1,6 @@
 defmodule AtelierMj.Cards.Card do
   @moduledoc """
-  Carte de jeu D&D 2024 : monstre, sort ou objet magique.
+  Carte de jeu D&D 2024 : monstre, PNJ, objet magique ou tableau de référence.
 
   Le contenu est stocké dans `data` (JSON), avec des champs propres à chaque
   type (voir `fields/1`). Les sections de monstre (Traits, Actions…) sont des
@@ -10,7 +10,7 @@ defmodule AtelierMj.Cards.Card do
   use Ecto.Schema
   import Ecto.Changeset
 
-  @kinds ~w(monster npc spell item)
+  @kinds ~w(monster npc spell item table)
 
   @fields %{
     "monster" =>
@@ -18,7 +18,9 @@ defmodule AtelierMj.Cards.Card do
     "npc" =>
       ~w(meta ac initiative hp speed skills vulnerabilities resistances immunities gear senses languages cr source),
     "spell" => ~w(meta casting_time range components duration text higher_levels source),
-    "item" => ~w(meta text source)
+    "item" => ~w(meta text source),
+    # Tableau de référence du livre (liste de sorts de domaine, table de rencontres…).
+    "table" => ~w(meta text source)
   }
 
   @abilities ~w(for dex con int sag cha)
@@ -53,7 +55,12 @@ defmodule AtelierMj.Cards.Card do
 
   # Les sorts restent lisibles (anciennes cartes) mais ne se créent plus.
   def kind_options,
-    do: [{"Monstre", "monster"}, {"PNJ", "npc"}, {"Objet magique", "item"}]
+    do: [
+      {"Monstre", "monster"},
+      {"PNJ", "npc"},
+      {"Objet magique", "item"},
+      {"Tableau de référence", "table"}
+    ]
 
   @doc "Les PNJ utilisent la mise en page d'un monstre."
   def stat_block?(kind), do: kind in ["monster", "npc"]
@@ -64,6 +71,7 @@ defmodule AtelierMj.Cards.Card do
   def kind_label("gm"), do: "Aide du MJ"
   def kind_label("spell"), do: "Sort"
   def kind_label("item"), do: "Objet magique"
+  def kind_label("table"), do: "Tableau de référence"
   def kind_label(_), do: "Carte"
 
   def fields(kind), do: Map.fetch!(@fields, kind)

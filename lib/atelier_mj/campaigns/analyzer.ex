@@ -93,6 +93,8 @@ defmodule AtelierMj.Campaigns.Analyzer do
       |> classify_by_appendix(lines, levels)
       |> add_variants(lines, levels)
 
+    {statblocks, tables} = add_tables(statblocks, lines)
+
     items = attach_item_art(items, images, lines, MapSet.new(statblocks, & &1["image"]))
 
     by_name =
@@ -127,6 +129,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
       "dungeons" => dungeons,
       "statblocks" => statblocks,
       "items" => items,
+      "tables" => tables,
       "images" => images,
       # Plans qui ne sont celui d'aucun niveau : cartes d'ensemble (continent,
       # îles, cité), sans grille.
@@ -1773,6 +1776,158 @@ defmodule AtelierMj.Campaigns.Analyzer do
       nil -> length(lines)
       j -> i + 1 + j
     end
+  end
+
+  # --- Tableaux de référence ------------------------------------------------------------------
+  #
+  # Fiche qui renvoie à un tableau du livre (« cf. liste de sorts de domaine »
+  # pour les empyréens) : chaque section du tableau (« DOMAINE DE LA GUERRE »)
+  # devient une carte « tableau de référence », reconstruite ligne par ligne
+  # d'après la position des morceaux lus par l'OCR (libellé et valeur séparés).
+
+  @table_ref ~r/\bcf\.\s+((?:la |le |les )?(?:liste|table|tableau)(?: [\p{Ll}'’-]+){1,6})/u
+  @table_generic ~w(liste table tableau sort sorts la le les de des du)
+
+  defp add_tables(statblocks, lines) do
+    {statblocks, tables} =
+      Enum.map_reduce(statblocks, [], fn sb, tables ->
+        refs =
+          Regex.scan(@table_ref, String.replace(sb["text"], "\n", " "), capture: :all_but_first)
+          |> List.flatten()
+          |> Enum.uniq()
+
+        Enum.reduce(refs, {sb, tables}, fn phrase, {sb, tables} ->
+          keys =
+            phrase |> normalize_name() |> String.split() |> Enum.reject(&(&1 in @table_generic))
+
+          # Tableau déjà lu pour une autre fiche (jeune et ancien empyréen) : le même.
+          {ids, tables} =
+            lines
+            |> table_sections(keys, sb, phrase, length(tables))
+            |> Enum.reduce({[], tables}, fn t, {ids, tables} ->
+              case Enum.find(tables, &(&1["name"] == t["name"] and &1["page"] == t["page"])) do
+                nil -> {ids ++ [t["id"]], tables ++ [t]}
+                same -> {ids ++ [same["id"]], tables}
+              end
+            end)
+
+          {Map.update(sb, "tables", ids, &Enum.uniq(&1 ++ ids)), tables}
+        end)
+      end)
+
+    {statblocks, tables}
+  end
+
+  # Sections du tableau : titres en capitales qui contiennent le mot clé
+  # (« DOMAINE »), sur les pages qui précèdent la fiche.
+  defp table_sections(_lines, [], _sb, _phrase, _n), do: []
+
+  defp table_sections(lines, keys, sb, phrase, n) do
+    window =
+      for {l, i} <- lines, l.page >= sb["page"] - 4, l.page <= sb["page"], i < sb["index"], do: l
+
+    heading? = fn l ->
+      t = String.trim(l.text)
+
+      String.length(t) >= 6 and String.length(t) <= 50 and String.upcase(t) == t and
+        t =~ ~r/\p{Lu}{3}/u
+    end
+
+    sections =
+      for l <- window,
+          heading?.(l),
+          words = String.split(normalize_name(l.text)),
+          Enum.any?(keys, &(&1 in words)),
+          do: l
+
+    # Le titre général (« DOMAINES DIVINS ») sert de sous-titre ; seules les
+    # sections qui ont des lignes deviennent des cartes.
+    group =
+      case sections do
+        [first | _] -> pretty(first.text)
+        [] -> nil
+      end
+
+    sections
+    |> Enum.map(fn h -> {h, table_rows(window, h, heading?)} end)
+    |> Enum.filter(fn {_, rows} -> length(rows) >= 2 end)
+    |> Enum.with_index(n + 1)
+    |> Enum.map(fn {{h, rows}, k} ->
+      %{
+        "id" => "tb#{k}",
+        "name" => pretty(h.text),
+        "group" => group,
+        "page" => h.page,
+        "ref" => phrase,
+        "text" => Enum.join(rows, "\n")
+      }
+    end)
+  end
+
+  # Lignes d'une section : celles de sa colonne, sous le titre et jusqu'au
+  # titre suivant ; les morceaux à la même hauteur forment une ligne
+  # (« Sorts de niveau 1 » + « : balisage, injonction »).
+  defp table_rows(window, h, heading?) do
+    column = Enum.filter(window, &(&1.page == h.page and &1.x >= h.x - 40 and &1.x < h.x + 650))
+
+    stop =
+      column
+      |> Enum.filter(&(&1.y > h.y and heading?.(&1)))
+      |> Enum.map(& &1.y)
+      |> Enum.min(fn -> :infinity end)
+
+    column
+    |> Enum.filter(&(&1.y > h.y and &1.y < stop and not heading?.(&1)))
+    |> Enum.map(&%{&1 | text: clean_cell(&1.text)})
+    |> Enum.reject(&(&1.text == ""))
+    |> Enum.sort_by(& &1.y)
+    |> Enum.chunk_while(
+      [],
+      fn l, acc ->
+        case acc do
+          [prev | _] when abs(l.y - prev.y) <= 14 -> {:cont, [l | acc]}
+          [] -> {:cont, [l]}
+          _ -> {:cont, Enum.reverse(acc), [l]}
+        end
+      end,
+      fn
+        [] -> {:cont, []}
+        acc -> {:cont, Enum.reverse(acc), []}
+      end
+    )
+    |> Enum.map(fn parts ->
+      parts
+      |> Enum.sort_by(&{if(&1.text =~ ~r/^\p{Lu}/u, do: 0, else: 1), &1.x})
+      |> Enum.map_join(" ", & &1.text)
+    end)
+    # Ligne coupée (« liberté de mouvement ») : suite de la précédente.
+    |> Enum.reduce([], fn row, acc ->
+      case acc do
+        [prev | rest] when row != "" ->
+          if(row =~ ~r/^\p{Ll}/u, do: ["#{prev} #{row}" | rest], else: [row | acc])
+
+        _ ->
+          [row | acc]
+      end
+    end)
+    |> Enum.reverse()
+    |> Enum.map(fn row ->
+      row
+      |> String.replace(~r/\s*:\s*(?::\s*)?/u, " : ")
+      |> String.replace(~r/['’]{2,}/u, "'")
+      |> String.replace(~r/^Sorts de niveau\s+(\d)\s*(?::\s*)?/iu, "Niveau \\1 : ")
+      |> String.replace(~r/\s+/u, " ")
+      |> String.trim()
+    end)
+    |> Enum.reject(&(&1 == ""))
+  end
+
+  # Puces et bruit d'OCR (« + », « 0 », « L2 ») retirés d'un morceau de ligne.
+  defp clean_cell(text) do
+    text
+    |> String.replace(~r/^[+•*·]\s*/u, "")
+    |> String.trim()
+    |> then(fn t -> if t =~ ~r/^(?:\p{L}?\d{1,2}|\p{L})$/u, do: "", else: t end)
   end
 
   # --- Annexes du livre -----------------------------------------------------------------------

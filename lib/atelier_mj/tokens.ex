@@ -125,7 +125,8 @@ defmodule AtelierMj.Tokens do
     "monster" => "#7a200d",
     "npc" => "#2f5d3a",
     "spell" => "#1f4b7a",
-    "item" => "#5b3d8a"
+    "item" => "#5b3d8a",
+    "table" => "#6b5a2e"
   }
 
   @doc "Jeton générique : disque coloré selon le type, initiales du nom."

@@ -88,14 +88,14 @@ defmodule AtelierMjWeb.CardsLiveTest do
   end
 
   test "nouvelle carte vierge de chaque type", %{conn: conn, user: user} do
-    for kind <- ~w(monster npc item) do
+    for kind <- ~w(monster npc item table) do
       {:ok, view, _html} = live(conn, ~p"/cards")
       view |> element("button[phx-value-kind=#{kind}]") |> render_click()
       assert {_path, _flash} = assert_redirect(view)
     end
 
     assert user |> Cards.list_cards() |> Enum.map(& &1.kind) |> Enum.sort() ==
-             Enum.sort(~w(monster npc item))
+             Enum.sort(~w(monster npc item table))
   end
 
   test "nouvelle carte vierge et sélection à imprimer", %{conn: conn, user: user} do

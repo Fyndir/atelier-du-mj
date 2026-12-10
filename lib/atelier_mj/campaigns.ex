@@ -275,6 +275,7 @@ defmodule AtelierMj.Campaigns do
       cache: %{},
       warnings: [],
       statblocks: statblocks,
+      tables: a["tables"] || [],
       # Usage privé : illustrations des fiches AideDD (case cochée à l'import).
       aidedd_images: opts["aidedd_images"] in [true, "true"]
     }
@@ -470,9 +471,55 @@ defmodule AtelierMj.Campaigns do
         count = max(creature["count"] || 1, (current && current.quantity) || 0)
         Tokens.set_item(sheet, token.id, %{quantity: count})
       end
-    end
 
-    st
+      # Tableaux auxquels renvoie la fiche (sorts de domaine des empyréens).
+      Enum.reduce((sb && sb["tables"]) || [], st, fn id, st ->
+        {st, table} = table_card(st, id)
+
+        if table,
+          do:
+            Dungeons.add_card(
+              st.user,
+              Dungeons.get_level(st.user, level.dungeon_id, level.id),
+              table.id,
+              :npc
+            )
+
+        st
+      end)
+    else
+      st
+    end
+  end
+
+  defp table_card(st, id) do
+    case Map.fetch(st.cache, {:table, id}) do
+      {:ok, card} ->
+        {st, card}
+
+      :error ->
+        card =
+          case Enum.find(st.tables, &(&1["id"] == id)) do
+            nil ->
+              nil
+
+            t ->
+              {:ok, card} =
+                Cards.create_card(st.user, %{
+                  kind: "table",
+                  name: String.slice(t["name"], 0, 160),
+                  data: %{
+                    "meta" => "#{t["group"] || "Tableau"} (p. #{book_page(st, t)})",
+                    "text" => t["text"],
+                    "source" => st.import.filename
+                  }
+                })
+
+              card
+          end
+
+        {%{st | cache: Map.put(st.cache, {:table, id}, card)}, card}
+    end
   end
 
   defp card_from_statblock(st, sb) do
