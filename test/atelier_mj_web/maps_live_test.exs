@@ -116,6 +116,43 @@ defmodule AtelierMjWeb.MapsLiveTest do
 
   defp count(html, regex), do: length(Regex.scan(regex, html))
 
+  test "écarter des tuiles au calibrage : l'impression en tient compte", %{
+    conn: conn,
+    user: user
+  } do
+    map = map_fixture(user, calibrated: true)
+    {:ok, map} = Maps.update_print_settings(map, %{cell_size_in: "3", margin_in: "0.25"})
+    {:ok, plan} = Maps.tile_plan(map)
+    [first | _] = labels = Enum.map(plan.tiles, & &1.label)
+    total = length(labels)
+
+    {:ok, view, html} = live(conn, ~p"/maps/#{map.id}")
+    assert html =~ "#{total} / #{total} tuile(s) à imprimer"
+
+    # Clic sur une tuile de la map : écartée, et enregistrée avec la map.
+    html = view |> element("#tile-#{first}") |> render_click()
+    assert html =~ "#{total - 1} / #{total} tuile(s) à imprimer"
+    assert Maps.get_map(user, map.id).excluded_tiles == [first]
+
+    # L'impression part de ce choix…
+    html = conn |> get(~p"/print/maps/#{map.id}") |> html_response(200)
+    assert count(html, ~r/data-tile="/) == total - 1
+    refute html =~ ~s(data-tile="#{first}")
+
+    # … mais « Tout cocher » sur la page d'impression les reprend toutes.
+    html =
+      conn |> get(~p"/print/maps/#{map.id}?#{[tiles: labels]}") |> html_response(200)
+
+    assert count(html, ~r/data-tile="/) == total
+
+    # Un second clic la reprend ; changer l'échelle remet le choix à zéro.
+    view |> element("#tile-#{first}") |> render_click()
+    assert Maps.get_map(user, map.id).excluded_tiles == []
+    view |> element("#tile-#{first}") |> render_click()
+    {:ok, map} = Maps.update_print_settings(Maps.get_map(user, map.id), %{cell_size_in: "2"})
+    assert map.excluded_tiles == []
+  end
+
   test "impossible d'accéder à la carte d'un autre utilisateur", %{conn: conn} do
     map = map_fixture(user_fixture())
     assert conn |> get(~p"/files/maps/#{map.id}") |> response(404)

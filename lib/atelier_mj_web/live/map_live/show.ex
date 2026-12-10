@@ -196,6 +196,23 @@ defmodule AtelierMjWeb.MapLive.Show do
     end
   end
 
+  # --- Tuiles à imprimer -------------------------------------------------------
+
+  def handle_event("toggle_tile", %{"label" => label}, socket) do
+    if socket.assigns.plan && Enum.any?(socket.assigns.plan.tiles, &(&1.label == label)) do
+      {:ok, map} = Maps.toggle_tile(socket.assigns.map, label)
+      {:noreply, assign(socket, map: map)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("tiles_all", %{"keep" => keep}, socket) do
+    excluded = if keep == "none", do: Enum.map(socket.assigns.plan.tiles, & &1.label), else: []
+    {:ok, map} = Maps.set_excluded_tiles(socket.assigns.map, excluded)
+    {:noreply, assign(socket, map: map)}
+  end
+
   # --- Effacement des textes et numéros ---------------------------------------
 
   def handle_event("ocr", _params, socket) do
@@ -527,13 +544,26 @@ defmodule AtelierMjWeb.MapLive.Show do
             <g :if={@plan && !@proposal} class="tiles">
               <g :for={t <- @plan.tiles}>
                 <rect
+                  id={"tile-#{t.label}"}
                   x={t.src_x}
                   y={t.src_y}
                   width={t.src_w}
                   height={t.src_h}
-                  class="tile-rect"
+                  class={[
+                    "tile-rect",
+                    @mode == :view && "tile-rect-pick",
+                    t.label in @map.excluded_tiles && "tile-rect-off"
+                  ]}
                   vector-effect="non-scaling-stroke"
-                />
+                  phx-click={@mode == :view && "toggle_tile"}
+                  phx-value-label={t.label}
+                >
+                  <title>
+                    Tuile {t.label} : {if t.label in @map.excluded_tiles,
+                      do: "pas imprimée (cliquer pour l'imprimer)",
+                      else: "imprimée (cliquer pour l'écarter)"}
+                  </title>
+                </rect>
                 <text
                   x={t.src_x + t.src_w / 2}
                   y={t.src_y + t.src_h / 2}
@@ -719,6 +749,25 @@ defmodule AtelierMjWeb.MapLive.Show do
           </.form>
 
           <div :if={@plan} class="plan-summary" id="plan-summary">
+            <p id="tiles-choice">
+              <strong>
+                {length(Maps.default_tiles(@map, @plan))} / {length(@plan.tiles)} tuile(s) à imprimer
+              </strong>
+              <span class="muted">
+                — cliquez sur une tuile de la map pour l'écarter ou la reprendre.
+              </span>
+              <.button
+                :if={@map.excluded_tiles != []}
+                type="button"
+                phx-click="tiles_all"
+                phx-value-keep="all"
+              >
+                Tout cocher
+              </.button>
+              <.button type="button" phx-click="tiles_all" phx-value-keep="none">
+                Tout décocher
+              </.button>
+            </p>
             <p>
               <strong>{length(@plan.tiles)} page(s)</strong>
               — {@plan.cols} × {@plan.rows} tuiles de {elem(@plan.cells_per_tile, 0)} × {elem(

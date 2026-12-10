@@ -82,7 +82,9 @@ defmodule AtelierMjWeb.PrintHTML do
       <.tile_grid map={@map} plan={@plan} selected={@selected} name="tiles[]" />
       <div class="tile-picker-actions">
         <span>{length(@selected)} / {length(@plan.tiles)} tuile(s) à imprimer</span>
-        <a href={map_print_path(@map, @show_grid, :all)} class="btn">Tout cocher</a>
+        <a href={map_print_path(@map, @show_grid, Enum.map(@plan.tiles, & &1.label))} class="btn">
+          Tout cocher
+        </a>
         <a href={map_print_path(@map, @show_grid, [])} class="btn">Tout décocher</a>
         <noscript><button type="submit" class="btn">Appliquer</button></noscript>
       </div>
@@ -137,9 +139,9 @@ defmodule AtelierMjWeb.PrintHTML do
     end
   end
 
-  @doc "Sélection à garder dans les liens : `:all` quand toutes les tuiles sont cochées."
-  def selection(selected, plan),
-    do: if(length(selected) == length(plan.tiles), do: :all, else: selected)
+  @doc "Sélection à garder dans les liens : `:all` (choix du calibrage) quand elle n'a pas changé."
+  def selection(selected, map, plan),
+    do: if(selected == AtelierMj.Maps.default_tiles(map, plan), do: :all, else: selected)
 
   # Échelle des vignettes (rem par pixel de la carte) : la grille tient dans
   # 18 rem de large et 14 rem de haut.

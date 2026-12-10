@@ -20,14 +20,14 @@
       </span>
       <a
         :if={!@show_grid}
-        href={map_print_path(@map, true, selection(@selected, @plan))}
+        href={map_print_path(@map, true, selection(@selected, @map, @plan))}
         class="btn"
       >
         Afficher la grille
       </a>
       <a
         :if={@show_grid}
-        href={map_print_path(@map, false, selection(@selected, @plan))}
+        href={map_print_path(@map, false, selection(@selected, @map, @plan))}
         class="btn"
       >
         Masquer la grille

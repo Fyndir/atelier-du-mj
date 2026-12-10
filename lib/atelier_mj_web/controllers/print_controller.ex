@@ -15,7 +15,7 @@ defmodule AtelierMjWeb.PrintController do
 
     with %{} = map <- Maps.get_map(user, id),
          {:ok, plan} <- Maps.tile_plan(map) do
-      selected = selected_tiles(plan, params["tiles"])
+      selected = selected_tiles(map, plan, params["tiles"])
 
       Logger.info(
         "Impression de la carte « #{map.name} » : #{length(selected)}/#{length(plan.tiles)} page(s)",
@@ -52,15 +52,16 @@ defmodule AtelierMjWeb.PrintController do
     end
   end
 
-  # Tuiles cochées (`tiles[]=A1&tiles[]=B2`, ou `tiles=A1,B2`) ; toutes par défaut.
+  # Tuiles cochées (`tiles[]=A1&tiles[]=B2`, ou `tiles=A1,B2`) ; par défaut, celles
+  # gardées au calibrage de la map.
   # Le formulaire envoie toujours une valeur vide, pour qu'« aucune case cochée »
   # se distingue de l'absence de choix.
   defp level_tiles(%{} = tiles, level_id), do: tiles[to_string(level_id)]
   defp level_tiles(_tiles, _level_id), do: nil
 
-  defp selected_tiles(plan, nil), do: Enum.map(plan.tiles, & &1.label)
+  defp selected_tiles(map, plan, nil), do: Maps.default_tiles(map, plan)
 
-  defp selected_tiles(plan, tiles) do
+  defp selected_tiles(_map, plan, tiles) do
     wanted = tiles |> List.wrap() |> Enum.flat_map(&String.split(&1, ",")) |> MapSet.new()
     for t <- plan.tiles, MapSet.member?(wanted, t.label), do: t.label
   end
@@ -243,7 +244,7 @@ defmodule AtelierMjWeb.PrintController do
           true -> nil
         end,
       plan: plan,
-      selected: plan && selected_tiles(plan, level_tiles(tiles, level.id)),
+      selected: plan && selected_tiles(level.map, plan, level_tiles(tiles, level.id)),
       arrangement: arrangement,
       cards: npcs ++ items,
       npcs: npcs,

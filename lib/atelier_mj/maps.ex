@@ -64,6 +64,24 @@ defmodule AtelierMj.Maps do
     map |> DungeonMap.print_changeset(attrs) |> Repo.update()
   end
 
+  @doc "Coche ou décoche une tuile (décochée : pas imprimée par défaut)."
+  def toggle_tile(%DungeonMap{} = map, label) do
+    excluded =
+      if label in map.excluded_tiles,
+        do: List.delete(map.excluded_tiles, label),
+        else: [label | map.excluded_tiles]
+
+    map |> DungeonMap.tiles_changeset(excluded) |> Repo.update()
+  end
+
+  @doc "Coche toutes les tuiles (`[]`) ou n'en garde aucune (toutes les étiquettes)."
+  def set_excluded_tiles(%DungeonMap{} = map, labels),
+    do: map |> DungeonMap.tiles_changeset(labels) |> Repo.update()
+
+  @doc "Tuiles imprimées par défaut : toutes sauf celles décochées au calibrage."
+  def default_tiles(%DungeonMap{excluded_tiles: excluded}, plan),
+    do: for(t <- plan.tiles, t.label not in (excluded || []), do: t.label)
+
   @doc """
   Remplace l'image par sa version sans textes. L'image d'origine est conservée
   (une seule fois : un second nettoyage remplace la version nettoyée). L'image
