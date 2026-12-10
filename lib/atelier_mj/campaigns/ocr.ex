@@ -314,6 +314,8 @@ defmodule AtelierMj.Campaigns.Ocr do
   # entier — et non le plus grand rectangle intérieur, qui rognait les dessins
   # détourés (Versi). Le cadre est resserré sur les lignes et colonnes bien
   # remplies : une ombre fine le long du bord de page ne l'étire pas sur le texte.
+  # Colonnes d'abord : la colonne de texte voisine écartée, la tête d'un
+  # portrait (plus étroite que les épaules) reste dans le cadre (Acaste).
   @art_min_share 0.03
   @art_max 4
   @art_fill 0.25
@@ -348,10 +350,10 @@ defmodule AtelierMj.Campaigns.Ocr do
 
   defp tight_rect(cells) do
     {is, js} = Enum.unzip(cells)
-    {y0, y1} = dense_run(is, Enum.max(js) - Enum.min(js) + 1)
-    inner = Enum.filter(cells, fn {i, _} -> i >= y0 and i <= y1 end)
-    {_, js} = Enum.unzip(inner)
-    {x0, x1} = dense_run(js, y1 - y0 + 1)
+    {x0, x1} = dense_run(js, Enum.max(is) - Enum.min(is) + 1)
+    inner = Enum.filter(cells, fn {_, j} -> j >= x0 and j <= x1 end)
+    {is, _} = Enum.unzip(inner)
+    {y0, y1} = dense_run(is, x1 - x0 + 1)
     {x0, y0, x1 - x0 + 1, y1 - y0 + 1}
   end
 

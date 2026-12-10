@@ -1033,14 +1033,25 @@ defmodule AtelierMj.Campaigns.Analyzer do
   # Style 2014 : « dix soldats (gardes LN) », « une liche (liche N) ».
   @alignment_mention ~r/(?:\b(\d{1,2}|un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|douze)\s+(?:[\p{L}'’-]+\s+){0,3})?\(((?:\p{L}[\p{L}'’-]*)(?:\s+\p{L}[\p{L}'’-]*){0,3}?)\s+(?:LB|NB|CB|LN|N|CN|LM|NM|CM|NA)\)/u
 
+  # Race qui suit le nom d'une créature (« capitaine demi-orc »).
+  @race_suffix ~r/(?<=\S)(?:\s+(?:demi-(?:orc|orque|elfe)|humaine?|elfe|naine?|halfeline?|gnome|tieffeline?|drakéide|goliath|aasimar|genasi)s?)+$/iu
+
   defp creatures(lines, section, statblocks, by_name) do
     text_by_location = location_texts(lines, section, Map.get(by_name, :levels, %{}))
 
     mentioned =
       Enum.flat_map(text_by_location, fn {location, text} ->
+        # « Gaius, le commandant de l'Ordre de Sydon (cf. appendice) » : le
+        # renvoi est celui du personnage nommé juste avant.
+        part = fn
+          {s, l} when s >= 0 -> binary_part(text, s, l)
+          _ -> ""
+        end
+
         refs =
-          for [_, count, name | _] <- Regex.scan(@mention, text) do
-            count_and_name(count, name)
+          for [{start, _}, count, name | _] <- Regex.scan(@mention, text, return: :index) do
+            {n, singular} = count_and_name(part.(count), part.(name))
+            {n, appositive(binary_part(text, 0, start), by_name) || singular}
           end
 
         aligned =
@@ -1614,20 +1625,82 @@ defmodule AtelierMj.Campaigns.Analyzer do
       name =~ @naming ->
         %{mention | "name" => String.replace(name, @naming, ""), "count" => 1}
 
+      # Race après le nom (« vétéran demi-elfe ») : la fiche générique.
+      name =~ @race_suffix ->
+        %{mention | "name" => String.replace(name, @race_suffix, "")}
+
       true ->
         mention
     end
   end
 
+  # Fiche d'une mention : celle du livre telle quelle ou au masculin ; sinon,
+  # sans la race qui suit le nom (« capitaine demi-orc », « maître d'armes
+  # elfe »), la fiche connue (livre ou AideDD) ; sinon la seule fiche du livre
+  # aux mêmes mots, dans un autre ordre ou avec un mot de plus (« satyre
+  # ménestrel » → « Ménestrel satyre », « capitaine » → « Soldat, capitaine »).
   defp book_entry(name, by_name) do
     known = Map.get(by_name, :known, %{})
     words = String.split(normalize_name(name))
     masculine = Enum.map(words, &String.replace(&1, ~r/enne$/, "en"))
+    bare = strip_race(masculine)
 
-    Enum.find_value([words, masculine], fn w ->
+    book = fn w ->
       entry = known[w]
       entry && entry.statblock && entry
+    end
+
+    cond do
+      entry = book.(words) || book.(masculine) -> entry
+      Map.has_key?(known, words) or Map.has_key?(known, masculine) -> nil
+      bare != masculine and Map.has_key?(known, bare) -> known[bare]
+      true -> unordered_book_entry(known, bare)
+    end
+  end
+
+  @races ~w(humain humaine elfe nain naine halfelin halfeline gnome
+            tieffelin tieffeline drakeide goliath aasimar genasi)
+
+  defp strip_race([_] = words), do: words
+
+  defp strip_race(words) do
+    case Enum.take(words, -2) do
+      ["demi", w] when w in ["orc", "orque", "elfe"] and length(words) > 2 ->
+        strip_race(Enum.drop(words, -2))
+
+      [_, last] when last in @races ->
+        strip_race(Enum.drop(words, -1))
+
+      _ ->
+        words
+    end
+  end
+
+  defp unordered_book_entry(_known, []), do: nil
+
+  defp unordered_book_entry(known, words) do
+    set = MapSet.new(words)
+
+    known
+    |> Enum.filter(fn {k, e} ->
+      e.statblock != nil and (length(k) - length(words)) in 0..1 and
+        MapSet.subset?(set, MapSet.new(k))
     end)
+    |> Enum.uniq_by(fn {_, e} -> e.statblock end)
+    |> case do
+      [{_, entry}] -> entry
+      _ -> nil
+    end
+  end
+
+  defp appositive(before, by_name) do
+    with [_, word] <-
+           Regex.run(~r/(\p{Lu}[\p{L}'’-]+),\s*(?:(?:le|la|les|l['’])\s*)?$/u, before),
+         %{} <- Map.get(by_name, :characters, %{})[normalize_name(word)] do
+      word
+    else
+      _ -> nil
+    end
   end
 
   # Nom propre de la mention qui est celui d'un personnage, sauf en complément

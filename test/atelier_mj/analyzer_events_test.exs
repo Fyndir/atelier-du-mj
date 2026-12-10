@@ -146,4 +146,44 @@ defmodule AtelierMj.AnalyzerEventsTest do
     # Sans variante d'âge dans le livre : AideDD.
     assert Enum.find(creatures, &(&1["name"] =~ ~r/mimique/i))["statblock"] == nil
   end
+
+  test "mentions sans fiche exacte : race retirée, mots dans un autre ordre, apposition" do
+    book =
+      List.insert_at(
+        @temple,
+        8,
+        {2, 10, "Atréus (capitaine tieffelin CN) et Borée (satyre ménestrel NM) veillent."}
+      )
+      |> List.insert_at(
+        9,
+        {2, 10, "Il y a aussi Versi, la prisonnière du temple (cf. appendice)."}
+      )
+      |> List.insert_at(10, {2, 10, "Un garde (vétéran demi-elfe LN) surveille."})
+      |> Kernel.++([
+        {4, 25, "APPENDICE E : MONSTRES"},
+        {4, 18, "SOLDAT, CAPITAINE"},
+        {4, 10, "Humanoïde (n'importe quelle race) de taille Moyenne, n'importe quel alignement"},
+        {4, 10, "Classe d'armure 17"},
+        {4, 10, "Points de vie 65 (10d8 + 20)"},
+        {4, 10, "Vitesse 9 m"},
+        {5, 18, "MÉNESTREL SATYRE"},
+        {5, 10, "Fée de taille Moyenne, Chaotique Neutre"},
+        {5, 10, "Classe d'armure 15"},
+        {5, 10, "Points de vie 38 (7d8 + 7)"},
+        {5, 10, "Vitesse 12 m"}
+      ])
+
+    images = [%{key: "img-2", page: 2, width: 1100, height: 1500, role: "map", zone: "A"}]
+    a = Analyzer.analyze(lines(book), images, creature_names: @names)
+    [d] = a["dungeons"]
+    creatures = Enum.flat_map(d["levels"], & &1["creatures"])
+    sb = fn re -> Enum.find(a["statblocks"], &(&1["name"] =~ re))["id"] end
+    linked = creatures |> Enum.map(& &1["statblock"]) |> MapSet.new()
+
+    assert sb.(~r/capitaine/i) in linked
+    assert sb.(~r/satyre/i) in linked
+    assert sb.(~r/versi/i) in linked
+    refute Enum.any?(creatures, &(&1["name"] =~ ~r/prisonni|tieffelin|demi-elfe/i))
+    assert Enum.any?(creatures, &(&1["name"] =~ ~r/^vétéran$/i))
+  end
 end
