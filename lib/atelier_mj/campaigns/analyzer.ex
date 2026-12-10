@@ -516,8 +516,11 @@ defmodule AtelierMj.Campaigns.Analyzer do
       end)
 
     vocab = vocabulary(window)
-    words = title |> title_words() |> Enum.flat_map(&correct_word(&1, vocab))
+    raw = title_words(title)
+    words = raw |> rejoin_split(vocab) |> Enum.flat_map(&correct_word(&1, vocab))
     wanted = significant(words)
+    # Titre trop abîmé : plus de la moitié de ses mots n'ont pas d'équivalent.
+    garbled? = length(wanted) * 2 < length(significant(raw))
 
     best =
       window
@@ -529,8 +532,12 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
     text =
       case best do
-        {h, _} -> h.text
-        nil -> named_phrase(words, window, Map.get(ctx, :caps, %{})) || Enum.join(words, " ")
+        {h, _} ->
+          h.text
+
+        nil ->
+          named_phrase(words, window, Map.get(ctx, :caps, %{})) ||
+            if(garbled? or wanted == [], do: ch.name, else: Enum.join(words, " "))
       end
 
     text
@@ -564,7 +571,11 @@ defmodule AtelierMj.Campaigns.Analyzer do
         found
         |> Enum.reject(fn [_, w, _] -> normalize_name(w) in @stopwords end)
         |> Enum.map(fn [_, w, de] ->
-          [nil, String.downcase(w), de |> String.trim() |> String.replace("’", "'")]
+          [
+            nil,
+            String.downcase(w),
+            de |> String.trim() |> String.downcase() |> String.replace("’", "'")
+          ]
         end)
         |> Enum.frequencies()
         |> Enum.max_by(&elem(&1, 1), fn -> {[nil, nil, nil], 0} end)
@@ -574,6 +585,22 @@ defmodule AtelierMj.Campaigns.Analyzer do
       _ -> nil
     end
   end
+
+  # Mot coupé (et parfois inversé) par l'OCR : « TROS MY » → « Mytros ».
+  defp rejoin_split([a, b | rest], vocab) do
+    known? = &Map.has_key?(vocab, normalize_name(&1))
+
+    joined =
+      if not known?.(a) and not known?.(b) and not String.ends_with?(a, "'"),
+        do: Enum.find([a <> b, b <> a], known?)
+
+    case joined do
+      nil -> [a | rejoin_split([b | rest], vocab)]
+      w -> [vocab[normalize_name(w)] | rejoin_split(rest, vocab)]
+    end
+  end
+
+  defp rejoin_split(words, _vocab), do: words
 
   # « LE TEMPLE) L'ORA » → ["LE", "TEMPLE", "L'", "ORA"].
   defp title_words(text) do
@@ -621,10 +648,27 @@ defmodule AtelierMj.Campaigns.Analyzer do
         |> Enum.max_by(&elem(&1, 0), fn -> {0, nil} end)
         |> case do
           {score, form} when score >= 0.9 -> [form]
-          _ -> []
+          _ -> one_letter_off(n, vocab)
         end
     end
   end
+
+  # Une seule lettre mal lue (« GITE » → « cité »), pour un mot d'au moins
+  # 4 lettres.
+  defp one_letter_off(n, vocab) when byte_size(n) >= 4 do
+    vocab
+    |> Enum.find(fn {v, _} ->
+      String.length(v) == String.length(n) and
+        Enum.count(Enum.zip(String.graphemes(v), String.graphemes(n)), fn {x, y} -> x != y end) ==
+          1
+    end)
+    |> case do
+      {_, form} -> [form]
+      nil -> []
+    end
+  end
+
+  defp one_letter_off(_, _), do: []
 
   # Titres de section en capitales ; deux lignes qui se suivent sur la même
   # page (« LE TEMPLE » / « DE L'ORACLE ») n'en font qu'un.
