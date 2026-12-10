@@ -205,6 +205,8 @@ defmodule AtelierMjWeb.CardsLiveTest do
     {:ok, card} = Cards.set_image(card, tmp_png(AtelierMj.TestPNG.solid(40, 20)))
     {:ok, view, _html} = live(conn, ~p"/cards/#{card.id}")
 
+    view |> element("#frame-card") |> render_click()
+
     html = view |> element("#card-focus") |> render_hook("focus_image", %{"x" => 0.25, "y" => 1})
 
     assert %{"x" => 0.25, "y" => 1.0} = Cards.get_card(user, card.id).image_focus

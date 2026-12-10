@@ -49,7 +49,8 @@ defmodule AtelierMjWeb.CardLive.Show do
            search_form: to_form(%{"q" => card.name}, as: :search),
            search_results: nil,
            searching: false,
-           picking: nil
+           picking: nil,
+           framing: false
          )
          |> allow_upload(:art,
            accept: ~w(.png .jpg .jpeg .webp .gif),
@@ -87,6 +88,9 @@ defmodule AtelierMjWeb.CardLive.Show do
          )}
     end
   end
+
+  def handle_event("toggle_framing", _params, socket),
+    do: {:noreply, assign(socket, framing: !socket.assigns.framing)}
 
   def handle_event("focus_image", %{"x" => x, "y" => y}, socket) do
     {:ok, card} = Cards.set_image_focus(socket.assigns.card, x, y)
@@ -294,6 +298,40 @@ defmodule AtelierMjWeb.CardLive.Show do
               width={@fmt.w}
               height={@fmt.h}
             />
+            <button
+              :if={@card.image_path && @card.image_fit != "contain"}
+              type="button"
+              class="btn btn-small"
+              phx-click="toggle_framing"
+              id="frame-card"
+            >
+              {if @framing, do: "Fermer le recadrage", else: "Recadrer"}
+            </button>
+            <div
+              :if={@framing && @card.image_path && @card.image_fit != "contain"}
+              class="framer-panel"
+            >
+              <div
+                id="card-focus"
+                class="framer"
+                phx-hook="FocusPicker"
+                data-event="focus_image"
+                data-mode="point"
+                data-id={@card.id}
+                data-crop={Jason.encode!(@card.image_focus)}
+              >
+                <div class="framer-image">
+                  <img
+                    src={AtelierMjWeb.ImageURL.card_image_src(@card)}
+                    alt={"Illustration entière de #{@card.name}"}
+                  />
+                  <span class="framer-dot" data-mark hidden></span>
+                </div>
+              </div>
+              <p class="hint">
+                Cliquez sur l'image entière pour choisir le point qui reste visible au centre du dos.
+              </p>
+            </div>
           </figure>
         </div>
         <p class="hint" id="card-count"></p>
@@ -326,28 +364,6 @@ defmodule AtelierMjWeb.CardLive.Show do
                 </option>
                 <option value="contain" selected={@card.image_fit == "contain"}>Image entière</option>
               </select>
-              <div :if={@card.image_fit != "contain"} class="framer-panel">
-                <div
-                  id="card-focus"
-                  class="framer"
-                  phx-hook="FocusPicker"
-                  data-event="focus_image"
-                  data-mode="point"
-                  data-id={@card.id}
-                  data-crop={Jason.encode!(@card.image_focus)}
-                >
-                  <div class="framer-image">
-                    <img
-                      src={AtelierMjWeb.ImageURL.card_image_src(@card)}
-                      alt={"Illustration entière de #{@card.name}"}
-                    />
-                    <span class="framer-dot" data-mark hidden></span>
-                  </div>
-                </div>
-                <p class="hint">
-                  Cliquez sur l'image pour choisir le point qui reste visible au centre de la carte.
-                </p>
-              </div>
             </div>
             <div class="field">
               <label for="card_name">Nom</label>
