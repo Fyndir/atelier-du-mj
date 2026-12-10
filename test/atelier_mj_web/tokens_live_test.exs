@@ -118,4 +118,32 @@ defmodule AtelierMjWeb.TokensLiveTest do
     assert style =~ "object-view-box"
     assert style =~ "width: 64.0px"
   end
+
+  test "recadrage à la main d'un jeton, puis retour au cadrage automatique", %{
+    conn: conn,
+    user: user
+  } do
+    token = token_fixture(user)
+    {:ok, view, _html} = live(conn, ~p"/tokens")
+
+    view |> element("#frame-btn-#{token.id}") |> render_click()
+
+    # Image 200 × 100 : carré de 50 px (zoom 50 %) centré sur (0,9 ; 0,5), calé dans l'image.
+    view
+    |> element("#framer-#{token.id}")
+    |> render_hook("frame_token", %{
+      "id" => token.id,
+      "x" => 0.9,
+      "y" => 0.5,
+      "zoom" => 0.5,
+      "iw" => 200,
+      "ih" => 100
+    })
+
+    assert %{"x" => 0.75, "y" => 0.25, "w" => 0.25, "h" => 0.5} =
+             Tokens.get_token(user, token.id).crop
+
+    view |> element("button[phx-click=auto_frame]") |> render_click()
+    assert render(view) =~ "Cadrage automatique rétabli"
+  end
 end

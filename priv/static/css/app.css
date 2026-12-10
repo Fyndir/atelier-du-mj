@@ -262,3 +262,14 @@ h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
 .order-status.order-done { background: #e4f1e1; }
 .order-status .warnings { margin: 0.5rem 0 0 1.1rem; font-size: 0.9em; }
 .campaign-cover { float: right; max-width: 10rem; margin: 0 0 1rem 1rem; border-radius: 4px; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+
+/* Recadrage à la main (jetons, illustrations des cartes) */
+.framer-panel { display: flex; flex-direction: column; gap: .4rem; margin: .5rem 0; }
+.framer { display: flex; flex-direction: column; gap: .4rem; }
+.framer-image { position: relative; align-self: flex-start; max-width: 100%; line-height: 0; }
+.framer-image img { display: block; max-width: 100%; max-height: 260px; width: auto; height: auto; cursor: crosshair; border-radius: 4px; }
+.framer-box { position: absolute; border: 2px solid #fff; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .45); pointer-events: none; box-sizing: border-box; }
+.framer-dot { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; border: 2px solid #fff; background: #c0392b; box-shadow: 0 0 0 1px rgba(0, 0, 0, .5); pointer-events: none; }
+.framer-image { overflow: hidden; }
+.framer-zoom { display: flex; align-items: center; gap: .5rem; font-size: .85rem; }
+.framer-zoom input { flex: 1; }

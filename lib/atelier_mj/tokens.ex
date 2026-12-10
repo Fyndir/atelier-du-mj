@@ -42,6 +42,21 @@ defmodule AtelierMj.Tokens do
 
   def change_token(token, attrs \\ %{}), do: Token.changeset(token, attrs)
 
+  @doc "Cadrage choisi à la main (`%{\"x\", \"y\", \"w\", \"h\"}`, fractions de l'image)."
+  def set_crop(%Token{} = token, crop),
+    do: token |> Ecto.Changeset.change(crop: crop) |> Repo.update()
+
+  @doc "Revient au cadrage automatique (sujet de l'image) ; nil pour une image générique."
+  def auto_crop(%Token{} = token) do
+    crop =
+      with true <- token.content_type != "image/svg+xml",
+           {:ok, abs} <- Storage.absolute_path(token.image_path),
+           do: Framing.crop(abs),
+           else: (_ -> nil)
+
+    set_crop(token, crop)
+  end
+
   @doc """
   Jeton d'une fiche de PNJ / monstre : son illustration si elle existe, sinon un
   jeton générique (initiales). Taille d'après la catégorie de taille de la fiche

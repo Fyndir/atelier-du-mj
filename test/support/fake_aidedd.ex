@@ -40,6 +40,22 @@ defmodule AtelierMj.FakeAideDD do
     end
   end
 
+  # Index des monstres 2014 (liens relatifs comme sur le site).
+  def fetch("https://www.aidedd.org/monster-dnd5/fr/") do
+    links =
+      [{"Troglodyte", "troglodyte"}, {"Méphite vaporeux", "mephite-vaporeux"}]
+      |> Enum.map_join("\n", fn {name, slug} ->
+        ~s(<a href='../dnd/monstres.php?vf=#{slug}' target='_blank'>#{name}</a>)
+      end)
+
+    {:ok, "<html><body><a href=\"/\">Accueil</a>#{links}</body></html>"}
+  end
+
+  def fetch("https://www.aidedd.org/dnd/monstres.php?vf=troglodyte"),
+    do:
+      {:ok,
+       "<html><body><h1>Troglodyte</h1><img src='https://www.aidedd.org/dnd/images/troglodyte.jpg' loading='lazy'></body></html>"}
+
   def fetch(_url), do: {:error, :not_found}
 
   defp page(name, meta, ac, hp) do

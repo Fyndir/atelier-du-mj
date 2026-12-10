@@ -3,7 +3,7 @@ defmodule AtelierMjWeb.TokenLive.Index do
   use AtelierMjWeb, :live_view
 
   alias AtelierMj.Tokens
-  alias AtelierMj.Tokens.Token
+  alias AtelierMj.Tokens.{Framing, Token}
 
   # Aperçu à l'écran : pixels par pouce.
   @preview_ppi 64
@@ -18,7 +18,7 @@ defmodule AtelierMjWeb.TokenLive.Index do
        preview_ppi: @preview_ppi
      )
      |> load_tokens()
-     |> assign(verso_for: nil)
+     |> assign(verso_for: nil, framing: nil)
      |> allow_upload(:back,
        accept: ~w(.png .jpg .jpeg .webp .gif),
        max_entries: 1,
@@ -96,6 +96,34 @@ defmodule AtelierMjWeb.TokenLive.Index do
     end)
   end
 
+  # --- Recadrage à la main -----------------------------------------------------
+
+  def handle_event("frame", %{"id" => id}, socket) do
+    id = String.to_integer(id)
+    {:noreply, assign(socket, framing: if(socket.assigns.framing == id, do: nil, else: id))}
+  end
+
+  def handle_event("frame_token", %{"id" => id, "x" => x, "y" => y} = params, socket) do
+    with_token(socket, id, fn token ->
+      iw = params["iw"] || 0
+      ih = params["ih"] || 0
+
+      if iw > 0 and ih > 0 do
+        zoom = params["zoom"] || 1.0
+        {:ok, _} = Tokens.set_crop(token, Framing.centered(x, y, zoom, iw, ih))
+      end
+
+      {:noreply, load_tokens(socket)}
+    end)
+  end
+
+  def handle_event("auto_frame", %{"id" => id}, socket) do
+    with_token(socket, id, fn token ->
+      {:ok, _} = Tokens.auto_crop(token)
+      {:noreply, socket |> put_flash(:info, "Cadrage automatique rétabli.") |> load_tokens()}
+    end)
+  end
+
   # --- Verso -------------------------------------------------------------------
 
   def handle_event("pick_back", %{"id" => id}, socket) do
@@ -138,6 +166,11 @@ defmodule AtelierMjWeb.TokenLive.Index do
       {:noreply, socket}
     end
   end
+
+  # Zoom actuel du cadrage (en %), pour le curseur : le côté du carré rapporté au
+  # petit côté de l'image, soit la plus grande des deux fractions.
+  defp zoom_percent(%{crop: %{"w" => w, "h" => h}}), do: round(max(w, h) * 100)
+  defp zoom_percent(_), do: 100
 
   defp with_token(socket, id, fun) do
     case Tokens.get_token(socket.assigns.current_user, id) do
@@ -246,6 +279,50 @@ defmodule AtelierMjWeb.TokenLive.Index do
             />
             <figcaption>Verso</figcaption>
           </figure>
+        </div>
+        <button
+          :if={t.content_type != "image/svg+xml"}
+          type="button"
+          class="btn btn-small"
+          phx-click="frame"
+          phx-value-id={t.id}
+          id={"frame-btn-#{t.id}"}
+        >
+          {if @framing == t.id, do: "Fermer le recadrage", else: "Recadrer"}
+        </button>
+        <div :if={@framing == t.id} class="framer-panel">
+          <div
+            id={"framer-#{t.id}"}
+            class="framer"
+            phx-hook="FocusPicker"
+            data-event="frame_token"
+            data-mode="square"
+            data-id={t.id}
+            data-crop={Jason.encode!(t.crop)}
+          >
+            <div class="framer-image">
+              <img src={token_src(t)} alt={"Image entière de #{t.name}"} />
+              <span class="framer-box" data-mark hidden></span>
+            </div>
+            <label class="framer-zoom">
+              Zoom
+              <input
+                type="range"
+                min="20"
+                max="100"
+                step="5"
+                value={zoom_percent(t)}
+                data-zoom
+                aria-label="Part de l'image gardée"
+              />
+            </label>
+          </div>
+          <p class="hint">
+            Cliquez sur l'image pour centrer le jeton sur ce point ; le curseur règle la part de l'image gardée.
+          </p>
+          <button type="button" class="btn btn-small" phx-click="auto_frame" phx-value-id={t.id}>
+            Cadrage automatique
+          </button>
         </div>
         <div class="verso-row">
           <%= if @verso_for == t.id do %>

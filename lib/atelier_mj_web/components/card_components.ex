@@ -124,7 +124,12 @@ defmodule AtelierMjWeb.CardComponents do
     >
       <%= if @src do %>
         <div class="dc-back-art">
-          <img src={@src} alt={@card.name} class={"fit-#{@card.image_fit || "cover"}"} />
+          <img
+            src={@src}
+            alt={@card.name}
+            class={"fit-#{@card.image_fit || "cover"}"}
+            style={AtelierMjWeb.ImageURL.focus_style(@card)}
+          />
           <p :if={@card.image_credit} class="dc-back-credit">{@card.image_credit}</p>
         </div>
       <% else %>

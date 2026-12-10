@@ -21,4 +21,21 @@ defmodule AtelierMj.AideDDImageTest do
 
     assert AideDD.image_url("<p>rien</p>", page) == nil
   end
+
+  test "image 2014 : nom exact, ou créature de base d'une variante" do
+    AideDD.reset_index()
+
+    assert AideDD.image_2014("Troglodyte") ==
+             {:ok, "https://www.aidedd.org/dnd/images/troglodyte.jpg"}
+
+    assert AideDD.image_2014("Troglodyte brutal") ==
+             {:ok, "https://www.aidedd.org/dnd/images/troglodyte.jpg"}
+
+    assert AideDD.image_2014("Troglodytes") ==
+             {:ok, "https://www.aidedd.org/dnd/images/troglodyte.jpg"}
+
+    # Dans l'index mais page sans image ; absent de l'index.
+    assert {:error, _} = AideDD.image_2014("Méphite vaporeux")
+    assert {:error, :not_found} = AideDD.image_2014("Jeune cerbère")
+  end
 end

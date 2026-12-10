@@ -464,6 +464,14 @@ defmodule AtelierMj.Campaigns do
             _ -> card
           end
 
+        # Pas d'image dans le livre : celle de la fiche 2014 d'AideDD (créatures
+        # génériques seulement, pas les personnages du livre).
+        card =
+          if st[:aidedd_images] == true and is_nil(card.image_path) and sb["character"] == nil and
+               sb["book"] != true,
+             do: image_2014(card, card.name),
+             else: card
+
         {%{st | cache: Map.put(st.cache, {:sb, sb["id"]}, card)}, card}
 
       card ->
@@ -471,7 +479,19 @@ defmodule AtelierMj.Campaigns do
     end
   end
 
-  defp aidedd_image(card, %{image_url: url}) when is_binary(url) do
+  defp aidedd_image(card, %{image_url: url}) when is_binary(url), do: download_image(card, url)
+
+  # Version 2024 sans illustration : celle de la fiche 2014.
+  defp aidedd_image(card, _parsed), do: image_2014(card, card.name)
+
+  defp image_2014(card, name) do
+    case AideDD.image_2014(name) do
+      {:ok, url} -> download_image(card, url)
+      _ -> card
+    end
+  end
+
+  defp download_image(card, url) do
     with {:ok, path} <- AideDD.download_image(url) do
       try do
         case Cards.set_image(card, path, %{credit: "Illustration : AideDD (#{url})"}) do
@@ -485,8 +505,6 @@ defmodule AtelierMj.Campaigns do
       _ -> card
     end
   end
-
-  defp aidedd_image(card, _parsed), do: card
 
   # Noms des monstres AideDD 2024, pour reconnaître les créatures citées sans
   # renvoi (« quatre méphites de vapeur »). Vide si AideDD est injoignable.

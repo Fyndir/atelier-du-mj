@@ -52,7 +52,8 @@ defmodule AtelierMj.Cards do
              image_path: rel,
              image_content_type: info.content_type,
              image_credit: credit[:credit],
-             image_source_url: credit[:source_url]
+             image_source_url: credit[:source_url],
+             image_focus: nil
            })
            |> Repo.update() do
       if card.image_path, do: Storage.delete(card.image_path)
@@ -77,6 +78,17 @@ defmodule AtelierMj.Cards do
     end
   end
 
+  @doc """
+  Point de l'illustration gardé au centre quand elle remplit la carte
+  (fractions de l'image, de 0 à 1).
+  """
+  def set_image_focus(%Card{} = card, x, y) do
+    focus = %{"x" => Float.round(clamp01(x), 4), "y" => Float.round(clamp01(y), 4)}
+    card |> Card.image_changeset(%{image_focus: focus}) |> Repo.update()
+  end
+
+  defp clamp01(v), do: (v * 1.0) |> max(0.0) |> min(1.0)
+
   def remove_image(%Card{image_path: nil} = card), do: {:ok, card}
 
   def remove_image(%Card{} = card) do
@@ -86,7 +98,8 @@ defmodule AtelierMj.Cards do
              image_path: nil,
              image_content_type: nil,
              image_credit: nil,
-             image_source_url: nil
+             image_source_url: nil,
+             image_focus: nil
            })
            |> Repo.update() do
       Storage.delete(card.image_path)

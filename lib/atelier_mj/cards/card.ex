@@ -42,6 +42,7 @@ defmodule AtelierMj.Cards.Card do
     field :image_fit, :string, default: "cover"
     field :image_credit, :string
     field :image_source_url, :string
+    field :image_focus, :map
 
     belongs_to :user, AtelierMj.Accounts.User
 
@@ -69,7 +70,14 @@ defmodule AtelierMj.Cards.Card do
   def section_titles, do: @section_titles
 
   def image_changeset(card, attrs),
-    do: cast(card, attrs, [:image_path, :image_content_type, :image_credit, :image_source_url])
+    do:
+      cast(card, attrs, [
+        :image_path,
+        :image_content_type,
+        :image_credit,
+        :image_source_url,
+        :image_focus
+      ])
 
   def changeset(card, attrs) do
     card
