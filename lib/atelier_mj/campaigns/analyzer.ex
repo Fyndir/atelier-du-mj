@@ -1876,9 +1876,17 @@ defmodule AtelierMj.Campaigns.Analyzer do
         indexes =
           Enum.to_list(start..(stop - 1)//1) ++ next_column(arr, levels, start, stop, limit)
 
-        text = indexes |> Enum.map(&elem(arr, &1).text) |> join_block()
         meta = elem(arr, meta_i).text
         name = statblock_name(arr, start)
+
+        # Le bloc commence par son nom, même quand la ligne avant le type est
+        # une citation.
+        texts = Enum.map(indexes, &elem(arr, &1).text)
+
+        texts =
+          if title_like?(clean_title(hd(texts))), do: texts, else: [name | tl(texts)]
+
+        text = join_block(texts)
 
         %{
           "id" => "sb#{k + 1}",
@@ -1977,24 +1985,41 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
   # Nom du bloc : la ligne avant le type (« Créature artificielle de taille… ») ;
   # si c'est une citation ou une phrase, le titre court juste au-dessus.
+  # Sous une citation (« — Tiré de la Ballade de la Reine des Néréides ») les
+  # lignes au-dessus sont des vers : le nom est le titre de la section
+  # (« NÉRÉIDE »), plus haut sur la page.
   defp statblock_name(arr, start) do
     start..max(start - 3, 0)//-1
-    |> Enum.map(
-      &(elem(arr, &1).text
-        |> String.trim()
-        |> String.trim_trailing("|")
-        |> String.trim())
-    )
+    |> Enum.map(&clean_title(elem(arr, &1).text))
+    |> Enum.take_while(&(not quote_source?(&1)))
     |> Enum.find(&title_like?/1)
+    |> Kernel.||(heading_above(arr, start))
     |> case do
       nil -> "Créature (p. #{elem(arr, start).page})"
       name -> pretty(name)
     end
   end
 
+  defp clean_title(text),
+    do: text |> String.trim() |> String.trim_trailing("|") |> String.trim()
+
+  defp quote_source?(t), do: t =~ ~r/^[-—–]\s*(Tiré|Extrait|D['’]après)\b/iu
+
+  defp heading_above(arr, start) do
+    page = elem(arr, start).page
+
+    (start - 1)..max(start - 150, 0)//-1
+    |> Enum.take_while(&(elem(arr, &1).page == page))
+    |> Enum.map(&clean_title(elem(arr, &1).text))
+    |> Enum.find(fn t ->
+      title_like?(t) and String.upcase(t) == t and String.length(t) >= 4 and
+        not in_block?(t)
+    end)
+  end
+
   defp title_like?(t),
     do:
-      t != "" and String.length(t) <= 45 and not String.ends_with?(t, [".", ","]) and
+      t != "" and String.length(t) <= 45 and not String.ends_with?(t, [".", ",", ";", ":"]) and
         not (t =~ ~r/^[-—–=«"]/u) and t =~ ~r/^\p{Lu}/u
 
   # Rubriques et lignes d'un bloc de stats, souvent en capitales (donc « titres »).

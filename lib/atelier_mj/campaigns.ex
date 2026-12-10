@@ -504,15 +504,27 @@ defmodule AtelierMj.Campaigns do
       :error ->
         case AideDD.lookup_monster(name) do
           {:ok, parsed} ->
-            {:ok, card} =
-              Cards.create_card(st.user, %{
-                kind: parsed.kind,
-                name: String.slice(parsed.name, 0, 160),
-                data: parsed.data,
-                source_url: parsed.source_url
-              })
+            # Deux noms pour la même fiche (« vétéran », « combattant vétéran ») :
+            # une seule carte.
+            url_key = {:aidedd_url, parsed.source_url}
 
-            card = if st[:aidedd_images], do: aidedd_image(card, parsed), else: card
+            {st, card} =
+              case st.cache[url_key] do
+                nil ->
+                  {:ok, card} =
+                    Cards.create_card(st.user, %{
+                      kind: parsed.kind,
+                      name: String.slice(parsed.name, 0, 160),
+                      data: parsed.data,
+                      source_url: parsed.source_url
+                    })
+
+                  card = if st[:aidedd_images], do: aidedd_image(card, parsed), else: card
+                  {%{st | cache: Map.put(st.cache, url_key, card)}, card}
+
+                card ->
+                  {st, card}
+              end
 
             {%{st | cache: Map.put(st.cache, key, card)}, card}
 

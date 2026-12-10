@@ -203,4 +203,25 @@ defmodule AtelierMj.AnalyzerStatblocksTest do
     assert Analyzer.normalize_name("troglodytes brutaux") ==
              Analyzer.normalize_name("Troglodyte brutal")
   end
+
+  test "fiche sous une citation : le nom est le titre de la section, pas un vers" do
+    lines =
+      [
+        {50, 20, 26, "NÉRÉIDE"},
+        {50, 60, 10, "Les néréides sont de splendides fées des océans."},
+        {50, 90, 10, "Elles défendent farouchement les récifs."},
+        {500, 20, 30, "Mais un chant nouveau retentit;"},
+        {500, 60, 30, "- Tiré de la Ballade de la Reine des Néréides"},
+        {500, 120, 10, "Fée (nymphe) de taille Moyenne, Chaotique Neutre"},
+        {500, 150, 10, "Classe d'armure 13"},
+        {500, 180, 10, "Points de vie 78 (12d8 + 24)"},
+        {500, 210, 10, "Vitesse 9 m, nage 9 m"},
+        {500, 240, 10, "Dangerosité 6 (2300 PX)"}
+      ]
+      |> Enum.map(fn {x, y, h, text} -> %Line{page: 1, x: x, y: y, h: h * 1.0, text: text} end)
+
+    [sb] = Analyzer.analyze(lines, [])["statblocks"]
+    assert sb["name"] == "Néréide"
+    assert Parser.parse(sb["text"], "monster").name =~ ~r/^néréide$/iu
+  end
 end
