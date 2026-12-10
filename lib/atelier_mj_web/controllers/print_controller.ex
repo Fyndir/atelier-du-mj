@@ -132,7 +132,7 @@ defmodule AtelierMjWeb.PrintController do
       fmt: CardComponents.format(format),
       paper: paper,
       backs: backs,
-      page: Paper.dimensions(paper, "portrait"),
+      page: CardComponents.card_page(paper, CardComponents.format(format)),
       ids: Enum.join(ids, ","),
       page_title: "Impression — cartes D&D"
     )
@@ -171,7 +171,7 @@ defmodule AtelierMjWeb.PrintController do
             else: CardComponents.default_format()
 
         backs = params["backs"] != "0"
-        card_page = Paper.dimensions("a4", "portrait")
+        card_page = CardComponents.card_page("a4", CardComponents.format(format))
 
         levels =
           for level <- dungeon.levels, level.id in selected_levels do

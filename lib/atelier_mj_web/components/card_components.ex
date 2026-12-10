@@ -22,6 +22,19 @@ defmodule AtelierMjWeb.CardComponents do
   def default_format, do: "a6"
   def format(key), do: Map.get(@formats, key, @formats[default_format()])
 
+  @doc """
+  Page (en pouces) qui place le plus de cartes du format : portrait, ou paysage
+  s'il en tient davantage (deux A6 sur une A4 en paysage, une seule en portrait).
+  Même calcul que la mise en page des cartes (marges de 6 mm).
+  """
+  def card_page(paper, fmt) do
+    fit = fn len_in, card_mm -> max(1, floor((len_in * 25.4 - 12) / card_mm)) end
+    count = fn {w, h} -> fit.(w, fmt.w) * fit.(h, fmt.h) end
+    portrait = AtelierMj.Printing.Paper.dimensions(paper, "portrait")
+    landscape = AtelierMj.Printing.Paper.dimensions(paper, "landscape")
+    if count.(landscape) > count.(portrait), do: landscape, else: portrait
+  end
+
   # 3 lignes de 2 caractéristiques, comme dans les livres 2024.
   @ability_labels [
     [{"for", "FOR"}, {"int", "INT"}],

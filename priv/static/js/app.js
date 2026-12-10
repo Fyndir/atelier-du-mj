@@ -639,6 +639,13 @@
       if (root.dataset.pageName) sheet.style.page = root.dataset.pageName;
       sheet.style.gridTemplateColumns = `repeat(${cols}, ${w}mm)`;
       sheet.style.gridAutoRows = h + "mm";
+      // En paysage, les dos sont retournés haut-bas : la grille est centrée
+      // verticalement pour qu'un dos tombe juste derrière son recto.
+      if (pw > ph) {
+        sheet.style.gridTemplateRows = `repeat(${rows}, ${h}mm)`;
+        sheet.style.alignContent = "center";
+        sheet.style.paddingTop = "0";
+      }
       return sheet;
     };
     const backFor = (card) => {
@@ -692,9 +699,11 @@
         front.appendChild(card);
         const b = back && backFor(card);
         if (b) {
-          // Retournement sur le bord long : les colonnes sont inversées.
-          b.style.gridRow = row;
-          b.style.gridColumn = cols - col + 1;
+          // Retournement sur le bord long de la feuille : en portrait il est vertical
+          // (colonnes inversées), en paysage horizontal (lignes inversées).
+          const landscape = pw > ph;
+          b.style.gridRow = landscape ? rows - row + 1 : row;
+          b.style.gridColumn = landscape ? col : cols - col + 1;
           back.appendChild(b);
         }
       });

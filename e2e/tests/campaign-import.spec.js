@@ -75,7 +75,8 @@ test("import d'un livre PDF → sélection → campagne → événements → imp
   const gm = print.locator("[data-gm-sheet]").first();
   await expect(gm.locator(".gm-map")).toBeAttached();
   await expect(gm).toContainText("C3. Salle des métiers");
-  await expect(gm).toContainText("Les métiers s'animent");
+  // Les événements ajoutés à la main, sans niveau, ont leur propre feuille (la dernière).
+  await expect(print.locator("[data-gm-sheet]").last()).toContainText("Les métiers s'animent");
   const a4 = [210, 297].map((mm) => (mm * 96) / 25.4);
   const sheet = await gm.boundingBox();
   expect(a4.some((w) => Math.abs((sheet?.width ?? 0) - w) < 2)).toBeTruthy();
