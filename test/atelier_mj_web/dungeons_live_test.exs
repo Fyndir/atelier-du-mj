@@ -91,6 +91,38 @@ defmodule AtelierMjWeb.DungeonsLiveTest do
     assert html =~ "Galeries"
   end
 
+  test "impression d'un donjon : choix des tuiles par étage", %{conn: conn, user: user} do
+    {:ok, d} = Dungeons.create_dungeon(user, %{"name" => "Mine", "levels" => "1"})
+    [level] = d.levels
+    map = map_fixture(user, calibrated: true)
+    # Grandes cases : la map tient sur plusieurs pages.
+    {:ok, map} =
+      AtelierMj.Maps.update_print_settings(map, %{cell_size_in: "3", margin_in: "0.25"})
+
+    {:ok, _} = Dungeons.set_map(user, level, map.id)
+    {:ok, plan} = AtelierMj.Maps.tile_plan(map)
+    [first | _] = labels = Enum.map(plan.tiles, & &1.label)
+    total = length(labels)
+    assert total >= 2
+
+    # Par défaut : toutes les tuiles, cochées.
+    html = conn |> get(~p"/print/dungeons/#{d.id}") |> html_response(200)
+    assert count(html, ~r/data-tile="/) == total
+    assert count(html, ~r/name="tiles\[#{level.id}\]\[\]" value="[A-Z]\d+" checked/) == total
+
+    # Une seule tuile cochée pour cet étage.
+    html =
+      conn
+      |> get(~p"/print/dungeons/#{d.id}?#{[tiles: %{to_string(level.id) => ["", first]}]}")
+      |> html_response(200)
+
+    assert count(html, ~r/data-tile="/) == 1
+    assert html =~ ~s(data-tile="#{first}")
+    assert html =~ "1 / #{total} tuile(s)"
+  end
+
+  defp count(html, regex), do: length(Regex.scan(regex, html))
+
   test "le donjon d'un autre utilisateur est inaccessible", %{conn: conn} do
     {:ok, d} = Dungeons.create_dungeon(user_fixture(), %{"name" => "Secret", "levels" => "1"})
     assert {:error, {:live_redirect, %{to: "/dungeons"}}} = live(conn, ~p"/dungeons/#{d.id}")

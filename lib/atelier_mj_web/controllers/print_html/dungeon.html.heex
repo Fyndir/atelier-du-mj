@@ -46,6 +46,19 @@
             <input type="checkbox" name="parts[]" value={key} checked={key in @parts} /> {label}
           </label>
         </fieldset>
+        <%= for l <- @levels, l.plan do %>
+          <fieldset class="tile-picker" id={"tiles-#{l.level.id}"}>
+            <legend>
+              Tuiles — {l.level.name} ({length(l.selected)} / {length(l.plan.tiles)})
+            </legend>
+            <.tile_grid
+              map={l.map}
+              plan={l.plan}
+              selected={l.selected}
+              name={"tiles[#{l.level.id}][]"}
+            />
+          </fieldset>
+        <% end %>
         <select name="format" aria-label="Format des cartes">
           <option
             :for={{label, key} <- AtelierMjWeb.CardComponents.format_options()}
@@ -86,7 +99,7 @@
           <dd :if={"maps" in @parts}>
             {if l.map, do: l.map.name, else: "—"}
             <span :if={l.plan}>
-              · {length(l.plan.tiles)} tuile(s) ({l.plan.cols} × {l.plan.rows})
+              · {length(l.selected)} / {length(l.plan.tiles)} tuile(s) ({l.plan.cols} × {l.plan.rows})
             </span>
             <em :if={l.map_issue} class="cover-warning">· {l.map_issue}</em>
           </dd>
@@ -109,7 +122,7 @@
       </section>
       <.blank_page :if={@backs} page={l.cover_page} />
 
-      <.map_tiles :if={l.plan} map={l.map} plan={l.plan} duplex={@backs} />
+      <.map_tiles :if={l.plan} map={l.map} plan={l.plan} selected={l.selected} duplex={@backs} />
       <.token_pages :if={l.arrangement} arrangement={l.arrangement} duplex={@backs} />
       <.card_group
         :if={l.cards != []}

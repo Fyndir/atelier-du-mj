@@ -71,8 +71,6 @@ defmodule AtelierMjWeb.PrintHTML do
   la carte, chacune avec son morceau de carte en vignette.
   """
   def tile_picker(assigns) do
-    assigns = assign(assigns, :k, picker_scale(assigns.plan))
-
     ~H"""
     <form
       class="tile-picker no-print"
@@ -81,24 +79,7 @@ defmodule AtelierMjWeb.PrintHTML do
       id="tile-picker"
     >
       <input :if={@show_grid} type="hidden" name="grid" value="1" />
-      <input type="hidden" name="tiles[]" value="" />
-      <div class="tile-picker-grid">
-        <label
-          :for={t <- @plan.tiles}
-          class={["tile-pick", t.label not in @selected && "tile-pick-off"]}
-          title={"Tuile #{t.label}"}
-          style={tile_pick_style(@map, t, @k)}
-        >
-          <input
-            type="checkbox"
-            name="tiles[]"
-            value={t.label}
-            checked={t.label in @selected}
-            onchange="this.form.submit()"
-          />
-          <span>{t.label}</span>
-        </label>
-      </div>
+      <.tile_grid map={@map} plan={@plan} selected={@selected} name="tiles[]" />
       <div class="tile-picker-actions">
         <span>{length(@selected)} / {length(@plan.tiles)} tuile(s) à imprimer</span>
         <a href={map_print_path(@map, @show_grid, :all)} class="btn">Tout cocher</a>
@@ -106,6 +87,41 @@ defmodule AtelierMjWeb.PrintHTML do
         <noscript><button type="submit" class="btn">Appliquer</button></noscript>
       </div>
     </form>
+    """
+  end
+
+  attr :map, :map, required: true
+  attr :plan, :map, required: true
+  attr :selected, :list, required: true
+  attr :name, :string, required: true, doc: "nom des cases (« tiles[] », « tiles[12][] »)"
+
+  @doc """
+  Vignettes des tuiles disposées comme sur la map, une case à cocher chacune ;
+  cocher ou décocher renvoie le formulaire qui les contient. Une valeur vide
+  distingue « aucune tuile cochée » de « pas de choix » (toutes).
+  """
+  def tile_grid(assigns) do
+    assigns = assign(assigns, :k, picker_scale(assigns.plan))
+
+    ~H"""
+    <input type="hidden" name={@name} value="" />
+    <div class="tile-picker-grid">
+      <label
+        :for={t <- @plan.tiles}
+        class={["tile-pick", t.label not in @selected && "tile-pick-off"]}
+        title={"Tuile #{t.label}"}
+        style={tile_pick_style(@map, t, @k)}
+      >
+        <input
+          type="checkbox"
+          name={@name}
+          value={t.label}
+          checked={t.label in @selected}
+          onchange="this.form.submit()"
+        />
+        <span>{t.label}</span>
+      </label>
+    </div>
     """
   end
 

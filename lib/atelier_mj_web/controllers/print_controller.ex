@@ -55,6 +55,9 @@ defmodule AtelierMjWeb.PrintController do
   # Tuiles cochées (`tiles[]=A1&tiles[]=B2`, ou `tiles=A1,B2`) ; toutes par défaut.
   # Le formulaire envoie toujours une valeur vide, pour qu'« aucune case cochée »
   # se distingue de l'absence de choix.
+  defp level_tiles(%{} = tiles, level_id), do: tiles[to_string(level_id)]
+  defp level_tiles(_tiles, _level_id), do: nil
+
   defp selected_tiles(plan, nil), do: Enum.map(plan.tiles, & &1.label)
 
   defp selected_tiles(plan, tiles) do
@@ -167,7 +170,7 @@ defmodule AtelierMjWeb.PrintController do
 
         levels =
           for level <- dungeon.levels, level.id in selected_levels do
-            build_level(user, level, parts)
+            build_level(user, level, parts, params["tiles"])
           end
 
         sizes =
@@ -206,7 +209,8 @@ defmodule AtelierMjWeb.PrintController do
     end
   end
 
-  defp build_level(user, level, parts) do
+  # `tiles` : tuiles cochées par étage (`tiles[12][]=A1`) ; toutes sans choix.
+  defp build_level(user, level, parts, tiles) do
     alias AtelierMj.Dungeons
 
     plan =
@@ -239,6 +243,7 @@ defmodule AtelierMjWeb.PrintController do
           true -> nil
         end,
       plan: plan,
+      selected: plan && selected_tiles(plan, level_tiles(tiles, level.id)),
       arrangement: arrangement,
       cards: npcs ++ items,
       npcs: npcs,
