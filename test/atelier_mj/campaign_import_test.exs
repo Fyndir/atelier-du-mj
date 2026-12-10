@@ -136,12 +136,11 @@ defmodule AtelierMj.CampaignImportTest do
 
     assert Dungeons.level_cards(user, upper, :npc) == []
 
-    # Créature introuvable : avertissement ; fiches du livre faute de version 2024 : signalées.
-    assert [warning, book] = import.warnings
+    # Créature introuvable : avertissement (la fiche du livre prime, sans alerte).
+    assert [warning] = import.warnings
     assert warning =~ "krakoulibou"
     assert warning =~ "La Tour Effondrée — T3. Nid"
-    assert book =~ "Pas de version 2024"
-    assert book =~ "Gobelours des brumes" or book =~ "gobelours des brumes"
+    assert warning =~ ~r/, p\. \d+\)/
 
     # La fiche du gobelours (annexe) n'est créée qu'une fois.
     assert user |> Cards.list_cards() |> Enum.count(&(&1.name == "Gobelours des brumes")) == 1

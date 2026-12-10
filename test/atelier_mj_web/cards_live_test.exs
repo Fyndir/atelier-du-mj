@@ -87,15 +87,34 @@ defmodule AtelierMjWeb.CardsLiveTest do
     refute html =~ "Rôdeur ancien"
   end
 
+  test "tableaux de référence affichés sur la carte qui les cite", %{conn: conn, user: user} do
+    {:ok, table} =
+      Cards.create_card(user, %{
+        kind: "table",
+        name: "Effets de la roue de la fortune",
+        data: %{"text" => "D20 | Effets\n1 | le Gygan | Un héros gygan vous traque."}
+      })
+
+    {:ok, roue} = Cards.create_card(user, %{kind: "item", name: "Roue de la fortune", data: %{}})
+    {:ok, roue} = Cards.link_tables(roue, [table.id])
+
+    {:ok, _view, html} = live(conn, ~p"/cards/#{roue.id}")
+    assert html =~ "Tableaux de référence"
+    assert html =~ "Effets de la roue de la fortune"
+    assert html =~ "ref-table"
+    assert html =~ "le Gygan"
+    assert html =~ "Un héros gygan vous traque."
+  end
+
   test "nouvelle carte vierge de chaque type", %{conn: conn, user: user} do
-    for kind <- ~w(monster npc spell item) do
+    for kind <- ~w(monster npc item table) do
       {:ok, view, _html} = live(conn, ~p"/cards")
       view |> element("button[phx-value-kind=#{kind}]") |> render_click()
       assert {_path, _flash} = assert_redirect(view)
     end
 
     assert user |> Cards.list_cards() |> Enum.map(& &1.kind) |> Enum.sort() ==
-             Enum.sort(~w(monster npc spell item))
+             Enum.sort(~w(monster npc item table))
   end
 
   test "nouvelle carte vierge et sélection à imprimer", %{conn: conn, user: user} do
@@ -208,9 +227,21 @@ defmodule AtelierMjWeb.CardsLiveTest do
     view |> element("#frame-card") |> render_click()
 
     html = view |> element("#card-focus") |> render_hook("focus_image", %{"x" => 0.25, "y" => 1})
+    assert html =~ "data-zoom"
 
     assert %{"x" => 0.25, "y" => 1.0} = Cards.get_card(user, card.id).image_focus
     assert html =~ "object-position: 25.0% 100.0%"
+
+    # Zoom sur ce point (le curseur envoie 2 pour 200 %) ; un clic garde le zoom.
+    view
+    |> element("#card-focus")
+    |> render_hook("focus_image", %{"x" => 0.25, "y" => 1, "zoom" => 2.0})
+
+    assert %{"zoom" => 2.0} = Cards.get_card(user, card.id).image_focus
+    assert render(view) =~ "transform: scale(2.0); transform-origin: 25.0% 100.0%"
+
+    view |> element("#card-focus") |> render_hook("focus_image", %{"x" => 0.5, "y" => 0.5})
+    assert %{"x" => 0.5, "zoom" => 2.0} = Cards.get_card(user, card.id).image_focus
 
     # Nouvelle illustration : de nouveau centrée.
     {:ok, card} =
@@ -220,20 +251,20 @@ defmodule AtelierMjWeb.CardsLiveTest do
   end
 
   test "filtre et format gardés dans l'adresse (retour arrière)", %{conn: conn, user: user} do
-    {:ok, _} = Cards.create_card(user, %{kind: "spell", name: "Boule de feu", data: %{}})
-    {:ok, _} = Cards.create_card(user, %{kind: "item", name: "Anneau de saut", data: %{}})
+    {:ok, _} = Cards.create_card(user, %{kind: "item", name: "Boule de feu", data: %{}})
+    {:ok, _} = Cards.create_card(user, %{kind: "monster", name: "Anneau de saut", data: %{}})
     {:ok, view, _html} = live(conn, ~p"/cards")
 
-    view |> form("#card-filter", kind: "spell") |> render_change()
-    assert_patch(view, ~p"/cards?#{[kind: "spell"]}")
+    view |> form("#card-filter", kind: "item") |> render_change()
+    assert_patch(view, ~p"/cards?#{[kind: "item"]}")
 
     view |> form("#card-format", format: "tarot") |> render_change()
-    assert_patch(view, ~p"/cards?#{[kind: "spell", format: "tarot"]}")
+    assert_patch(view, ~p"/cards?#{[kind: "item", format: "tarot"]}")
 
-    {:ok, back, html} = live(conn, ~p"/cards?#{[kind: "spell", format: "tarot"]}")
+    {:ok, back, html} = live(conn, ~p"/cards?#{[kind: "item", format: "tarot"]}")
     assert html =~ "Boule de feu"
     refute html =~ "Anneau de saut"
-    assert has_element?(back, ~s(#card-filter option[value="spell"][selected]))
+    assert has_element?(back, ~s(#card-filter option[value="item"][selected]))
     assert has_element?(back, ~s(#card-format option[value="tarot"][selected]))
   end
 end

@@ -66,6 +66,8 @@ defmodule AtelierMj.Cards.AideDD do
   end
 
   @index_url "https://www.aidedd.org/monster/fr/"
+  @index_2014_url "https://www.aidedd.org/monster-dnd5/fr/"
+  @page_2014_url "https://www.aidedd.org/dnd/monstres.php?vf="
   @index_ttl_ms 24 * 3600 * 1000
 
   # Noms des livres de 2014 (traduction française) devenus autre chose en 2024.
@@ -169,7 +171,72 @@ defmodule AtelierMj.Cards.AideDD do
   # Pluriel retiré de chaque mot (« épées volantes » → « épée volante »).
   defp singular_all(words), do: Enum.map(words, &unplural/1)
 
-  defp unplural(word), do: String.replace(word, ~r/(?<=.{3})[sx]$/, "")
+  # « tribaux » → « tribal », « épées » → « épée ».
+  defp unplural(word) do
+    if word =~ ~r/(?<=.{2})aux$/,
+      do: String.replace(word, ~r/aux$/, "al"),
+      else: String.replace(word, ~r/(?<=.{3})[sx]$/, "")
+  end
+
+  @item_index_url "https://www.aidedd.org/magic-item/fr/"
+
+  @doc "Index des objets magiques 2024 : `[{nom, slug}]` (mis en cache un jour)."
+  def item_index, do: index(@item_index_url)
+
+  @doc """
+  Fiche 2024 d'un objet magique sur AideDD, par son nom exact dans l'index
+  (« Armure de mithral »). Retourne `{:ok, carte}` ou `{:error, raison}`.
+  """
+  def lookup_item(name) do
+    key = slugify(name)
+
+    with {:ok, index} <- item_index(),
+         {_, slug} <-
+           Enum.find(index, fn {n, _} -> slugify(n) == key end) || {:error, :not_found} do
+      case __MODULE__.import(@item_index_url <> slug) do
+        {:error, :not_recognized} -> {:error, :not_found}
+        other -> other
+      end
+    end
+  end
+
+  @doc """
+  Fiche 2014 d'un monstre sur AideDD, quand il n'a ni version 2024 ni fiche
+  dans le livre (« guerrier tribaux » → Guerrier tribal, « reine lézard » →
+  Roi/reine lézard). Retourne `{:ok, carte}` ou `{:error, :not_found}`.
+  """
+  def lookup_monster_2014(name) do
+    with {:ok, index} <- index(@index_2014_url),
+         slug when is_binary(slug) <- find_2014_monster(name, index) || {:error, :not_found} do
+      case __MODULE__.import(@page_2014_url <> slug) do
+        {:error, :not_recognized} -> {:error, :not_found}
+        other -> other
+      end
+    end
+  end
+
+  @doc false
+  def find_2014_monster(name, index) do
+    # « Roi/reine lézard » : « Roi lézard » et « Reine lézard ».
+    entries =
+      Enum.flat_map(index, fn {entry, slug} ->
+        case String.split(entry, "/", parts: 2) do
+          [left, right] ->
+            [_ | rest] = String.split(right)
+            [{Enum.join([left | rest], " "), slug}, {right, slug}]
+
+          _ ->
+            [{entry, slug}]
+        end
+      end)
+
+    by_tokens = Map.new(entries, fn {entry, slug} -> {tokens(slugify(entry)), slug} end)
+    words = name |> slugify() |> String.split("-", trim: true)
+
+    [words, singular(words), singular_all(words)]
+    |> Enum.uniq()
+    |> Enum.find_value(&by_tokens[tokens(Enum.join(&1, "-"))])
+  end
 
   @doc "Index des monstres 2024 : `[{nom, slug}]` (mis en cache un jour)."
   def index, do: index(@index_url)
@@ -193,9 +260,6 @@ defmodule AtelierMj.Cards.AideDD do
         end
     end
   end
-
-  @index_2014_url "https://www.aidedd.org/monster-dnd5/fr/"
-  @page_2014_url "https://www.aidedd.org/dnd/monstres.php?vf="
 
   @doc """
   Illustration d'un monstre dans les fiches 2014 d'AideDD, quand la version
@@ -231,7 +295,7 @@ defmodule AtelierMj.Cards.AideDD do
 
   @doc false
   def reset_index do
-    for url <- [@index_url, @index_2014_url],
+    for url <- [@index_url, @index_2014_url, @item_index_url],
         do: :persistent_term.erase({__MODULE__, :index, url})
 
     :ok
@@ -243,11 +307,15 @@ defmodule AtelierMj.Cards.AideDD do
     |> Enum.flat_map(fn a ->
       href = a |> Floki.attribute("href") |> List.first("")
 
-      case Regex.run(~r{(?:^|/monster/fr/|monstres\.php\?vf=)([a-z0-9-]+)/?$}, href) do
+      case Regex.run(
+             ~r{(?:^|/monster/fr/|/magic-item/fr/|monstres\.php\?vf=)([a-z0-9-]+)/?$},
+             href
+           ) do
         [_, slug] when href != "" ->
-          if String.contains?(href, ["/monster/fr/", "vf="]) or not String.contains?(href, "/"),
-            do: [{String.trim(Floki.text(a)), slug}],
-            else: []
+          if String.contains?(href, ["/monster/fr/", "/magic-item/fr/", "vf="]) or
+               not String.contains?(href, "/"),
+             do: [{String.trim(Floki.text(a)), slug}],
+             else: []
 
         _ ->
           []

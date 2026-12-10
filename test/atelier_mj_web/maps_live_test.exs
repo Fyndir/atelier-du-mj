@@ -188,6 +188,18 @@ defmodule AtelierMjWeb.MapsLiveTest do
     assert map.excluded_tiles == []
   end
 
+  test "renommer une map", %{conn: conn, user: user} do
+    map = map_fixture(user)
+    {:ok, view, _html} = live(conn, ~p"/maps/#{map.id}")
+
+    html = view |> form("#map-rename", %{"name" => "  Terres de Thyléa "}) |> render_submit()
+    assert html =~ "Map renommée."
+    assert Maps.get_map(user, map.id).name == "Terres de Thyléa"
+
+    html = view |> form("#map-rename", %{"name" => ""}) |> render_submit()
+    assert html =~ "Nom invalide"
+  end
+
   test "impossible d'accéder à la carte d'un autre utilisateur", %{conn: conn} do
     map = map_fixture(user_fixture())
     assert conn |> get(~p"/files/maps/#{map.id}") |> response(404)

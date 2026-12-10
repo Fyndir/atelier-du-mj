@@ -72,9 +72,9 @@ defmodule AtelierMj.Campaigns.Ocr do
       end)
 
     File.rm_rf(work)
-    lines = results |> Enum.flat_map(&elem(&1, 0)) |> drop_running_heads()
+    raw = Enum.flat_map(results, &elem(&1, 0))
     images = Enum.flat_map(results, &elem(&1, 1))
-    {:ok, lines, images}
+    {:ok, drop_running_heads(raw), images, page_offset(raw)}
   end
 
   # --- Une page --------------------------------------------------------------------------------
@@ -110,7 +110,7 @@ defmodule AtelierMj.Campaigns.Ocr do
          {:ok, grid} <- read_pgm(base <> "-g.pgm"),
          {:ok, {w, h}} <- pgm_size(base <> ".pgm") do
       words = parse_tsv(tsv)
-      lines = lines(words, n, h)
+      lines = lines(words, n, h, w)
       images = regions(pdf, n, words, grid, {w, h}, dir)
       File.rm(base <> ".pgm")
       File.rm(base <> "-g.pgm")
@@ -152,9 +152,10 @@ defmodule AtelierMj.Campaigns.Ocr do
     end)
   end
 
-  defp lines(words, page, page_h) do
+  defp lines(words, page, page_h, page_w) do
     words
-    |> Enum.chunk_by(& &1.key)
+    |> Enum.chunk_by(&elem(&1.key, 0))
+    |> Enum.flat_map(&block_lines(&1, page_w))
     |> Enum.flat_map(fn ws ->
       conf = Enum.sum(Enum.map(ws, & &1.conf)) / length(ws)
       y = ws |> Enum.map(& &1.y) |> Enum.min()
@@ -186,9 +187,80 @@ defmodule AtelierMj.Campaigns.Ocr do
     end)
   end
 
+  # Lignes d'un bloc de l'OCR ; si des lignes chevauchent les deux colonnes, la
+  # colonne de gauche d'abord, puis celle de droite.
+  defp block_lines(block, page_w) do
+    parts = block |> Enum.chunk_by(& &1.key) |> Enum.map(&split_columns(&1, page_w))
+
+    if Enum.any?(parts, &(length(&1) >= 2)) do
+      mid = page_w / 2
+      {left, right} = parts |> Enum.concat() |> Enum.split_with(fn ws -> hd(ws).x < mid end)
+      left ++ right
+    else
+      Enum.concat(parts)
+    end
+  end
+
+  # Une ligne de l'OCR coupée à chaque grand blanc :
+  # - deux colonnes lues ensemble (page du blemmye : « BLEMMYE Classe d'armure
+  #   14 ») : blanc qui traverse le milieu de la page ;
+  # - cellules d'un tableau (« Lame porte-bonheur   10   20000   une épée
+  #   magique ») : blanc d'au moins trois hauteurs de lettre, sauf entre les
+  #   colonnes du tableau des caractéristiques (« FOR  DEX  CON »).
+  defp split_columns(ws, nil), do: [ws]
+
+  defp split_columns(ws, page_w) do
+    mid = page_w / 2
+    h = median(Enum.map(ws, & &1.h))
+
+    ws
+    |> Enum.chunk_every(2, 1, :discard)
+    |> Enum.with_index()
+    |> Enum.filter(fn {[a, b], _} ->
+      gap = b.x - (a.x + a.w)
+
+      (a.x + a.w < mid and b.x > mid and gap >= 2.5 * h) or
+        (gap >= 3.0 * h and not (ability_token?(a.text) and ability_token?(b.text)))
+    end)
+    |> Enum.map(fn {_, k} -> k + 1 end)
+    |> then(&split_at(ws, &1))
+  end
+
+  defp ability_token?(t),
+    do: t =~ ~r/^(FOR|DEX|CON|INT|SAG|CHA|For|Dex|Con|Int|Sag|Cha|\d{1,2}\s*\(.*\)?)$/u
+
+  defp split_at(ws, cuts) do
+    {parts, rest, _} =
+      Enum.reduce(cuts, {[], ws, 0}, fn cut, {parts, rest, done} ->
+        {part, rest} = Enum.split(rest, cut - done)
+        {[part | parts], rest, cut}
+      end)
+
+    Enum.reverse([rest | parts]) |> Enum.reject(&(&1 == []))
+  end
+
   defp median(list) do
     sorted = Enum.sort(list)
     Enum.at(sorted, div(length(sorted), 2)) * 1.0
+  end
+
+  # Décalage entre la page du PDF et le numéro imprimé (couverture et pages de
+  # garde non numérotées) : le plus fréquent parmi les numéros lus en marge.
+  @doc false
+  def page_offset(lines) do
+    page_h = lines |> Enum.map(&(&1.y + &1.h)) |> Enum.max(fn -> 0 end)
+
+    lines
+    |> Enum.filter(&(&1.y < page_h * 0.06 or &1.y > page_h * 0.92))
+    |> Enum.flat_map(fn l ->
+      case Regex.run(~r/^\W*(\d{1,4})\b|\b(\d{1,4})\W*$/u, l.text, capture: :all_but_first) do
+        nil -> []
+        groups -> [l.page - (groups |> Enum.find(&(&1 != "")) |> String.to_integer())]
+      end
+    end)
+    |> Enum.frequencies()
+    |> Enum.max_by(&elem(&1, 1), fn -> {0, 0} end)
+    |> then(fn {offset, n} -> if n >= 3, do: offset, else: 0 end)
   end
 
   # Titres courants et numéros de page : lignes des bords haut et bas qui se
@@ -256,7 +328,12 @@ defmodule AtelierMj.Campaigns.Ocr do
 
     content = fill_holes(content, occupied, gw, gh)
     coverage = MapSet.size(content) / max(gw * gh, 1)
-    full_map? = length(good) < 80 and coverage >= 0.35
+    # Peinture pleine page (Sydon, le requin) : presque aucun mot (le crédit de
+    # l'illustrateur), sur un fond coloré ou sombre (un plan
+    # d'ensemble est sur parchemin clair). Ce n'est pas
+    # un plan, qui porte des noms de lieux, des numéros ou une échelle.
+    painting? = length(good) <= 5 and bg < 140
+    full_map? = not painting? and length(good) < 80 and coverage >= 0.35
 
     # Rectangle candidat pour un plan : la page entière dessinée, la zone dense
     # autour d'une légende lue, ou à défaut le plus grand bloc dense de la page.
@@ -292,8 +369,13 @@ defmodule AtelierMj.Campaigns.Ocr do
     zone = legend.zone || zone(words)
 
     cond do
+      painting? and first.anchor == nil ->
+        crop(pdf, page, {0, 0, gw, gh}, dir, "art", nil, {w, h}, %{title: nil, subtitle: nil})
+
       full_map? ->
-        crop(pdf, page, candidate, dir, "map", zone, {w, h}, legend)
+        # Presque sans mots ni échelle : carte d'ensemble (continent, îles).
+        overview = length(good) <= 8 and legend.anchor == nil
+        crop(pdf, page, candidate, dir, "map", zone, {w, h}, Map.put(legend, :overview, overview))
 
       # Plan sur une partie de la page (texte au-dessous ou à côté) : repéré par
       # sa légende (« 1 case = 1,5 m », « (Zone E) »).
@@ -305,15 +387,40 @@ defmodule AtelierMj.Campaigns.Ocr do
         |> art_rects(occupied, gw, gh)
         |> Enum.with_index(1)
         |> Enum.flat_map(fn {rect, n} ->
-          crop(pdf, page, rect, dir, "art", nil, {w, h}, %{title: nil, subtitle: nil}, n)
+          # Dessin couvert de noms de lieux (« LES TERRES CENTRALES », les
+          # constellations) : une carte d'ensemble, pas une illustration.
+          inside = words_in(good, rect, scale)
+          role = if overview_words?(inside), do: "map", else: "art"
+          legend = %{title: nil, subtitle: nil, overview: role == "map"}
+          crop(pdf, page, rect, dir, role, nil, {w, h}, legend, n)
         end)
     end
+  end
+
+  defp words_in(words, {x, y, w, h}, scale) do
+    Enum.filter(words, fn wd ->
+      j = wd.x * scale / @cell
+      i = wd.y * scale / @cell
+      j >= x and j <= x + w and i >= y and i <= y + h
+    end)
+  end
+
+  @overview_title ~r/\b(TERRES|CONTINENT|CONSTELLATIONS?|ARCHIPEL|R[ÉE]GION|ROYAUME)\b/u
+
+  # Noms de lieux : surtout des mots en capitales (le texte courant est en minuscules).
+  defp overview_words?(inside) do
+    caps = Enum.count(inside, &(String.upcase(&1.text) == &1.text))
+
+    (length(inside) >= 8 and caps >= 0.6 * length(inside)) or
+      Enum.any?(inside, &(&1.text =~ @overview_title))
   end
 
   # Illustrations de la page : chaque bloc de dessin d'un seul tenant, cadré en
   # entier — et non le plus grand rectangle intérieur, qui rognait les dessins
   # détourés (Versi). Le cadre est resserré sur les lignes et colonnes bien
   # remplies : une ombre fine le long du bord de page ne l'étire pas sur le texte.
+  # Colonnes d'abord : la colonne de texte voisine écartée, la tête d'un
+  # portrait (plus étroite que les épaules) reste dans le cadre (Acaste).
   @art_min_share 0.03
   @art_max 4
   @art_fill 0.25
@@ -348,10 +455,10 @@ defmodule AtelierMj.Campaigns.Ocr do
 
   defp tight_rect(cells) do
     {is, js} = Enum.unzip(cells)
-    {y0, y1} = dense_run(is, Enum.max(js) - Enum.min(js) + 1)
-    inner = Enum.filter(cells, fn {i, _} -> i >= y0 and i <= y1 end)
-    {_, js} = Enum.unzip(inner)
-    {x0, x1} = dense_run(js, y1 - y0 + 1)
+    {x0, x1} = dense_run(js, Enum.max(is) - Enum.min(is) + 1)
+    inner = Enum.filter(cells, fn {_, j} -> j >= x0 and j <= x1 end)
+    {is, _} = Enum.unzip(inner)
+    {y0, y1} = dense_run(is, x1 - x0 + 1)
     {x0, y0, x1 - x0 + 1, y1 - y0 + 1}
   end
 
@@ -755,7 +862,8 @@ defmodule AtelierMj.Campaigns.Ocr do
             role: role,
             zone: zone,
             title: legend.title,
-            subtitle: legend.subtitle
+            subtitle: legend.subtitle,
+            overview: Map.get(legend, :overview, false)
           }
         ]
 

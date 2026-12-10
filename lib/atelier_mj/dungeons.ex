@@ -15,11 +15,33 @@ defmodule AtelierMj.Dungeons do
 
   def max_levels, do: @max_levels
 
+  @doc """
+  Libellé « donjon — nom », sans répéter le donjon quand le nom commence déjà
+  par lui (« Île de Yonder — niveau 1 »).
+  """
+  def label(dungeon_name, name) do
+    norm = fn s -> s |> to_string() |> String.downcase() |> String.trim() end
+
+    cond do
+      name in [nil, ""] -> dungeon_name
+      String.starts_with?(norm.(name), norm.(dungeon_name)) -> name
+      true -> "#{dungeon_name} — #{name}"
+    end
+  end
+
   def list_dungeons(user) do
     Repo.all(
       from d in Dungeon,
         where: d.user_id == ^user.id,
-        order_by: [desc: d.updated_at, desc: d.id],
+        # Donjons d'une campagne : dans l'ordre du livre (ordre de création),
+        # campagne par campagne ; les autres, du plus récent au plus ancien.
+        order_by: [
+          asc: is_nil(d.campaign_id),
+          desc: d.campaign_id,
+          asc: fragment("CASE WHEN ? IS NULL THEN NULL ELSE ? END", d.campaign_id, d.id),
+          desc: d.updated_at,
+          desc: d.id
+        ],
         preload: [:levels]
     )
   end
@@ -83,7 +105,7 @@ defmodule AtelierMj.Dungeons do
 
     name = "Étage #{position}"
 
-    with {:ok, sheet} <- Tokens.create_sheet(user, %{name: "#{dungeon.name} — #{name}"}) do
+    with {:ok, sheet} <- Tokens.create_sheet(user, %{name: label(dungeon.name, name)}) do
       %Level{dungeon_id: dungeon.id}
       |> Level.changeset(%{name: name, position: position, sheet_id: sheet.id})
       |> Repo.insert()
@@ -189,7 +211,7 @@ defmodule AtelierMj.Dungeons do
     case level.sheet_id && Tokens.get_sheet(user, level.sheet_id) do
       nil ->
         dungeon = Repo.get!(Dungeon, level.dungeon_id)
-        {:ok, sheet} = Tokens.create_sheet(user, %{name: "#{dungeon.name} — #{level.name}"})
+        {:ok, sheet} = Tokens.create_sheet(user, %{name: label(dungeon.name, level.name)})
         {:ok, _} = update_level(user, level, %{sheet_id: sheet.id})
         sheet
 

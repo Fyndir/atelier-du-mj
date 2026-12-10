@@ -104,6 +104,12 @@ defmodule AtelierMj.Cards.Parser do
   end
 
   defp abilities(flat) do
+    # « Jets de sauvegarde For +17, Int +12 » : sauvegardes maîtrisées.
+    saves =
+      for [_, abbr, v] <- Regex.scan(~r/\b(For|Dex|Con|Int|Sag|Cha)\s*([+\-−]\s*\d+)/u, flat),
+          into: %{},
+          do: {String.upcase(abbr), sign(v)}
+
     for {key, abbr} <- @ability_names, into: %{} do
       # « FOR 18 +4 +7 » (score, modificateur, sauvegarde) ou « FOR 18 (+4) ».
       re =
@@ -116,7 +122,8 @@ defmodule AtelierMj.Cards.Parser do
         [_ | groups] ->
           [score, mod, save] = Enum.map(groups ++ List.duplicate("", 3 - length(groups)), &sign/1)
           mod = if mod == "" and score != "", do: modifier(score), else: mod
-          {key, %{"score" => score, "mod" => mod, "save" => if(save == "", do: mod, else: save)}}
+          save = if(save == "", do: Map.get(saves, abbr, mod), else: save)
+          {key, %{"score" => score, "mod" => mod, "save" => save}}
 
         nil ->
           {key, %{"score" => "", "mod" => "", "save" => ""}}
@@ -299,6 +306,8 @@ defmodule AtelierMj.Cards.Parser do
     text
     |> String.split("\n")
     |> join_wrapped_stats()
+    # AideDD écrit « For », « Dex »… seuls sur leur ligne, la valeur en dessous.
+    |> Enum.map(&if(&1 =~ ~r/^(For|Dex|Con|Int|Sag|Cha)$/u, do: String.upcase(&1), else: &1))
     |> ability_table()
     |> Enum.map(&relabel/1)
     |> merge_immunities()
@@ -312,7 +321,7 @@ defmodule AtelierMj.Cards.Parser do
     # Zéro lu « O » par l'OCR : « Vitesse O m ».
     |> String.replace(~r/^Vitesse O\s*m\b/u, "Vitesse 0 m")
     |> spaced_speed()
-    |> String.replace(~r/^Dangerosité\s*:?\s*/iu, "FP ")
+    |> String.replace(~r/^(Dangerosité|Puissance)\s*:?\s*/iu, "FP ")
     # Singulier des traductions (« Compétence Perception +10 », « Langue commun »).
     |> String.replace(~r/^Compétence\b/u, "Compétences")
     |> String.replace(~r/^Langue\b/u, "Langues")
@@ -373,25 +382,53 @@ defmodule AtelierMj.Cards.Parser do
     end
   end
 
-  # Ligne d'en-tête « FOR DEX CON INT SAG CHA » suivie des six valeurs.
-  defp ability_table([head, values | rest]) do
-    header? = String.split(head) |> Enum.map(&String.upcase/1) == @abbrs
-    scores = Regex.scan(~r/(\d{1,2})\s*\(\s*([+\-−–]?\s*\d+)\s*\)/u, values)
+  # Tableau des caractéristiques : en-têtes (« FOR DEX CON INT SAG CHA ») et
+  # valeurs (« 18(+4) 12(+1) … »), sur une ligne chacun ou éclatés par l'OCR
+  # en plusieurs lignes (« FOR DEX », « CON INT SAG », « 8(-1) 14(+2) »…).
+  # Les en-têtes et les valeurs du bloc sont repris dans l'ordre et associés
+  # s'ils sont aussi nombreux ; le modificateur est recalculé d'après la valeur
+  # (« S(-3) », 5 mal lu).
+  @value_cell ~r/([\dSOlI]{1,2})\s*\(\s*[+\-−–]?\s*[\dSOlI]+\s*\)/u
+  @values_line ~r/^(?:\s*[\dSOlI]{1,2}\s*\(\s*[+\-−–]?\s*[\dSOlI]+\s*\)\s*)+$/u
 
-    if header? and length(scores) == 6 do
-      line =
-        Enum.zip(@abbrs, scores)
-        |> Enum.map_join(" ", fn {abbr, [_, score, mod]} ->
-          "#{abbr} #{score} (#{String.replace(mod, ~r/\s+/u, "") |> String.replace("–", "−")})"
-        end)
+  defp ability_table(lines), do: ability_table(lines, [])
 
-      [line | ability_table(rest)]
+  defp ability_table([], acc), do: Enum.reverse(acc)
+
+  defp ability_table([line | rest] = all, acc) do
+    with true <- header_line?(line),
+         {block, after_block} = Enum.split_while(all, &(header_line?(&1) or &1 =~ @values_line)),
+         headers = block |> Enum.filter(&header_line?/1) |> Enum.flat_map(&abbrs_of/1),
+         scores =
+           block
+           |> Enum.filter(&(&1 =~ @values_line))
+           |> Enum.flat_map(&Regex.scan(@value_cell, &1, capture: :all_but_first))
+           |> Enum.map(fn [s] -> ocr_digits(s) end),
+         true <- scores != [] and length(headers) == length(scores),
+         true <- Enum.uniq(headers) == headers do
+      merged =
+        Enum.zip(headers, scores)
+        |> Enum.map_join(" ", fn {abbr, score} -> "#{abbr} #{score} (#{modifier(score)})" end)
+
+      ability_table(after_block, [merged | acc])
     else
-      [head | ability_table([values | rest])]
+      _ -> ability_table(rest, [line | acc])
     end
   end
 
-  defp ability_table(lines), do: lines
+  defp header_line?(line) do
+    tokens = abbrs_of(line)
+    tokens != [] and Enum.all?(tokens, &(&1 in @abbrs))
+  end
+
+  defp abbrs_of(line), do: line |> String.split() |> Enum.map(&String.upcase/1)
+
+  defp ocr_digits(s) do
+    s
+    |> String.replace(["S", "s"], "5")
+    |> String.replace(["O", "o"], "0")
+    |> String.replace(["l", "I"], "1")
+  end
 
   # --- Outils ----------------------------------------------------------------------
 

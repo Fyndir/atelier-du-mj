@@ -176,6 +176,11 @@ defmodule AtelierMj.Maps do
 
   def for_print(map), do: map
 
+  @doc "Renomme une map (carte d'ensemble nommée d'après le livre, par exemple)."
+  def rename(%DungeonMap{} = map, name) do
+    map |> DungeonMap.rename_changeset(name) |> Repo.update()
+  end
+
   @doc "Marque une map comme sans grille (ou avec)."
   def set_gridless(%DungeonMap{} = map, gridless) when is_boolean(gridless) do
     with {:ok, map} <- map |> DungeonMap.gridless_changeset(gridless) |> Repo.update() do

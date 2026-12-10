@@ -53,6 +53,18 @@ defmodule AtelierMj.Campaigns do
 
   def campaign_cards(user, %Campaign{card_ids: ids}), do: Cards.get_cards(user, ids)
 
+  @doc "Cartes d'ensemble de la campagne (maps sans grille), dans l'ordre du livre."
+  def campaign_overview_maps(user, %Campaign{overview_map_ids: ids}) do
+    ids = ids || []
+
+    maps =
+      from(m in Maps.DungeonMap, where: m.user_id == ^user.id and m.id in ^ids)
+      |> Repo.all()
+      |> Map.new(&{&1.id, &1})
+
+    for id <- ids, m = maps[id], do: m
+  end
+
   # --- Imports ---------------------------------------------------------------------------
 
   def list_imports(user) do
@@ -129,7 +141,7 @@ defmodule AtelierMj.Campaigns do
 
       with true <- PdfExtractor.available?() || {:error, :poppler_missing},
            {:ok, pages} <- PdfExtractor.page_count(pdf),
-           {:ok, lines, images, mode} <- extract(import, pdf, pages, dir),
+           {:ok, lines, images, mode, offset} <- extract(import, pdf, pages, dir),
            # Couverture (page 1) : image de la boîte quand la campagne est commandée.
            _ = PdfExtractor.render_cover(pdf, Path.join(dir, "cover.png")),
            import =
@@ -138,10 +150,13 @@ defmodule AtelierMj.Campaigns do
           lines
           |> Analyzer.analyze(images,
             outline: PdfExtractor.outline(pdf),
-            creature_names: aidedd_monster_names()
+            creature_names: aidedd_monster_names(),
+            item_names: aidedd_item_names(),
+            page_offset: offset
           )
           |> Map.put("pages", pages)
           |> Map.put("mode", mode)
+          |> Map.put("page_offset", offset)
 
         progress(import, %{
           status: "ready",
@@ -169,7 +184,7 @@ defmodule AtelierMj.Campaigns do
       with {:ok, lines} <- PdfExtractor.lines(pdf),
            _ = progress(import, %{progress: 55, message: "Extraction des images…"}),
            {:ok, images} <- PdfExtractor.images(pdf, dir) do
-        {:ok, lines, images, "text"}
+        {:ok, lines, images, "text", Ocr.page_offset(lines)}
       end
     else
       if Ocr.available?() do
@@ -182,7 +197,7 @@ defmodule AtelierMj.Campaigns do
           message: "Texte du PDF inexploitable : lecture des pages (OCR)…"
         })
 
-        {:ok, lines, images} =
+        {:ok, lines, images, offset} =
           Ocr.run(pdf, 1..pages, dir, fn done, total ->
             if rem(done, 5) == 0 or done == total do
               progress(import, %{
@@ -192,7 +207,7 @@ defmodule AtelierMj.Campaigns do
             end
           end)
 
-        {:ok, lines, images, "ocr"}
+        {:ok, lines, images, "ocr", offset}
       else
         {:error, :ocr_missing}
       end
@@ -260,8 +275,8 @@ defmodule AtelierMj.Campaigns do
       import: import,
       cache: %{},
       warnings: [],
-      book_versions: [],
       statblocks: statblocks,
+      tables: a["tables"] || [],
       # Usage privé : illustrations des fiches AideDD (case cochée à l'import).
       aidedd_images: opts["aidedd_images"] in [true, "true"]
     }
@@ -287,30 +302,44 @@ defmodule AtelierMj.Campaigns do
           {st, card} =
             case entry do
               {:sb, s} -> card_from_statblock(st, s)
-              {:item, it} -> {st, card_from_item(st, it)}
+              {:item, it} -> book_item_card(st, it)
             end
 
-          {st, if(card, do: ids ++ [card.id], else: ids)}
+          ids = if(card, do: ids ++ [card.id], else: ids)
+
+          # Tables de l'objet (roue de la fortune) : à côté de sa carte.
+          tables =
+            case entry do
+              {:item, it} -> it["tables"] || []
+              _ -> []
+            end
+
+          Enum.reduce(tables, {st, ids}, fn id, {st, ids} ->
+            {st, table} = table_card(st, id)
+            {st, if(table && card, do: ids ++ [table.id], else: ids)}
+          end)
         end)
       else
         {state, []}
       end
 
-    {:ok, _} = update_campaign(campaign, %{card_ids: loose_ids})
+    # Cartes d'ensemble (continent, îles, cité) : maps sans grille de la campagne.
+    {state, overview_ids} =
+      Enum.reduce(a["overviews"] || [], {state, []}, fn ov, {st, ids} ->
+        name = ov["name"] || "Carte d'ensemble (p. #{book_page(st, ov)})"
+
+        with {:ok, path} <- image_path(st.import, ov["image"]),
+             {:ok, map} <-
+               Maps.create_map_from_upload(st.user, path, "#{String.slice(name, 0, 120)}.png"),
+             {:ok, map} <- Maps.set_gridless(map, true) do
+          {st, ids ++ [map.id]}
+        else
+          _ -> {st, ids}
+        end
+      end)
+
+    {:ok, _} = update_campaign(campaign, %{card_ids: loose_ids, overview_map_ids: overview_ids})
     warnings = Enum.reverse(state.warnings) |> Enum.uniq()
-
-    warnings =
-      case Enum.reverse(state.book_versions) do
-        [] ->
-          warnings
-
-        names ->
-          warnings ++
-            [
-              "Pas de version 2024 sur AideDD, fiche du livre utilisée : " <>
-                Enum.join(names, ", ") <> "."
-            ]
-      end
 
     progress(import, %{
       status: "generated",
@@ -366,63 +395,89 @@ defmodule AtelierMj.Campaigns do
           })
         end
 
-        Enum.reduce(info["creatures"], st, fn creature, st ->
-          add_creature(st, Dungeons.get_level(st.user, dungeon.id, level.id), creature, d, info)
+        st =
+          Enum.reduce(info["creatures"], st, fn creature, st ->
+            add_creature(st, Dungeons.get_level(st.user, dungeon.id, level.id), creature, d, info)
+          end)
+
+        # Objets cités dans les lieux du niveau (annexe du livre ou AideDD).
+        Enum.reduce(info["items"] || [], st, fn entry, st ->
+          {st, card} =
+            if entry["item"],
+              do: book_item_card(st, items[entry["item"]]),
+              else: aidedd_item_card(st, entry["aidedd"])
+
+          if card do
+            Dungeons.add_card(
+              st.user,
+              Dungeons.get_level(st.user, dungeon.id, level.id),
+              card.id,
+              :item
+            )
+          end
+
+          tables = if entry["item"], do: (items[entry["item"]] || %{})["tables"], else: nil
+          if card, do: add_tables(st, dungeon.id, level.id, tables, :item), else: st
         end)
       end)
 
     # Objets du chapitre : sur le premier niveau.
     first = Dungeons.get_level(st.user, dungeon.id, hd(dungeon.levels).id)
 
-    Enum.each(d["items"], fn id ->
-      if card = items[id] && card_from_item(st, items[id]) do
+    placed =
+      for l <- levels, it <- l["items"] || [], it["item"], into: MapSet.new(), do: it["item"]
+
+    Enum.reduce(d["items"], st, fn id, st ->
+      with false <- MapSet.member?(placed, id),
+           %{} = item <- items[id],
+           {st, %{} = card} <- book_item_card(st, item) do
         Dungeons.add_card(
           st.user,
           Dungeons.get_level(st.user, dungeon.id, first.id),
           card.id,
           :item
         )
+
+        add_tables(st, dungeon.id, first.id, item["tables"], :item)
+      else
+        {st, _} -> st
+        _ -> st
       end
     end)
-
-    st
   end
 
   defp put_map(st, level, info, d) do
     with key when is_binary(key) <- info["map"],
          {:ok, path} <- image_path(st.import, key),
          {:ok, map} <-
-           Maps.create_map_from_upload(st.user, path, "#{d["name"]} — #{info["name"]}") do
+           Maps.create_map_from_upload(
+             st.user,
+             path,
+             "#{Dungeons.label(d["name"], info["name"])}.png"
+           ) do
       Dungeons.set_map(st.user, level, map.id)
       st
     else
       nil -> st
-      _ -> warn(st, "Plan illisible pour « #{d["name"]} — #{info["name"]} ».")
+      _ -> warn(st, "Plan illisible pour « #{Dungeons.label(d["name"], info["name"])} ».")
     end
   end
 
   defp add_creature(st, level, creature, d, info) do
-    where = "#{d["name"]} — #{creature["location"] || info["name"]}"
+    where = Dungeons.label(d["name"], creature["location"] || info["name"])
     sb = creature["statblock"] && st.statblocks[creature["statblock"]]
 
-    # Personnage du livre : sa propre fiche. Sinon version 2024 d'abord (AideDD),
-    # puis la fiche du livre, sinon alerte.
-    character? = sb != nil and (sb["character"] != nil or sb["book"] == true)
-
+    # La fiche du livre prime (personnage ou monstre, même s'il existe sur
+    # AideDD : l'empyréen du livre n'est pas celui du Manuel des monstres).
+    # Sinon la version 2024 d'AideDD, sinon alerte.
     {st, card} =
-      case if(character?, do: {st, :book}, else: card_from_aidedd(st, creature["name"])) do
-        {st, :book} ->
-          card_from_statblock(st, sb)
-
-        {st, card} when card != nil ->
-          {st, card}
-
-        {st, nil} when sb != nil ->
-          st = note_2014(st, creature["name"])
-          card_from_statblock(st, sb)
-
-        {st, nil} ->
-          {warn_missing(st, creature["name"], where), nil}
+      if sb != nil do
+        card_from_statblock(st, sb)
+      else
+        case card_from_aidedd(st, creature["name"]) do
+          {st, nil} -> {warn_missing(st, creature["name"], where, book_page(st, creature)), nil}
+          found -> found
+        end
       end
 
     if card do
@@ -435,9 +490,89 @@ defmodule AtelierMj.Campaigns do
         count = max(creature["count"] || 1, (current && current.quantity) || 0)
         Tokens.set_item(sheet, token.id, %{quantity: count})
       end
-    end
 
-    st
+      # Tableaux auxquels renvoie la fiche (sorts de domaine des empyréens).
+      Enum.reduce((sb && sb["tables"]) || [], st, fn id, st ->
+        {st, table} = table_card(st, id)
+
+        if table,
+          do:
+            Dungeons.add_card(
+              st.user,
+              Dungeons.get_level(st.user, level.dungeon_id, level.id),
+              table.id,
+              :npc
+            )
+
+        st
+      end)
+    else
+      st
+    end
+  end
+
+  # Tableaux cités par la carte (fiche ou objet) : rattachés à elle.
+  defp link_tables(st, card, ids) when is_list(ids) and ids != [] do
+    {st, tables} =
+      Enum.reduce(ids, {st, []}, fn id, {st, acc} ->
+        {st, table} = table_card(st, id)
+        {st, if(table, do: acc ++ [table.id], else: acc)}
+      end)
+
+    case Cards.link_tables(card, tables) do
+      {:ok, card} -> {st, card}
+      _ -> {st, card}
+    end
+  end
+
+  defp link_tables(st, card, _ids), do: {st, card}
+
+  # Tableaux de référence d'une fiche ou d'un objet, ajoutés au même niveau.
+  defp add_tables(st, dungeon_id, level_id, ids, role) do
+    Enum.reduce(ids || [], st, fn id, st ->
+      {st, table} = table_card(st, id)
+
+      if table,
+        do:
+          Dungeons.add_card(
+            st.user,
+            Dungeons.get_level(st.user, dungeon_id, level_id),
+            table.id,
+            role
+          )
+
+      st
+    end)
+  end
+
+  defp table_card(st, id) do
+    case Map.fetch(st.cache, {:table, id}) do
+      {:ok, card} ->
+        {st, card}
+
+      :error ->
+        card =
+          case Enum.find(st.tables, &(&1["id"] == id)) do
+            nil ->
+              nil
+
+            t ->
+              {:ok, card} =
+                Cards.create_card(st.user, %{
+                  kind: "table",
+                  name: String.slice(t["name"], 0, 160),
+                  data: %{
+                    "meta" => "#{t["group"] || "Tableau"} (p. #{book_page(st, t)})",
+                    "text" => t["text"],
+                    "source" => st.import.filename
+                  }
+                })
+
+              card
+          end
+
+        {%{st | cache: Map.put(st.cache, {:table, id}, card)}, card}
+    end
   end
 
   defp card_from_statblock(st, sb) do
@@ -449,7 +584,7 @@ defmodule AtelierMj.Campaigns do
         {:ok, card} =
           Cards.create_card(st.user, %{
             kind: kind,
-            name: String.slice(present(parsed.name, sb["name"]), 0, 160),
+            name: String.slice(card_name(parsed.name, sb), 0, 160),
             data:
               Map.put(parsed.data, "source", present(parsed.data["source"], st.import.filename))
           })
@@ -468,10 +603,11 @@ defmodule AtelierMj.Campaigns do
         # génériques seulement, pas les personnages du livre).
         card =
           if st[:aidedd_images] == true and is_nil(card.image_path) and sb["character"] == nil and
-               sb["book"] != true,
+               sb["kind"] != "npc",
              do: image_2014(card, card.name),
              else: card
 
+        {st, card} = link_tables(st, card, sb["tables"])
         {%{st | cache: Map.put(st.cache, {:sb, sb["id"]}, card)}, card}
 
       card ->
@@ -508,6 +644,13 @@ defmodule AtelierMj.Campaigns do
 
   # Noms des monstres AideDD 2024, pour reconnaître les créatures citées sans
   # renvoi (« quatre méphites de vapeur »). Vide si AideDD est injoignable.
+  defp aidedd_item_names do
+    case AideDD.item_index() do
+      {:ok, index} -> Enum.map(index, &elem(&1, 0))
+      _ -> []
+    end
+  end
+
   defp aidedd_monster_names do
     case AideDD.index() do
       {:ok, index} -> Enum.map(index, &elem(&1, 0))
@@ -523,17 +666,36 @@ defmodule AtelierMj.Campaigns do
         {st, card}
 
       :error ->
-        case AideDD.lookup_monster(name) do
-          {:ok, parsed} ->
-            {:ok, card} =
-              Cards.create_card(st.user, %{
-                kind: parsed.kind,
-                name: String.slice(parsed.name, 0, 160),
-                data: parsed.data,
-                source_url: parsed.source_url
-              })
+        # Version 2024 d'abord, sinon la fiche 2014 (« Guerrier tribal »).
+        found =
+          case AideDD.lookup_monster(name) do
+            {:error, :not_found} -> AideDD.lookup_monster_2014(name)
+            other -> other
+          end
 
-            card = if st[:aidedd_images], do: aidedd_image(card, parsed), else: card
+        case found do
+          {:ok, parsed} ->
+            # Deux noms pour la même fiche (« vétéran », « combattant vétéran ») :
+            # une seule carte.
+            url_key = {:aidedd_url, parsed.source_url}
+
+            {st, card} =
+              case st.cache[url_key] do
+                nil ->
+                  {:ok, card} =
+                    Cards.create_card(st.user, %{
+                      kind: parsed.kind,
+                      name: String.slice(parsed.name, 0, 160),
+                      data: parsed.data,
+                      source_url: parsed.source_url
+                    })
+
+                  card = if st[:aidedd_images], do: aidedd_image(card, parsed), else: card
+                  {%{st | cache: Map.put(st.cache, url_key, card)}, card}
+
+                card ->
+                  {st, card}
+              end
 
             {%{st | cache: Map.put(st.cache, key, card)}, card}
 
@@ -555,7 +717,13 @@ defmodule AtelierMj.Campaigns do
     end
   end
 
-  defp warn_missing(st, name, where) do
+  # Numéro imprimé dans le livre (et non la page du PDF).
+  defp book_page(st, %{"page" => page}) when is_integer(page),
+    do: page - (st.import.analysis["page_offset"] || 0)
+
+  defp book_page(_st, _creature), do: nil
+
+  defp warn_missing(st, name, where, page) do
     key = {:missing, Analyzer.normalize_name(name)}
 
     if st.cache[key] do
@@ -564,22 +732,69 @@ defmodule AtelierMj.Campaigns do
       st =
         warn(
           st,
-          "Introuvable (ni version 2024 sur AideDD, ni fiche dans le livre) : « #{name} » (#{where}). Créez sa fiche à la main."
+          "Introuvable (ni sur AideDD, 2024 ou 2014, ni dans le livre) : « #{name} » (#{where}#{if page, do: ", p. #{page}"}). Créez sa fiche à la main."
         )
 
       %{st | cache: Map.put(st.cache, key, true)}
     end
   end
 
-  # Créature sans version 2024 : la fiche du livre (format 2014) est utilisée.
-  defp note_2014(st, name) do
-    key = {:note_2014, Analyzer.normalize_name(name)}
+  # Une carte par objet du livre, même cité dans plusieurs donjons.
+  defp book_item_card(st, nil), do: {st, nil}
 
-    if st.cache[key] do
-      st
-    else
-      %{st | cache: Map.put(st.cache, key, true), book_versions: [name | st.book_versions]}
+  defp book_item_card(st, item) do
+    key = {:book_item, item["id"]}
+
+    case st.cache[key] do
+      nil ->
+        {st, card} = link_tables(st, card_from_item(st, item), item["tables"])
+        {%{st | cache: Map.put(st.cache, key, card)}, card}
+
+      card ->
+        {st, card}
     end
+  end
+
+  # Objet magique d'AideDD (« Armure de mithral ») : une carte par fiche.
+  defp aidedd_item_card(st, name) do
+    key = {:aidedd_item, name}
+
+    case Map.fetch(st.cache, key) do
+      {:ok, card} ->
+        {st, card}
+
+      :error ->
+        card =
+          case AideDD.lookup_item(name) do
+            {:ok, parsed} ->
+              {:ok, card} =
+                Cards.create_card(st.user, %{
+                  kind: "item",
+                  name: String.slice(parsed.name, 0, 160),
+                  data: parsed.data,
+                  source_url: parsed.source_url
+                })
+
+              if st[:aidedd_images] and is_binary(parsed[:image_url]),
+                do: download_image(card, parsed.image_url),
+                else: card
+
+            _ ->
+              nil
+          end
+
+        {%{st | cache: Map.put(st.cache, key, card)}, card}
+    end
+  end
+
+  # Nom de la carte : celui du bloc, sauf s'il est en capitales (« SYDON ») ;
+  # alors le nom mis en forme par l'analyse (« Sydon »).
+  defp card_name(parsed, entry) do
+    name = present(parsed, entry["name"])
+
+    if String.upcase(name) == name and is_binary(entry["title"]) and entry["title"] != "",
+      do: entry["title"],
+      else: name
   end
 
   defp card_from_item(st, item) do
@@ -588,7 +803,7 @@ defmodule AtelierMj.Campaigns do
     {:ok, card} =
       Cards.create_card(st.user, %{
         kind: "item",
-        name: String.slice(present(parsed.name, item["name"]), 0, 160),
+        name: String.slice(card_name(parsed.name, item), 0, 160),
         data: Map.put(parsed.data, "source", present(parsed.data["source"], st.import.filename))
       })
 

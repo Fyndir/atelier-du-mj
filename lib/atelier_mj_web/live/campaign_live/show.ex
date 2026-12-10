@@ -66,7 +66,8 @@ defmodule AtelierMjWeb.CampaignLive.Show do
       campaign: c,
       page_title: c.name,
       form: to_form(Campaigns.change_campaign(c), as: :campaign),
-      cards: Campaigns.campaign_cards(socket.assigns.current_user, c)
+      cards: Campaigns.campaign_cards(socket.assigns.current_user, c),
+      overviews: Campaigns.campaign_overview_maps(socket.assigns.current_user, c)
     )
   end
 
@@ -127,6 +128,19 @@ defmodule AtelierMjWeb.CampaignLive.Show do
     <button type="button" class="btn btn-small" phx-click="add_dungeon" id="add-dungeon">
       + Donjon
     </button>
+
+    <h2 :if={@overviews != []}>Cartes d'ensemble</h2>
+    <p :if={@overviews != []} class="hint">
+      Vues d'ensemble du livre (continent, îles, cités) : sans grille, imprimées en entier.
+    </p>
+    <ul :if={@overviews != []} class="overview-maps" id="campaign-overviews">
+      <li :for={m <- @overviews} id={"overview-#{m.id}"}>
+        <.link navigate={~p"/maps/#{m.id}"}>
+          <img src={AtelierMjWeb.ImageURL.map_src(m)} alt="" loading="lazy" />
+          <span>{m.name}</span>
+        </.link>
+      </li>
+    </ul>
 
     <h2 :if={@cards != []}>Fiches hors donjon</h2>
     <ul :if={@cards != []} class="card-list" id="campaign-cards">

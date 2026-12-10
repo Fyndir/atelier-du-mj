@@ -38,6 +38,14 @@ defmodule AtelierMj.Maps.DungeonMap do
     |> validate_length(:name, max: 120)
   end
 
+  @doc "Nouveau nom de la map."
+  def rename_changeset(map, name) do
+    map
+    |> cast(%{name: String.trim(name || "")}, [:name])
+    |> validate_required([:name])
+    |> validate_length(:name, max: 120)
+  end
+
   @doc "Calibrage de la grille (automatique ou manuel)."
   def calibration_changeset(map, attrs) do
     map

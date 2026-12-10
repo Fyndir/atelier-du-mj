@@ -161,11 +161,22 @@ defmodule AtelierMj.AnalyzerStatblocksTest do
     {10, "Tricéphale. Le cerbère est avantagé lors des tests."},
     {12, "ACTIONS"},
     {10, "Morsure. Attaque d'arme au corps à corps : +12 pour toucher."},
+    {12, "ACTIONS LÉGENDAIRES"},
+    {10, "Attaque. Le cerbère effectue une attaque."},
+    {10, "Aboiement. Le cerbère aboie. Chaque autre créature située"},
+    {10, "à 18 m ou moins de lui est assourdie."},
+    {10, "+ Du feu jaillit en une sphère de 4,5 m de rayon."},
     {14, "VARIANTE : JEUNE CERBÈRE"},
     {10, "Les cerbères qui n'ont pas atteint l'âge adulte sont désignés"},
     {10, "sous le terme de jeunes cerbères. Leur ID est de 5 (1 800"},
-    {10, "PX). De Grande taille, ils disposent de"},
-    {10, "126 (12d10 + 60) points de vie."}
+    {10, "PX) et ils ne peuvent utiliser ni l'action d'aboiement ni les"},
+    {10, "actions d'antre. De Grande taille, ils disposent de"},
+    {10, "126 (12d10 + 60) points de vie."},
+    {14, "VARIANTE : CERBÈRE HURLEUSE"},
+    {10, "Les cerbères hurleuses ont les mêmes statistiques, avec les"},
+    {10, "ajouts suivants :"},
+    {10, "Hurlement. Au prix d'une action bonus, la cerbère hurle."},
+    {10, "Flair. La cerbère sent les invisibles."}
   ]
 
   test "fiche aux libellés singuliers complète, et sa variante en fiche à part" do
@@ -178,7 +189,7 @@ defmodule AtelierMj.AnalyzerStatblocksTest do
 
     a = Analyzer.analyze(lines, [])
     sbs = Map.new(a["statblocks"], &{&1["name"], &1})
-    assert Map.keys(sbs) |> Enum.sort() == ["Cerbère", "Jeune cerbère"]
+    assert Map.keys(sbs) |> Enum.sort() == ["Cerbère", "Cerbère hurleuse", "Jeune cerbère"]
 
     data = Parser.parse(sbs["Cerbère"]["text"], "monster").data
     assert data["cr"] =~ "12"
@@ -197,10 +208,69 @@ defmodule AtelierMj.AnalyzerStatblocksTest do
     young_sections = Map.new(young["sections"], &{&1["title"], &1["text"]})
     assert young_sections["Traits"] =~ "Variante. Les cerbères"
     assert young_sections["Actions"] =~ "Morsure"
+    assert young_sections["Actions légendaires"] =~ "Attaque."
+    refute young_sections["Actions légendaires"] =~ "Aboiement"
+    refute young_sections["Actions légendaires"] =~ "Du feu"
+    refute sbs["Cerbère"]["text"] =~ "VARIANTE"
+
+    howler = Parser.parse(sbs["Cerbère hurleuse"]["text"], "monster").data
+    howler_sections = Map.new(howler["sections"], &{&1["title"], &1["text"]})
+    assert howler_sections["Traits"] =~ "Flair."
+    assert howler_sections["Actions bonus"] =~ "Hurlement."
+    assert howler_sections["Actions légendaires"] =~ "Aboiement"
   end
 
   test "pluriel en -aux ramené au singulier" do
     assert Analyzer.normalize_name("troglodytes brutaux") ==
              Analyzer.normalize_name("Troglodyte brutal")
+  end
+
+  test "fiche sous une citation : le nom est le titre de la section, pas un vers" do
+    lines =
+      [
+        {50, 20, 26, "NÉRÉIDE"},
+        {50, 60, 10, "Les néréides sont de splendides fées des océans."},
+        {50, 90, 10, "Elles défendent farouchement les récifs."},
+        {500, 20, 30, "Mais un chant nouveau retentit;"},
+        {500, 60, 30, "- Tiré de la Ballade de la Reine des Néréides"},
+        {500, 120, 10, "Fée (nymphe) de taille Moyenne, Chaotique Neutre"},
+        {500, 150, 10, "Classe d'armure 13"},
+        {500, 180, 10, "Points de vie 78 (12d8 + 24)"},
+        {500, 210, 10, "Vitesse 9 m, nage 9 m"},
+        {500, 240, 10, "Dangerosité 6 (2300 PX)"}
+      ]
+      |> Enum.map(fn {x, y, h, text} -> %Line{page: 1, x: x, y: y, h: h * 1.0, text: text} end)
+
+    [sb] = Analyzer.analyze(lines, [])["statblocks"]
+    assert sb["name"] == "Néréide"
+    assert Parser.parse(sb["text"], "monster").name =~ ~r/^néréide$/iu
+  end
+
+  test "deux fiches côte à côte, lignes entrelacées par l'OCR : une colonne chacune" do
+    rows = [
+      {800, 150, "=: _ SEIGNEUR CENTAURE"},
+      {810, 200, "? 4 Créature monstrueuse de Grande taille, Chaotique Neutre"},
+      {850, 270, "| Classe d'armure 15"},
+      {870, 300, "Points de vie 152 (16d10 + 64)"},
+      {150, 440, "HÉROS CENTAURE"},
+      {150, 490, "Créature monstrueuse de Grande taille, Chaotique Neutre"},
+      {870, 520, "Dangerosité 9 (5000 PX)"},
+      {150, 560, "Classe d'armure 14"},
+      {150, 590, "Points de vie 57 (6d10 + 24)"},
+      {870, 650, "Charge. Si le seigneur centaure se déplace d'au moins 9 m."},
+      {150, 860, "Dangerosité 3 (700 PX)"},
+      {150, 930, "Charge. Si le centaure se déplace d'au moins 9 m."}
+    ]
+
+    lines = Enum.map(rows, fn {x, y, t} -> %Line{page: 1, x: x, y: y, h: 18.0, text: t} end)
+    sbs = Analyzer.analyze(lines, [])["statblocks"]
+    lord = Enum.find(sbs, &(&1["name"] == "Seigneur centaure"))
+    hero = Enum.find(sbs, &(&1["name"] == "Héros centaure"))
+
+    assert lord["text"] =~ "152"
+    assert lord["text"] =~ "seigneur centaure se déplace"
+    refute lord["text"] =~ "57 (6d10"
+    assert hero["text"] =~ "Dangerosité 3"
+    refute hero["text"] =~ "seigneur"
   end
 end

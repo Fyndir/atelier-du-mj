@@ -43,7 +43,12 @@ defmodule AtelierMj.FakeAideDD do
   # Index des monstres 2014 (liens relatifs comme sur le site).
   def fetch("https://www.aidedd.org/monster-dnd5/fr/") do
     links =
-      [{"Troglodyte", "troglodyte"}, {"Méphite vaporeux", "mephite-vaporeux"}]
+      [
+        {"Troglodyte", "troglodyte"},
+        {"Méphite vaporeux", "mephite-vaporeux"},
+        {"Guerrier tribal", "guerrier-tribal"},
+        {"Roi/reine lézard", "roi-reine-lezard"}
+      ]
       |> Enum.map_join("\n", fn {name, slug} ->
         ~s(<a href='../dnd/monstres.php?vf=#{slug}' target='_blank'>#{name}</a>)
       end)
@@ -55,6 +60,16 @@ defmodule AtelierMj.FakeAideDD do
     do:
       {:ok,
        "<html><body><h1>Troglodyte</h1><img src='https://www.aidedd.org/dnd/images/troglodyte.jpg' loading='lazy'></body></html>"}
+
+  def fetch("https://www.aidedd.org/dnd/monstres.php?vf=guerrier-tribal"),
+    do:
+      {:ok,
+       page(
+         "Guerrier tribal",
+         "Humanoïde (toute race) de taille M, tout alignement",
+         "12",
+         "11 (2d8 + 2)"
+       )}
 
   def fetch(_url), do: {:error, :not_found}
 

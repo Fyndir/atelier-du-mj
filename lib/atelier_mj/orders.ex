@@ -166,11 +166,14 @@ defmodule AtelierMj.Orders do
 
     maps =
       for {d, l} <- levels, l.map != nil, l.map.cell_w_px != nil do
-        %{map: l.map, label: "#{d.name} — #{l.name}"}
+        %{map: l.map, label: AtelierMj.Dungeons.label(d.name, l.name)}
       end
 
     uncalibrated =
-      for {d, l} <- levels, l.map != nil, l.map.cell_w_px == nil, do: "#{d.name} — #{l.name}"
+      for {d, l} <- levels,
+          l.map != nil,
+          l.map.cell_w_px == nil,
+          do: AtelierMj.Dungeons.label(d.name, l.name)
 
     tokens =
       levels

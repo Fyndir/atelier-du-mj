@@ -98,6 +98,19 @@ defmodule AtelierMjWeb.MapLive.Show do
      socket |> assign(detect: :pending, mode: :view, proposal: nil) |> push_event("detect", %{})}
   end
 
+  # --- Nom ---------------------------------------------------------------------
+
+  def handle_event("rename", %{"name" => name}, socket) do
+    case Maps.rename(socket.assigns.map, name) do
+      {:ok, map} ->
+        {:noreply,
+         socket |> assign(map: map, page_title: map.name) |> put_flash(:info, "Map renommée.")}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "Nom invalide (1 à 120 caractères).")}
+    end
+  end
+
   # --- Map sans grille ---------------------------------------------------------
 
   def handle_event("gridless", params, socket) do
@@ -478,6 +491,11 @@ defmodule AtelierMjWeb.MapLive.Show do
         </a>
       </:actions>
     </.header>
+    <form id="map-rename" phx-submit="rename" class="map-rename">
+      <label for="map-name">Nom</label>
+      <input type="text" id="map-name" name="name" value={@map.name} maxlength="120" required />
+      <button type="submit" class="btn btn-small">Renommer</button>
+    </form>
 
     <div class="workspace">
       <section class="stage-wrap">

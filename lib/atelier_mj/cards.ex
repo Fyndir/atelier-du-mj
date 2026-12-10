@@ -36,6 +36,19 @@ defmodule AtelierMj.Cards do
 
   def update_card(card, attrs), do: card |> Card.changeset(attrs) |> Repo.update()
 
+  @doc "Rattache des tableaux de référence à une carte (sans doublon)."
+  def link_tables(%Card{} = card, ids) do
+    card
+    |> Ecto.Changeset.change(table_ids: Enum.uniq((card.table_ids || []) ++ ids))
+    |> Repo.update()
+  end
+
+  @doc "Tableaux de référence d'une carte, dans l'ordre."
+  def tables_of(user, %Card{table_ids: ids}) when is_list(ids) and ids != [],
+    do: get_cards(user, ids)
+
+  def tables_of(_user, _card), do: []
+
   def delete_card(card) do
     with {:ok, card} <- Repo.delete(card) do
       if card.image_path, do: Storage.delete(card.image_path)
@@ -79,11 +92,18 @@ defmodule AtelierMj.Cards do
   end
 
   @doc """
-  Point de l'illustration gardé au centre quand elle remplit la carte
-  (fractions de l'image, de 0 à 1).
+  Cadrage de l'illustration au dos : point gardé au centre (x, y entre 0 et 1)
+  et zoom (1 à 4 ; sans zoom donné, celui déjà choisi est gardé).
   """
-  def set_image_focus(%Card{} = card, x, y) do
-    focus = %{"x" => Float.round(clamp01(x), 4), "y" => Float.round(clamp01(y), 4)}
+  def set_image_focus(%Card{} = card, x, y, zoom \\ nil) do
+    zoom = zoom || (card.image_focus || %{})["zoom"] || 1.0
+
+    focus = %{
+      "x" => Float.round(clamp01(x), 4),
+      "y" => Float.round(clamp01(y), 4),
+      "zoom" => Float.round((zoom * 1.0) |> max(1.0) |> min(4.0), 2)
+    }
+
     card |> Card.image_changeset(%{image_focus: focus}) |> Repo.update()
   end
 

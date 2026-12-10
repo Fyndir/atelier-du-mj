@@ -85,6 +85,8 @@ defmodule AtelierMjWeb.CardComponents do
             <.monster d={@d} />
           <% "spell" -> %>
             <.spell d={@d} />
+          <% "table" -> %>
+            <.ref_table text={@d["text"]} />
           <% _ -> %>
             <img :if={@d["map_src"]} src={@d["map_src"]} alt="" class="dc-gm-map" data-block />
             <.paragraphs text={@d["text"]} />
@@ -140,6 +142,9 @@ defmodule AtelierMjWeb.CardComponents do
           <span class="dc-corner dc-corner-br"></span>
           <.emblem :if={!@card.data["number"]} kind={@card.kind} />
           <p :if={@card.data["number"]} class="dc-back-number">{@card.data["number"]}</p>
+          <p :if={@card.data["dungeon"] not in [nil, ""]} class="dc-back-dungeon">
+            {@card.data["dungeon"]}
+          </p>
           <p :if={@card.data["map"] not in [nil, ""]} class="dc-back-map">{@card.data["map"]}</p>
           <p class="dc-back-label">{AtelierMj.Cards.Card.kind_label(@card.kind)}</p>
         </div>
@@ -279,6 +284,42 @@ defmodule AtelierMjWeb.CardComponents do
     """
   end
 
+  # Tableau de référence : lignes « D20 | Effets », une table par ligne (la carte se
+  # découpe en pages ligne par ligne) aux colonnes de même largeur ; la première
+  # ligne est l'en-tête. Une ligne sans « | » reste un paragraphe.
+  attr :text, :string, default: ""
+
+  defp ref_table(assigns) do
+    {table_rows, ncol} = AtelierMj.Cards.RefTable.rows(assigns.text)
+    widths = AtelierMj.Cards.RefTable.widths(table_rows, ncol)
+    rows = Enum.map(table_rows, &if(ncol == 0, do: {:para, Enum.join(&1, " ")}, else: {:row, &1}))
+    first_row = if ncol > 0, do: 0
+
+    assigns =
+      assign(assigns,
+        rows: Enum.with_index(rows),
+        widths: widths,
+        ncol: ncol,
+        first_row: first_row
+      )
+
+    ~H"""
+    <%= for {row, k} <- @rows do %>
+      <%= case row do %>
+        <% {:para, text} -> %>
+          <p class="dc-text" data-block>{text}</p>
+        <% {:row, cells} -> %>
+          <table class={["dc-ref", k == @first_row && "dc-ref-head"]} data-block>
+            <colgroup><col :for={w <- @widths} style={"width: #{w}%"} /></colgroup>
+            <tr>
+              <td :for={i <- 0..(@ncol - 1)//1}>{Enum.at(cells, i) || ""}</td>
+            </tr>
+          </table>
+      <% end %>
+    <% end %>
+    """
+  end
+
   attr :text, :string, default: ""
   attr :class, :string, default: nil
 
@@ -319,9 +360,27 @@ defmodule AtelierMjWeb.CardComponents do
           "text" => e.text || "",
           "source" => dungeon.name,
           "number" => e.number,
-          "map" => level_names[e.level_id]
+          "dungeon" => dungeon.name,
+          "map" => level_label(level_names[e.level_id], dungeon.name)
         }
       }
+    end
+  end
+
+  # Nom du niveau au dos, sans répéter le donjon (« Praxys, la tour de Sydon —
+  # niveau 2 » → « niveau 2 » ; un niveau qui porte le nom du donjon → rien).
+  defp level_label(nil, _dungeon), do: nil
+
+  defp level_label(level, dungeon) do
+    case String.trim_leading(level, dungeon) do
+      ^level ->
+        level
+
+      rest ->
+        rest
+        |> String.replace(~r/^\s*[—–-]\s*/u, "")
+        |> String.trim()
+        |> then(&if(&1 == "", do: nil, else: &1))
     end
   end
 

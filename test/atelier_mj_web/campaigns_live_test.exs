@@ -55,4 +55,13 @@ defmodule AtelierMjWeb.CampaignsLiveTest do
     assert {:error, {:live_redirect, _}} = live(conn, ~p"/imports/#{import.id}")
     assert conn |> get(~p"/files/imports/#{import.id}/img-003-000") |> response(404)
   end
+
+  test "cartes d'ensemble listées sur la page de la campagne", %{conn: conn, user: user} do
+    map = AtelierMj.Fixtures.map_fixture(user)
+    {:ok, campaign} = Campaigns.create_campaign(user, %{"name" => "Thyléa"})
+    {:ok, _} = Campaigns.update_campaign(campaign, %{overview_map_ids: [map.id]})
+
+    {:ok, view, _html} = live(conn, ~p"/campaigns/#{campaign.id}")
+    assert has_element?(view, "#overview-#{map.id} a[href=\"/maps/#{map.id}\"]")
+  end
 end

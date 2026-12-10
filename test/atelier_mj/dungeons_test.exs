@@ -7,6 +7,15 @@ defmodule AtelierMj.DungeonsTest do
     %{user: user_fixture(), other: user_fixture()}
   end
 
+  test "libellé donjon — étage sans répéter le nom du donjon" do
+    assert Dungeons.label("Île de Yonder", "Île de Yonder — niveau 1") ==
+             "Île de Yonder — niveau 1"
+
+    assert Dungeons.label("Île de Yonder", "île de yonder") == "île de yonder"
+    assert Dungeons.label("Crypte", "Étage 2") == "Crypte — Étage 2"
+    assert Dungeons.label("Crypte", nil) == "Crypte"
+  end
+
   test "création avec N étages, chacun avec sa planche", %{user: user, other: other} do
     {:ok, d} = Dungeons.create_dungeon(user, %{"name" => "Crypte", "levels" => "3"})
     assert Enum.map(d.levels, & &1.name) == ["Étage 1", "Étage 2", "Étage 3"]

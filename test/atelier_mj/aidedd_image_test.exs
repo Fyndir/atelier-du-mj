@@ -46,4 +46,18 @@ defmodule AtelierMj.AideDDImageTest do
     assert AideDD.find_2014("Épées volantes", [{"Épée volante", "epee-volante"}]) ==
              "epee-volante"
   end
+
+  test "fiche 2014 sans version 2024 : pluriel en -aux, nom double « Roi/reine »" do
+    index = [{"Guerrier tribal", "guerrier-tribal"}, {"Roi/reine lézard", "roi-reine-lezard"}]
+
+    assert AideDD.find_2014_monster("guerrier tribaux", index) == "guerrier-tribal"
+    assert AideDD.find_2014_monster("guerriers tribaux", index) == "guerrier-tribal"
+    assert AideDD.find_2014_monster("reine lézard", index) == "roi-reine-lezard"
+    assert AideDD.find_2014_monster("roi lézard", index) == "roi-reine-lezard"
+    assert AideDD.find_2014_monster("lézard", index) == nil
+
+    AideDD.reset_index()
+    assert {:ok, %{name: "Guerrier tribal"}} = AideDD.lookup_monster_2014("guerrier tribaux")
+    assert {:error, :not_found} = AideDD.lookup_monster_2014("marchand")
+  end
 end
