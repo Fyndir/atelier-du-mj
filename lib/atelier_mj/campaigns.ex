@@ -392,17 +392,17 @@ defmodule AtelierMj.Campaigns do
     with key when is_binary(key) <- info["map"],
          {:ok, path} <- image_path(st.import, key),
          {:ok, map} <-
-           Maps.create_map_from_upload(st.user, path, "#{d["name"]} — #{info["name"]}") do
+           Maps.create_map_from_upload(st.user, path, Dungeons.label(d["name"], info["name"])) do
       Dungeons.set_map(st.user, level, map.id)
       st
     else
       nil -> st
-      _ -> warn(st, "Plan illisible pour « #{d["name"]} — #{info["name"]} ».")
+      _ -> warn(st, "Plan illisible pour « #{Dungeons.label(d["name"], info["name"])} ».")
     end
   end
 
   defp add_creature(st, level, creature, d, info) do
-    where = "#{d["name"]} — #{creature["location"] || info["name"]}"
+    where = Dungeons.label(d["name"], creature["location"] || info["name"])
     sb = creature["statblock"] && st.statblocks[creature["statblock"]]
 
     # Personnage du livre : sa propre fiche. Sinon version 2024 d'abord (AideDD),
