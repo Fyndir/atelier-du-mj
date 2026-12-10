@@ -153,8 +153,9 @@ defmodule AtelierMjWeb.DungeonsLiveTest do
 
     html = conn |> get(~p"/print/dungeons/#{d.id}") |> html_response(200)
     assert html =~ "data-events-cover"
-    # Carte MJ au format mini, cartes événement au format choisi.
-    assert html =~ ~s(data-width="44")
+    # Aide du MJ sur sa propre feuille, cartes événement au format A6 par défaut.
+    assert html =~ "data-gm-sheet"
+    assert html =~ ~s(data-width="105")
     assert html =~ "1. Éboulement — En entrant en C2"
     assert html =~ "Le plafond craque."
     assert html =~ ~s(data-back-kind="event")
@@ -180,5 +181,10 @@ defmodule AtelierMjWeb.DungeonsLiveTest do
     assert html =~ "C1. Entrée"
     assert html =~ "2. Chant"
     assert html =~ "3. Éboulement — Au 3e tour"
+    # Une feuille d'aide du MJ par niveau avec map, plus une pour les autres.
+    assert length(Regex.scan(~r/data-gm-sheet=/, html)) == 2
+    assert html =~ ~s(class="gm-map")
+    # Au dos de la carte d'un événement du niveau : le nom de sa map.
+    assert html =~ ~r/class="dc-back-map">\s*#{level.name}\s*</
   end
 end

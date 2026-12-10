@@ -59,12 +59,12 @@ test("carte de monstre depuis une photo, aperçu et impression", async ({ page, 
   await expect(page.locator("#card_ab_for_score")).toHaveValue("20");
   await expect(page.locator("#card_section_0_title")).toHaveValue("Actions");
 
-  // Aperçu au format poker : 63 × 88 mm.
+  // Aperçu au format par défaut, A6 : 105 × 148 mm.
   const preview = page.locator("#card-preview .dnd-card").first();
   await expect(preview).toBeVisible();
   const box = await preview.boundingBox();
-  expect(Math.abs((box?.width ?? 0) - 63 * MM)).toBeLessThan(2);
-  expect(Math.abs((box?.height ?? 0) - 88 * MM)).toBeLessThan(2);
+  expect(Math.abs((box?.width ?? 0) - 105 * MM)).toBeLessThan(2);
+  expect(Math.abs((box?.height ?? 0) - 148 * MM)).toBeLessThan(2);
   await shot(page, "13-carte-monstre");
 
   // Correction à la main, visible dans l'aperçu.

@@ -17,7 +17,7 @@ defmodule AtelierMjWeb.CardLive.Index do
        page_title: "Cartes D&D",
        filter: nil,
        selected: MapSet.new(),
-       format: "poker",
+       format: CardComponents.default_format(),
        importing: false,
        ocr: :idle,
        import_form: to_form(%{"url" => ""}, as: :aidedd)
@@ -54,7 +54,9 @@ defmodule AtelierMjWeb.CardLive.Index do
   end
 
   def handle_event("format", %{"format" => format}, socket) do
-    format = if format in CardComponents.format_keys(), do: format, else: "poker"
+    format =
+      if format in CardComponents.format_keys(), do: format, else: CardComponents.default_format()
+
     {:noreply, assign(socket, format: format)}
   end
 

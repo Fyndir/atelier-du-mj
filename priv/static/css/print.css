@@ -96,3 +96,13 @@ html, body { margin: 0; padding: 0; }
   color: #222; background: rgba(255, 255, 255, .72);
 }
 .token-half-back .token-num { bottom: auto; top: 6%; transform: translateX(-50%) rotate(180deg); }
+/* Aide du MJ : la map du niveau et ses lieux, sur une seule feuille du papier
+   de la map (orientation selon la forme de la map). */
+.gm-sheet {
+  display: flex; flex-direction: column; padding: .4in; box-sizing: border-box; overflow: hidden;
+  font-family: Georgia, "Times New Roman", serif; color: #231a14;
+}
+.gm-title { font-size: 18pt; margin: .04in 0 .12in; border-bottom: 1.5pt solid #7a200d; padding-bottom: .05in; }
+.gm-map { flex: 1 1 auto; min-height: 0; width: 100%; object-fit: contain; }
+.gm-events { flex: none; columns: 2; column-gap: .3in; margin: .15in 0 0; padding: 0; list-style: none; font-size: 10pt; line-height: 1.35; }
+.gm-events li { break-inside: avoid; }

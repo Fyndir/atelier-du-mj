@@ -70,14 +70,22 @@ test("import d'un livre PDF → sélection → campagne → événements → imp
   const [print] = await Promise.all([context.waitForEvent("page"), page.locator("#print-dungeon").click()]);
   await print.waitForLoadState();
   await expect(print.locator("body[data-cards-ready=true]")).toBeAttached({ timeout: 30_000 });
-  // Carte MJ (mini 44 × 63 mm) avec la map du niveau : les événements par leur
-  // titre, puis 5 cartes événement avec leur numéro au dos.
-  const gm = print.locator(".card-sheet-front .dnd-card-gm").first();
-  await expect(gm.locator(".dc-gm-map")).toBeAttached();
+  // Aide du MJ : une feuille par map, au papier de la map (A4), avec la map
+  // entière et ses lieux ; puis 5 cartes événement, numéro et map au dos.
+  const gm = print.locator("[data-gm-sheet]").first();
+  await expect(gm.locator(".gm-map")).toBeAttached();
   await expect(gm).toContainText("C3. Salle des métiers");
   await expect(gm).toContainText("Les métiers s'animent");
-  const box = await gm.boundingBox();
-  expect(Math.abs((box?.width ?? 0) - 44 * 96 / 25.4)).toBeLessThan(2);
+  const a4 = [210, 297].map((mm) => (mm * 96) / 25.4);
+  const sheet = await gm.boundingBox();
+  expect(a4.some((w) => Math.abs((sheet?.width ?? 0) - w) < 2)).toBeTruthy();
+  // La map tient dans la feuille.
+  const img = await gm.locator(".gm-map").boundingBox();
+  expect((img?.y ?? 0) + (img?.height ?? 0)).toBeLessThanOrEqual((sheet?.y ?? 0) + (sheet?.height ?? 0) + 1);
+  const mapNames = await print
+    .locator('.card-sheet-back [data-back-kind="event"] .dc-back-map')
+    .evaluateAll((els) => els.map((e) => e.textContent.trim()));
+  expect(mapNames.length).toBeGreaterThan(0);
   // Un texte long peut tenir sur plusieurs cartes : elles gardent le numéro de l'événement.
   const events = print.locator(".card-sheet-front .dnd-card-event");
   await expect(events.first()).toContainText("1. C1. Entrée");

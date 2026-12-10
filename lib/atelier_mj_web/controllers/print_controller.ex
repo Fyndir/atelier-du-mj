@@ -111,7 +111,9 @@ defmodule AtelierMjWeb.PrintController do
       |> Enum.take(300)
 
     format =
-      if params["format"] in CardComponents.format_keys(), do: params["format"], else: "poker"
+      if params["format"] in CardComponents.format_keys(),
+        do: params["format"],
+        else: CardComponents.default_format()
 
     paper = if params["paper"] in Paper.keys(), do: params["paper"], else: "a4"
     backs = params["backs"] != "0"
@@ -164,7 +166,9 @@ defmodule AtelierMjWeb.PrintController do
           end
 
         format =
-          if params["format"] in CardComponents.format_keys(), do: params["format"], else: "poker"
+          if params["format"] in CardComponents.format_keys(),
+            do: params["format"],
+            else: CardComponents.default_format()
 
         backs = params["backs"] != "0"
         card_page = Paper.dimensions("a4", "portrait")
@@ -184,6 +188,15 @@ defmodule AtelierMjWeb.PrintController do
 
         events = if "events" in parts, do: AtelierMj.Dungeons.list_events(dungeon), else: []
 
+        # Aide du MJ : une feuille par niveau, au papier de sa map.
+        gm_sheets =
+          for card <- CardComponents.gm_cards(dungeon, events) do
+            paper = if card.data["paper"] in Paper.keys(), do: card.data["paper"], else: "a4"
+            %{card: card, page: Paper.dimensions(paper, card.data["orientation"] || "portrait")}
+          end
+
+        sizes = sizes ++ Enum.map(gm_sheets, & &1.page)
+
         Logger.info("Impression du donjon « #{dungeon.name} » (#{length(levels)} étage(s))",
           event: :dungeon_printed
         )
@@ -197,8 +210,7 @@ defmodule AtelierMjWeb.PrintController do
           parts: parts,
           events: events,
           event_cards: CardComponents.event_cards(dungeon, events),
-          gm_cards: CardComponents.gm_cards(dungeon, events),
-          mini: CardComponents.format("mini"),
+          gm_sheets: gm_sheets,
           selected_levels: selected_levels,
           format: format,
           fmt: CardComponents.format(format),

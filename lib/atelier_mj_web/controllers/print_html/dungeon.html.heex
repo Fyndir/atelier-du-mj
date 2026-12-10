@@ -142,11 +142,32 @@
         <p class="cover-dungeon">{@dungeon.name}</p>
         <h1 class="cover-level">Événements</h1>
         <p>
-          Carte récapitulative du MJ (format mini) puis {length(@events)} carte(s) événement numérotée(s).
+          Aide du MJ (une feuille par map, au papier de la map) puis {length(@events)} carte(s) événement numérotée(s).
         </p>
       </section>
       <.blank_page :if={@backs} page={@card_page} />
-      <.card_group cards={@gm_cards} fmt={@mini} backs={@backs} page={@card_page} />
+      <%= for g <- @gm_sheets do %>
+        <section
+          class="sheet gm-sheet"
+          data-gm-sheet={g.card.id}
+          style={"width: #{css_in(elem(g.page, 0))}; height: #{css_in(elem(g.page, 1))}; page: #{page_name(g.page)};"}
+        >
+          <p class="cover-dungeon">{@dungeon.name}</p>
+          <h1 class="gm-title">Aide du MJ — {g.card.name}</h1>
+          <img
+            :if={g.card.data["map_src"]}
+            class="gm-map"
+            src={g.card.data["map_src"]}
+            alt={g.card.name}
+          />
+          <ol class="gm-events">
+            <li :for={line <- String.split(g.card.data["text"] || "", "\n", trim: true)}>
+              {line}
+            </li>
+          </ol>
+        </section>
+        <.blank_page :if={@backs} page={g.page} />
+      <% end %>
       <.card_group cards={@event_cards} fmt={@fmt} backs={@backs} page={@card_page} />
     <% end %>
 
