@@ -151,7 +151,8 @@ defmodule AtelierMj.Campaigns do
           |> Analyzer.analyze(images,
             outline: PdfExtractor.outline(pdf),
             creature_names: aidedd_monster_names(),
-            item_names: aidedd_item_names()
+            item_names: aidedd_item_names(),
+            page_offset: offset
           )
           |> Map.put("pages", pages)
           |> Map.put("mode", mode)

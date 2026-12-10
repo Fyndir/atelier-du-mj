@@ -89,7 +89,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
     statblocks =
       statblocks
-      |> attach_art(images, lines)
+      |> attach_art(images, lines, opts[:page_offset])
       |> rejoin_names(caps)
       |> mark_characters(caps)
       |> classify_by_appendix(lines, levels)
@@ -2636,6 +2636,14 @@ defmodule AtelierMj.Campaigns.Analyzer do
         texts = Enum.map(indexes, &elem(arr, &1).text)
 
         title = clean_title(hd(texts))
+
+        # Divinité dont la fiche ne porte que le titre : on y ajoute son nom.
+        {name, title} =
+          case with_owner(arr, start, title) do
+            nil -> {name, title}
+            owned -> {pretty(owned), owned}
+          end
+
         texts = if title_like?(title), do: [title | tl(texts)], else: [name | tl(texts)]
 
         text = join_block(texts)
@@ -2791,6 +2799,37 @@ defmodule AtelierMj.Campaigns.Analyzer do
     end
   end
 
+  # Divinité dont la fiche ne porte que son titre (« DÉESSE DE LA SAGESSE ») :
+  # son nom est sur la ligne au-dessus (« KYRAH, ») ou dans la section qui
+  # précède (« JOUER VALLUS », « VÉRITABLE FORME DE VALLUS »).
+  @divine_title ~r/^(?:D[ÉE]ESSE|DIEU)\s+(?:DE|DU|DES)\b/u
+  @owner_section ~r/^(?:JOUER|V[ÉE]RITABLE FORME DE)\s+(\p{Lu}[\p{Lu}'’-]{2,})$/iu
+
+  defp with_owner(arr, start, title) do
+    if title =~ @divine_title do
+      above = if start > 0, do: clean_title(elem(arr, start - 1).text), else: ""
+      page = elem(arr, start).page
+
+      owner =
+        case Regex.run(~r/^(\p{Lu}[\p{Lu}'’-]{2,}),$/u, above) do
+          [_, n] ->
+            n
+
+          nil ->
+            (start - 1)..max(start - 120, 0)//-1
+            |> Enum.take_while(&(elem(arr, &1).page >= page - 1))
+            |> Enum.find_value(fn j ->
+              case Regex.run(@owner_section, clean_title(elem(arr, j).text)) do
+                [_, n] -> n
+                nil -> nil
+              end
+            end)
+        end
+
+      owner && "#{String.upcase(owner)}, #{String.replace(title, ~r/^DEESSE/u, "DÉESSE")}"
+    end
+  end
+
   defp clean_title(text),
     do:
       text
@@ -2842,12 +2881,19 @@ defmodule AtelierMj.Campaigns.Analyzer do
     |> String.replace(~r/(\p{L})-\n(\p{Ll})/u, "\\1\\2")
   end
 
-  # Portrait d'une fiche : d'abord la peinture pleine page qui ouvre sa section,
-  # puis une illustration de sa page (ou d'une voisine)
-  # dont la page porte sa légende ou son titre (« Versi [Oradk » pour Versi
-  # l'oracle) ; à défaut, une illustration de sa page, puis de la précédente,
-  # sauf si celle-ci est légendée au nom d'une autre fiche.
-  defp attach_art(statblocks, images, lines) do
+  # Portrait d'une fiche, dans l'ordre :
+  # 1. la peinture pleine page qui ouvre sa section (Sydon avant « Empyréens »,
+  #    le requin avant Cétus), sauf si elle fait face à la fiche d'une autre
+  #    créature (le serpent de mer, face à sa fiche, n'est pas le cerbère) ;
+  # 2. la peinture pleine page en vis-à-vis de sa page dans le livre imprimé
+  #    (pages paires à gauche) : le cerbère, Sydon ;
+  # 3. une illustration de sa page (ou d'une voisine) légendée à son nom
+  #    (« Versi [Oradk » pour Versi l'oracle) ;
+  # 4. une illustration de sa page, puis de la précédente, sauf si celle-ci est
+  #    légendée au nom d'une autre fiche ;
+  # 5. ailleurs dans le livre, une illustration sous un titre à son nom (la
+  #    Reine des Drachmes, dans le chapitre de son repaire).
+  defp attach_art(statblocks, images, lines, offset) do
     arts = Enum.filter(images, &(&1["role"] == "art"))
     names = Enum.map(statblocks, & &1["name"])
     max_w = images |> Enum.map(& &1["width"]) |> Enum.max(fn -> 0 end)
@@ -2863,12 +2909,42 @@ defmodule AtelierMj.Campaigns.Analyzer do
       Enum.any?(lines, fn {l, _} -> l.page == page and caption_of?(l.text, name) end)
     end
 
-    {result, _} =
-      Enum.map_reduce(statblocks, MapSet.new(), fn sb, used ->
+    # Page en vis-à-vis (numéro imprimé = page du PDF - décalage).
+    facing = fn page ->
+      if offset, do: if(rem(page - offset, 2) == 0, do: page + 1, else: page - 1)
+    end
+
+    names_on = Enum.group_by(statblocks, & &1["page"], & &1["name"])
+
+    faces_other? = fn img, sb ->
+      case facing.(img["page"]) do
+        nil -> false
+        page -> Enum.any?(Map.get(names_on, page, []), &(not kin?(&1, sb["name"])))
+      end
+    end
+
+    {result, used} =
+      Enum.map_reduce(statblocks, %{}, fn sb, used ->
         page = sb["page"]
-        free = Enum.filter(arts, &(&1["key"] not in used))
+        fam = sb["name"]
+        free = Enum.filter(arts, &(not Map.has_key?(used, &1["key"])))
         others = names -- [sb["name"]]
         foreign? = fn img -> Enum.any?(others, &captioned_on?.(img["page"], &1)) end
+
+        # Une peinture déjà prise ne sert qu'à la même famille (cerbère et
+        # jeune cerbère, reine myrmex et myrmex supérieur), pas à la voisine
+        # (naïade et ouranie).
+        openers =
+          Enum.filter(
+            arts,
+            &(kin?(Map.get(used, &1["key"], fam), fam) and not faces_other?.(&1, sb))
+          )
+
+        facing_art =
+          case facing.(page) do
+            nil -> nil
+            other -> Enum.find(arts, &(&1["page"] == other and full?.(&1)))
+          end
 
         captioned =
           free
@@ -2880,27 +2956,70 @@ defmodule AtelierMj.Campaigns.Analyzer do
           end)
 
         candidate =
-          opener(sb, arts, statblocks, full?, family) ||
+          opener(sb, openers, arts, statblocks, full?, family) ||
+            facing_art ||
             captioned ||
             Enum.find(free, &(&1["page"] == page)) ||
             Enum.find(free, &(&1["page"] == page - 1 and not foreign?.(&1)))
 
         case candidate do
           nil -> {sb, used}
-          img -> {Map.put(sb, "image", img["key"]), MapSet.put(used, img["key"])}
+          img -> {Map.put(sb, "image", img["key"]), Map.put(used, img["key"], fam)}
         end
+      end)
+
+    titled_art(result, arts, lines, used)
+  end
+
+  @kin_generic ~w(heros jeune ancien seigneur reine roi grand petit)
+
+  defp kin?(a, b) when is_binary(a) and is_binary(b) do
+    words =
+      &(&1
+        |> normalize_name()
+        |> String.split()
+        |> Enum.reject(fn w -> w in @kin_generic or String.length(w) < 4 end))
+
+    a == b or not MapSet.disjoint?(MapSet.new(words.(a)), MapSet.new(words.(b)))
+  end
+
+  defp kin?(_, _), do: false
+
+  # Fiche sans portrait : une illustration encore libre, sur une page dont un
+  # titre en capitales est son nom (« LA REINE DES DRACHMES », p. 111).
+  defp titled_art(statblocks, arts, lines, used) do
+    {result, _} =
+      Enum.map_reduce(statblocks, used, fn
+        %{"image" => nil} = sb, used ->
+          wanted = normalize_name(sb["name"])
+
+          titled =
+            for {l, _} <- lines,
+                t = String.trim(l.text),
+                String.upcase(t) == t,
+                normalize_name(t) == wanted,
+                into: MapSet.new(),
+                do: l.page
+
+          case Enum.filter(arts, &(&1["page"] in titled and not Map.has_key?(used, &1["key"]))) do
+            [img] -> {Map.put(sb, "image", img["key"]), Map.put(used, img["key"], :titled)}
+            _ -> {sb, used}
+          end
+
+        sb, used ->
+          {sb, used}
       end)
 
     result
   end
 
-  # Peinture pleine page qui ouvre la section de la créature (Sydon avant
-  # « Empyréens », le requin avant Cétus) : jusqu'à 3 pages avant sa fiche, sans
-  # autre illustration ni fiche d'une autre famille entre les deux.
-  defp opener(sb, arts, statblocks, full?, family) do
+  # Peinture pleine page qui ouvre la section de la créature : jusqu'à 3 pages
+  # avant sa fiche, sans autre illustration ni fiche d'une autre famille entre
+  # les deux.
+  defp opener(sb, candidates, arts, statblocks, full?, family) do
     page = sb["page"]
 
-    Enum.find(arts, fn img ->
+    Enum.find(candidates, fn img ->
       between = (img["page"] + 1)..(page - 1)//1
 
       full?.(img) and img["page"] in (page - 3)..(page - 1) and
