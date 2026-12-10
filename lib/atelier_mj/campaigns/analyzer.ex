@@ -894,15 +894,51 @@ defmodule AtelierMj.Campaigns.Analyzer do
         %{"name" => sb["name"], "count" => 1, "location" => nil, "statblock" => sb["id"]}
       end
 
+    characters = for sb <- statblocks, sb["character"] != nil, into: MapSet.new(), do: sb["id"]
+
     (mentioned ++ inline)
     |> Enum.group_by(&normalize_name(&1["name"]))
     |> Enum.map(fn {key, [first | _] = all} ->
+      statblock = Enum.find_value(all, & &1["statblock"]) || by_name[key]
+      places = places(all)
+
+      count =
+        cond do
+          statblock in characters -> 1
+          places == [] -> all |> Enum.map(& &1["count"]) |> Enum.max()
+          true -> places |> Enum.map(& &1["count"]) |> Enum.sum()
+        end
+
       first
-      |> Map.put("count", all |> Enum.map(& &1["count"]) |> Enum.max())
-      |> Map.put("statblock", Enum.find_value(all, & &1["statblock"]) || by_name[key])
+      |> Map.put("count", count)
+      |> Map.put("location", Enum.map_join(places, " ; ", & &1["location"]) |> blank_to_nil())
+      |> Map.put("locations", places)
+      |> Map.put("statblock", statblock)
     end)
     |> Enum.sort_by(& &1["name"])
   end
+
+  # Effectif par lieu : le plus grand nombre cité dans le texte du lieu (« quatre
+  # hommes… quatre soldats » ne fait pas huit). Les lieux s'additionnent ensuite :
+  # quatre soldats au portique (O2) et quatre dans la chambre (O3) font huit.
+  # Une mention hors lieu (introduction du donjon) ne compte que s'il n'y a
+  # aucun lieu.
+  defp places(mentions) do
+    located = Enum.filter(mentions, & &1["location"])
+
+    located
+    |> Enum.map(& &1["location"])
+    |> Enum.uniq()
+    |> Enum.map(fn loc ->
+      n =
+        located |> Enum.filter(&(&1["location"] == loc)) |> Enum.map(& &1["count"]) |> Enum.max()
+
+      %{"location" => loc, "count" => n}
+    end)
+  end
+
+  defp blank_to_nil(""), do: nil
+  defp blank_to_nil(s), do: s
 
   # --- Créatures nommées sans renvoi --------------------------------------------------------
   #
@@ -927,6 +963,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
     "un" => 1,
     "une" => 1,
     "deux" => 2,
+    "deu" => 2,
     "troi" => 3,
     "quatre" => 4,
     "cinq" => 5,
@@ -937,6 +974,8 @@ defmodule AtelierMj.Campaigns.Analyzer do
     "dix" => 10,
     "douze" => 12
   }
+
+  # « deux » et « trois » se lisent « deu » et « troi » une fois normalisés.
 
   # Index des noms connus : liste de mots normalisés → `%{name, statblock}`.
   # Les blocs du livre passent avant AideDD ; « Tapis étrangleur animé » se

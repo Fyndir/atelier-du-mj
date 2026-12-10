@@ -26,6 +26,7 @@ defmodule AtelierMj.AnalyzerEventsTest do
     {2, 10, "Quatre méphites de vapeur sont tapis dans le gouffre."},
     {2, 13, "A2. Le portique"},
     {2, 10, "Au milieu se tient un mimique fidèle à Héléka."},
+    {2, 10, "Deux méphites de vapeur gardent la porte, deux méphites de vapeur aussi."},
     {2, 10, "TEMPLE DE"},
     {2, 10, "VORN"},
     {2, 10, "1 carré = 1,5 m"},
@@ -79,7 +80,15 @@ defmodule AtelierMj.AnalyzerEventsTest do
     by_name = Map.new(creatures, &{&1["name"], &1})
 
     # « Quatre méphites de vapeur » : nom 2014 → monstre AideDD 2024.
-    assert by_name["Méphite vaporeux"]["count"] == 4
+    # Comptés lieu par lieu puis additionnés : 4 en A1, 2 en A2 (le plus grand
+    # nombre cité dans un même lieu, pas 2 + 2).
+    assert by_name["Méphite vaporeux"]["count"] == 6
+
+    assert by_name["Méphite vaporeux"]["locations"] == [
+             %{"location" => "A1. Geysers bouillonnants", "count" => 4},
+             %{"location" => "A2. Le portique", "count" => 2}
+           ]
+
     assert by_name["Mimique"]["count"] == 1
     # « le sanglier corrompu » : simple rappel, pas une créature présente.
     refute Map.has_key?(by_name, "Sanglier")

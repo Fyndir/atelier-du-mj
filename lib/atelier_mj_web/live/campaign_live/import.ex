@@ -232,6 +232,11 @@ defmodule AtelierMjWeb.CampaignLive.Import do
               <ul class="creatures">
                 <li :for={c <- l["creatures"]}>
                   <span>{c["count"]} × {c["name"]}</span>
+                  <span :if={length(c["locations"] || []) > 1} class="muted">
+                    ({Enum.map_join(c["locations"], ", ", fn p ->
+                      "#{p["location"] |> String.split(".") |> hd()} : #{p["count"]}"
+                    end)})
+                  </span>
                   <span :if={c["statblock"]} class="badge badge-ok">bloc dans le livre</span>
                   <span :if={!c["statblock"]} class="badge badge-warn">recherche AideDD</span>
                 </li>
