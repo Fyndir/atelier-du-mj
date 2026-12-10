@@ -277,10 +277,19 @@ defmodule AtelierMj.Cards.AideDD do
   defp render({_tag, _, children}, acc), do: render(children, acc)
   defp render(_, acc), do: acc
 
-  @doc "Illustration de la fiche (`<img src='img/mimic.jpg' …>`), en adresse absolue."
+  @doc """
+  Illustration de la fiche (`<img src='img/mimic.jpg' …>`), en adresse absolue.
+  Les pages déclarent `<base href='../'>` : l'image est sous `/monster/img/`.
+  """
   def image_url(html, page_url) do
+    base =
+      case Regex.run(~r{<base[^>]+href=['"]([^'"]+)['"]}iu, html) do
+        [_, href] -> page_url |> URI.merge(href) |> to_string()
+        _ -> page_url
+      end
+
     case Regex.run(~r{<img[^>]+src=['"]([^'"]*img/[^'"]+\.(?:jpe?g|png|webp))['"]}iu, html) do
-      [_, src] -> page_url |> URI.merge(src) |> to_string()
+      [_, src] -> base |> URI.merge(src) |> to_string()
       _ -> nil
     end
   end
