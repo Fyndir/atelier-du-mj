@@ -90,4 +90,56 @@ defmodule AtelierMj.AnalyzerMapsTest do
 
     assert [%{"name" => "Cité d'Orlan"}] = Analyzer.analyze(lines(book), images)["dungeons"]
   end
+
+  @mytros [
+    {1, 25, 100, "LA GRANDE VILLE"},
+    {1, 10, 100, "Les héros arrivent à Mytros, où règne la reine de Mytros."},
+    {1, 13, 100, "LA CITÉ DE MYTROS"},
+    {1, 10, 100, "La cité de Mytros domine la mer. Les gens de Mytros pêchent."},
+    {1, 10, 100, "Mytros est riche ; on vient de loin pour voir Mytros."},
+    {2, 13, 100, "M1. Porte"},
+    {2, 10, 100, "Une porte."},
+    {2, 13, 100, "M2. Marché"},
+    {2, 10, 100, "Un marché."},
+    {2, 13, 100, "M3. Port"},
+    {2, 10, 100, "Un port."}
+  ]
+
+  test "titre de plan coupé et mal lu : mots recollés et corrigés" do
+    # « LA CITÉ DE MYTROS », lu « OL. LA GITE DE TROS MY ».
+    images = [map(2, %{zone: "M", title: "OL. LA GITE DE TROS MY"})]
+    assert [%{"name" => name}] = Analyzer.analyze(lines(@mytros), images)["dungeons"]
+    assert name =~ ~r/^(la )?cité de Mytros$/i
+  end
+
+  test "titre de plan illisible : nom du chapitre, pas ses débris" do
+    images = [map(2, %{zone: "M", title: "LE DE QXZW"})]
+    assert [%{"name" => name}] = Analyzer.analyze(lines(@mytros), images)["dungeons"]
+    refute name =~ ~r/qxzw|^le de/i
+  end
+
+  test "nom du lieu : son grand titre centré, pas la rubrique « Points d'intérêt »" do
+    long = "Une phrase assez longue pour faire une ligne de texte courant."
+
+    book = [
+      {1, 25, 100, "LE GRAND LIVRE"},
+      {1, 10, 100, long},
+      {1, 10, 800, long},
+      {1, 10, 100, long},
+      {1, 10, 800, long},
+      {1, 25, 450, "ÎLE DE FEU"},
+      {1, 10, 100, long},
+      {1, 10, 800, long},
+      {1, 10, 800, long},
+      {2, 25, 100, "POINTS D'INTÉRÊT"},
+      {2, 13, 100, "V1. Entrée"},
+      {2, 10, 100, "Une porte."},
+      {2, 13, 100, "V2. Écuries"},
+      {2, 10, 100, "Des écuries."},
+      {2, 13, 100, "V3. Prison"},
+      {2, 10, 100, "Une prison."}
+    ]
+
+    assert [%{"name" => "Île de feu"}] = Analyzer.analyze(lines(book), [])["dungeons"]
+  end
 end
