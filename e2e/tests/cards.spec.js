@@ -59,12 +59,12 @@ test("carte de monstre depuis une photo, aperçu et impression", async ({ page, 
   await expect(page.locator("#card_ab_for_score")).toHaveValue("20");
   await expect(page.locator("#card_section_0_title")).toHaveValue("Actions");
 
-  // Aperçu au format poker : 63 × 88 mm.
+  // Aperçu au format par défaut, A6 : 105 × 148 mm.
   const preview = page.locator("#card-preview .dnd-card").first();
   await expect(preview).toBeVisible();
   const box = await preview.boundingBox();
-  expect(Math.abs((box?.width ?? 0) - 63 * MM)).toBeLessThan(2);
-  expect(Math.abs((box?.height ?? 0) - 88 * MM)).toBeLessThan(2);
+  expect(Math.abs((box?.width ?? 0) - 105 * MM)).toBeLessThan(2);
+  expect(Math.abs((box?.height ?? 0) - 148 * MM)).toBeLessThan(2);
   await shot(page, "13-carte-monstre");
 
   // Correction à la main, visible dans l'aperçu.
@@ -95,6 +95,8 @@ test("texte trop long : réparti sur plusieurs cartes", async ({ page, browser, 
   await expect(page).toHaveURL(/\/cards\/\d+$/);
   await waitForLiveView(page);
 
+  // Petit format (poker) pour que le texte déborde ; A6 est le format par défaut.
+  await page.locator("#format-select").selectOption("poker");
   await page.locator("#card_name").fill("Grand rituel de test");
   const long = Array.from({ length: 14 }, (_, i) =>
     `Paragraphe ${i + 1}. Le rituel exige une concentration constante et des composantes rares, `
@@ -170,18 +172,24 @@ test("dos des cartes : illustration ou motif du type, en miroir", async ({ page,
   await expect(print.locator('.card-sheet-back [data-back-kind="art"]')).toHaveCount(1);
   await expect(print.locator('.card-sheet-back [data-back-kind="spell"]')).toContainText("Sort");
 
-  // Chaque dos est le symétrique de son recto par rapport au centre de la page.
+  // Chaque dos est le symétrique de son recto, retourné sur le bord long de la
+  // feuille : axe vertical en portrait, horizontal en paysage (deux A6 sur une A4).
   const frontSheet = await print.locator(".card-sheet-front").boundingBox();
   const backSheet = await print.locator(".card-sheet-back").boundingBox();
+  if (!frontSheet || !backSheet) throw new Error("pages absentes");
+  const landscape = frontSheet.width > frontSheet.height;
+  expect(landscape).toBeTruthy();
   const fronts = print.locator(".card-sheet-front .dnd-card");
   for (let i = 0; i < 2; i++) {
     const f = await fronts.nth(i).boundingBox();
     const id = await fronts.nth(i).getAttribute("data-card-id");
     const b = await print.locator(`.card-sheet-back [data-card-back="${id}"]`).boundingBox();
-    if (!f || !b || !frontSheet || !backSheet) throw new Error("éléments absents");
+    if (!f || !b) throw new Error("éléments absents");
     const fx = f.x - frontSheet.x, bx = b.x - backSheet.x;
-    expect(Math.abs(fx - (backSheet.width - bx - b.width))).toBeLessThan(1.5);
-    expect(Math.abs((f.y - frontSheet.y) - (b.y - backSheet.y))).toBeLessThan(1.5);
+    const fy = f.y - frontSheet.y, by = b.y - backSheet.y;
+    const mirroredX = backSheet.width - bx - b.width, mirroredY = backSheet.height - by - b.height;
+    expect(Math.abs(fx - (landscape ? bx : mirroredX))).toBeLessThan(1.5);
+    expect(Math.abs(fy - (landscape ? mirroredY : by))).toBeLessThan(1.5);
   }
   await print.locator(".card-sheet-back").scrollIntoViewIfNeeded();
   await shot(print, "16-impression-dos");

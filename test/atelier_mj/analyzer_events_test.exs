@@ -1,0 +1,110 @@
+defmodule AtelierMj.AnalyzerEventsTest do
+  use ExUnit.Case, async: true
+
+  alias AtelierMj.Campaigns.Analyzer
+  alias AtelierMj.Campaigns.PdfExtractor.Line
+
+  defp lines(book) do
+    book
+    |> Enum.with_index()
+    |> Enum.map(fn {{page, h, text}, i} ->
+      %Line{page: page, x: 100, y: i * 40, h: h * 1.0, text: text}
+    end)
+  end
+
+  # Introduction (« LE TEMPLE ») puis « POINTS D'INTÉRÊT » : un seul donjon ;
+  # chaque lieu numéroté devient une carte d'événement.
+  @temple [
+    {1, 25, "LE TEMPLE DE VORN"},
+    {1, 10, "Depuis deux semaines, Versi (cf. appendices) est piégée."},
+    {1, 10, "Il a ordonné à la guenaude Héléka de venir."},
+    {2, 25, "POINTS D'INTÉRÊT"},
+    {2, 13, "A1. Geysers bouillonnants"},
+    {2, 10, "Le temple est situé dans un gouffre."},
+    {2, 10, "Les jets de vapeur brûlante s'échappent des fissures."},
+    {2, 12, "SBIRES D'HÉLÉKA"},
+    {2, 10, "Quatre méphites de vapeur sont tapis dans le gouffre."},
+    {2, 13, "A2. Le portique"},
+    {2, 10, "Au milieu se tient un mimique fidèle à Héléka."},
+    {2, 10, "Deux méphites de vapeur gardent la porte, deux méphites de vapeur aussi."},
+    {2, 10, "TEMPLE DE"},
+    {2, 10, "VORN"},
+    {2, 10, "1 carré = 1,5 m"},
+    {2, 10, "Gouffre"},
+    {2, 10, "(Zone A)"},
+    {2, 10, "Vous avez tué le sanglier corrompu."},
+    {2, 10, "Trésor. Une perle qui vaut 100 po."},
+    {2, 13, "A3. Grotte"},
+    {2, 10, "Une grotte humide où Héléka fait souffrir Versi."},
+    {2, 10, "Une guenaude aquatique dénommée Héléka garde Versi."},
+    {3, 25, "APPENDICE D : DRAMATIS PERSONAE"},
+    {3, 18, "VERSI L'ORACLE"},
+    {3, 10, "Fée de taille M, neutre bonne"},
+    {3, 10, "Classe d'armure 15"},
+    {3, 10, "Points de vie 99 (18d8 + 18)"},
+    {3, 10, "Vitesse 9 m"}
+  ]
+
+  @names ["Méphite vaporeux", "Mimique", "Sanglier", "Guenaude marine"]
+
+  setup do
+    images = [%{key: "img-2", page: 2, width: 1100, height: 1500, role: "map", zone: "A"}]
+    analysis = Analyzer.analyze(lines(@temple), images, creature_names: @names)
+    [dungeon] = analysis["dungeons"]
+    %{analysis: analysis, dungeon: dungeon}
+  end
+
+  test "une carte d'événement par lieu, avec son texte en paragraphes", %{dungeon: d} do
+    events = Enum.flat_map(d["levels"], & &1["events"])
+
+    assert Enum.map(events, &{&1["marker"], &1["code"], &1["name"]}) == [
+             {"1", "A1", "Geysers bouillonnants"},
+             {"2", "A2", "Le portique"},
+             {"3", "A3", "Grotte"}
+           ]
+
+    [a1, a2, _] = events
+
+    assert a1["text"] ==
+             "Le temple est situé dans un gouffre. Les jets de vapeur brûlante s'échappent des fissures.\n" <>
+               "Sbires d'héléka\n" <>
+               "Quatre méphites de vapeur sont tapis dans le gouffre."
+
+    # La légende du plan lue au milieu du texte est écartée.
+    refute a2["text"] =~ "carré"
+    refute a2["text"] =~ "Zone A"
+    assert a2["text"] =~ "\nTrésor. Une perle qui vaut 100 po."
+  end
+
+  test "créatures citées sans renvoi et PNJ de l'introduction", %{dungeon: d, analysis: a} do
+    creatures = Enum.flat_map(d["levels"], & &1["creatures"])
+    by_name = Map.new(creatures, &{&1["name"], &1})
+
+    # « Quatre méphites de vapeur » : nom 2014 → monstre AideDD 2024.
+    # Comptés lieu par lieu puis additionnés : 4 en A1, 2 en A2 (le plus grand
+    # nombre cité dans un même lieu, pas 2 + 2).
+    assert by_name["Méphite vaporeux"]["count"] == 6
+
+    assert by_name["Méphite vaporeux"]["locations"] == [
+             %{"location" => "A1. Geysers bouillonnants", "count" => 4},
+             %{"location" => "A2. Le portique", "count" => 2}
+           ]
+
+    assert by_name["Mimique"]["count"] == 1
+    # « le sanglier corrompu » : simple rappel, pas une créature présente.
+    refute Map.has_key?(by_name, "Sanglier")
+
+    # Versi, citée dans l'introduction, a sa fiche dans le Dramatis personae.
+    versi = Enum.find(a["statblocks"], &(&1["name"] =~ ~r/versi/i))
+    assert versi["kind"] == "npc" and versi["book"]
+    # Citée dans l'introduction, elle est placée dans le lieu qui parle le plus
+    # d'elle : la grotte.
+    assert %{"location" => "A3. Grotte", "count" => 1} =
+             Enum.find(creatures, &(&1["statblock"] == versi["id"]))
+
+    # « une guenaude aquatique dénommée Héléka » : la guenaude porte son nom,
+    # et se trouve en A3 (citée aussi en A2, mais moins).
+    assert %{"named" => "Héléka", "location" => "A3. Grotte", "count" => 1} =
+             by_name["Guenaude marine"]
+  end
+end

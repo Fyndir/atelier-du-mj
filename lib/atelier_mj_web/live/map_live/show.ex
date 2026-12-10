@@ -1,8 +1,8 @@
 defmodule AtelierMjWeb.MapLive.Show do
   @moduledoc """
-  Calibrage d'une carte et réglages d'impression.
+  Calibrage d’une map et réglages d'impression.
 
-  À l'ouverture d'une carte non calibrée, le navigateur cherche une grille
+  À l'ouverture d’une map non calibrée, le navigateur cherche une grille
   régulière dans l'image (hook `GridCalibrator`). Si une grille est trouvée, la
   case étalon détectée est proposée ; sinon l'utilisateur la place à la main en
   traçant un rectangle sur une case (ou sur un bloc de N × N cases).
@@ -18,7 +18,7 @@ defmodule AtelierMjWeb.MapLive.Show do
   def mount(%{"id" => id}, _session, socket) do
     case Maps.get_map(socket.assigns.current_user, id) do
       nil ->
-        {:ok, socket |> put_flash(:error, "Carte introuvable.") |> push_navigate(to: ~p"/")}
+        {:ok, socket |> put_flash(:error, "Map introuvable.") |> push_navigate(to: ~p"/")}
 
       map ->
         calibrated = DungeonMap.calibrated?(map)
@@ -30,7 +30,7 @@ defmodule AtelierMjWeb.MapLive.Show do
            map: map,
            proposal: nil,
            mode: :view,
-           detect: if(calibrated, do: :skipped, else: :pending),
+           detect: if(calibrated or map.gridless, do: :skipped, else: :pending),
            span: 1,
            square: true,
            zones: [],
@@ -96,6 +96,23 @@ defmodule AtelierMjWeb.MapLive.Show do
   def handle_event("detect", _params, socket) do
     {:noreply,
      socket |> assign(detect: :pending, mode: :view, proposal: nil) |> push_event("detect", %{})}
+  end
+
+  # --- Map sans grille ---------------------------------------------------------
+
+  def handle_event("gridless", params, socket) do
+    gridless = params["gridless"] == "true"
+
+    case Maps.set_gridless(socket.assigns.map, gridless) do
+      {:ok, map} ->
+        {:noreply,
+         socket
+         |> assign(map: map, mode: :view, proposal: nil, detect: :skipped)
+         |> assign_plan()}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "Impossible de modifier la map.")}
+    end
   end
 
   # --- Calibrage manuel --------------------------------------------------------
@@ -194,6 +211,23 @@ defmodule AtelierMjWeb.MapLive.Show do
       {:error, cs} ->
         {:noreply, assign_print_form(socket, %{cs | action: :validate})}
     end
+  end
+
+  # --- Tuiles à imprimer -------------------------------------------------------
+
+  def handle_event("toggle_tile", %{"label" => label}, socket) do
+    if socket.assigns.plan && Enum.any?(socket.assigns.plan.tiles, &(&1.label == label)) do
+      {:ok, map} = Maps.toggle_tile(socket.assigns.map, label)
+      {:noreply, assign(socket, map: map)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("tiles_all", %{"keep" => keep}, socket) do
+    excluded = if keep == "none", do: Enum.map(socket.assigns.plan.tiles, & &1.label), else: []
+    {:ok, map} = Maps.set_excluded_tiles(socket.assigns.map, excluded)
+    {:noreply, assign(socket, map: map)}
   end
 
   # --- Effacement des textes et numéros ---------------------------------------
@@ -305,7 +339,7 @@ defmodule AtelierMjWeb.MapLive.Show do
 
   def handle_event("delete", _params, socket) do
     {:ok, _} = Maps.delete_map(socket.assigns.map)
-    {:noreply, socket |> put_flash(:info, "Carte supprimée.") |> push_navigate(to: ~p"/")}
+    {:noreply, socket |> put_flash(:info, "Map supprimée.") |> push_navigate(to: ~p"/")}
   end
 
   # --- Interne -----------------------------------------------------------------
@@ -425,14 +459,14 @@ defmodule AtelierMjWeb.MapLive.Show do
       |> assign(:calib, shown_calibration(assigns))
       |> assign(:calib_form, calib_form(assigns))
       |> assign(:better, better_orientation(assigns.page_counts, assigns.map.orientation))
-      |> assign(:ppi, print_ppi(assigns.map))
+      |> assign(:ppi, print_ppi(Maps.for_print(assigns.map)))
 
     ~H"""
     <.header>
       {@map.name}
       <:subtitle>{@map.width_px} × {@map.height_px} px</:subtitle>
       <:actions>
-        <.link navigate={~p"/"} class="btn">← Mes cartes</.link>
+        <.link navigate={~p"/"} class="btn">← Mes maps</.link>
         <a
           :if={@plan && !@proposal}
           href={~p"/print/maps/#{@map.id}"}
@@ -449,22 +483,26 @@ defmodule AtelierMjWeb.MapLive.Show do
       <section class="stage-wrap">
         <div class="calib-status" id="calib-status">
           <%= cond do %>
+            <% @map.gridless -> %>
+              <p class="alert alert-ok" id="gridless-status">
+                Map sans grille : elle est imprimée en entier, sur une seule feuille.
+              </p>
             <% @mode == :manual -> %>
               <p :if={@detect == :not_found} class="alert alert-error">
-                Aucune case étalon détectée sur la carte : placez-la manuellement.
+                Aucune case étalon détectée sur la map : placez-la manuellement.
               </p>
               <p class="alert alert-info">
                 <strong>Placement manuel :</strong>
-                tracez un rectangle sur une case de la carte (cliquer-glisser).
+                tracez un rectangle sur une case de la map (cliquer-glisser).
                 Pour plus de précision, couvrez un bloc de plusieurs cases et indiquez leur nombre ci-dessous.
               </p>
             <% @detect == :pending -> %>
-              <p class="alert alert-info">Recherche d'une grille sur la carte…</p>
+              <p class="alert alert-info">Recherche d'une grille sur la map…</p>
             <% @proposal && @proposal.source == "auto" -> %>
               <p class="alert alert-info">
                 Case étalon détectée :
                 <strong>{num(@proposal.cell_w)} × {num(@proposal.cell_h)} px</strong>
-                — vérifiez que la grille bleue tombe sur celle de la carte avant de valider.
+                — vérifiez que la grille bleue tombe sur celle de la map avant de valider.
               </p>
             <% @detect == :not_found -> %>
               <p class="alert alert-error">Aucune case étalon détectée.</p>
@@ -476,7 +514,7 @@ defmodule AtelierMjWeb.MapLive.Show do
                 case de {num(@map.cell_w_px)} × {num(@map.cell_h_px)} px.
               </p>
             <% true -> %>
-              <p class="alert alert-error">Carte non calibrée.</p>
+              <p class="alert alert-error">Map non calibrée.</p>
           <% end %>
         </div>
 
@@ -527,13 +565,26 @@ defmodule AtelierMjWeb.MapLive.Show do
             <g :if={@plan && !@proposal} class="tiles">
               <g :for={t <- @plan.tiles}>
                 <rect
+                  id={"tile-#{t.label}"}
                   x={t.src_x}
                   y={t.src_y}
                   width={t.src_w}
                   height={t.src_h}
-                  class="tile-rect"
+                  class={[
+                    "tile-rect",
+                    @mode == :view && "tile-rect-pick",
+                    t.label in @map.excluded_tiles && "tile-rect-off"
+                  ]}
                   vector-effect="non-scaling-stroke"
-                />
+                  phx-click={@mode == :view && "toggle_tile"}
+                  phx-value-label={t.label}
+                >
+                  <title>
+                    Tuile {t.label} : {if t.label in @map.excluded_tiles,
+                      do: "pas imprimée (cliquer pour l'imprimer)",
+                      else: "imprimée (cliquer pour l'écarter)"}
+                  </title>
+                </rect>
                 <text
                   x={t.src_x + t.src_w / 2}
                   y={t.src_y + t.src_h / 2}
@@ -578,12 +629,12 @@ defmodule AtelierMjWeb.MapLive.Show do
               <p class="alert alert-info">Effacement en cours…</p>
             <% @ocr in [:pending, :running] -> %>
               <p class="alert alert-info" id="ocr-status">
-                Recherche des textes sur la carte… (quelques secondes au premier lancement)
+                Recherche des textes sur la map… (quelques secondes au premier lancement)
               </p>
             <% @zones != [] -> %>
               <p id="ocr-status">
                 <span class="zone-count">{length(@zones)} zone(s) à effacer</span>
-                en rose sur la carte. Cliquez sur une zone pour la garder ; ajoutez-en en
+                en rose sur la map. Cliquez sur une zone pour la garder ; ajoutez-en en
                 traçant un rectangle.
               </p>
             <% @ocr == :done -> %>
@@ -611,7 +662,7 @@ defmodule AtelierMjWeb.MapLive.Show do
             <.button phx-click="clear_zones">Tout annuler</.button>
           </div>
           <p :if={DungeonMap.cleaned?(@map)} class="hint">
-            Textes effacés sur cette carte.
+            Textes effacés sur cette map.
             <button type="button" class="btn btn-small" phx-click="restore" id="restore-original">
               Revenir à l'original
             </button>
@@ -623,14 +674,32 @@ defmodule AtelierMjWeb.MapLive.Show do
 
         <section class="panel-block">
           <h2>Case étalon</h2>
-          <div class="btn-row">
+          <form id="gridless-form" phx-change="gridless">
+            <input type="hidden" name="gridless" value="false" />
+            <label class="check-option">
+              <input
+                type="checkbox"
+                name="gridless"
+                value="true"
+                checked={@map.gridless}
+                id="gridless-check"
+              /> Map sans grille (plan d'ensemble, illustration)
+            </label>
+          </form>
+          <div :if={!@map.gridless} class="btn-row">
             <.button :if={@mode != :manual} phx-click="start_manual" id="start-manual">
               Placer manuellement
             </.button>
             <.button phx-click="detect" id="redetect">Détecter automatiquement</.button>
           </div>
 
-          <.form for={@calib_form} id="calib-form" phx-change="tune" phx-submit="save_calibration">
+          <.form
+            :if={!@map.gridless}
+            for={@calib_form}
+            id="calib-form"
+            phx-change="tune"
+            phx-submit="save_calibration"
+          >
             <div :if={@mode == :manual} class="field-row">
               <.input
                 field={@calib_form[:span]}
@@ -699,6 +768,7 @@ defmodule AtelierMjWeb.MapLive.Show do
             />
             <div class="field-row">
               <.input
+                :if={!@map.gridless}
                 field={@print_form[:cell_size_in]}
                 type="number"
                 label="Taille d'une case (po)"
@@ -719,24 +789,48 @@ defmodule AtelierMjWeb.MapLive.Show do
           </.form>
 
           <div :if={@plan} class="plan-summary" id="plan-summary">
-            <p>
+            <p :if={@map.gridless} id="gridless-size">
+              <strong>1 page</strong>
+              — map imprimée en {num(@plan.image_width_in, 1)} × {num(@plan.image_height_in, 1)} po
+              ({cm(@plan.image_width_in)} × {cm(@plan.image_height_in)} cm).
+            </p>
+            <p :if={!@map.gridless} id="tiles-choice">
+              <strong>
+                {length(Maps.default_tiles(@map, @plan))} / {length(@plan.tiles)} tuile(s) à imprimer
+              </strong>
+              <span class="muted">
+                — cliquez sur une tuile de la map pour l'écarter ou la reprendre.
+              </span>
+              <.button
+                :if={@map.excluded_tiles != []}
+                type="button"
+                phx-click="tiles_all"
+                phx-value-keep="all"
+              >
+                Tout cocher
+              </.button>
+              <.button type="button" phx-click="tiles_all" phx-value-keep="none">
+                Tout décocher
+              </.button>
+            </p>
+            <p :if={!@map.gridless}>
               <strong>{length(@plan.tiles)} page(s)</strong>
               — {@plan.cols} × {@plan.rows} tuiles de {elem(@plan.cells_per_tile, 0)} × {elem(
                 @plan.cells_per_tile,
                 1
               )} cases max.
             </p>
-            <p class="muted">
-              Carte entière : {@plan.cells_x} × {@plan.cells_y} cases,
+            <p :if={!@map.gridless} class="muted">
+              Map entière : {@plan.cells_x} × {@plan.cells_y} cases,
               soit {num(@plan.image_width_in, 1)} × {num(@plan.image_height_in, 1)} po
               ({cm(@plan.image_width_in)} × {cm(@plan.image_height_in)} cm).
             </p>
             <p class="hint" id="print-resolution">
               Résolution à l'impression : <strong>{@ppi} ppp</strong>
               <span :if={@ppi < 100} class="field-error">
-                — faible, le rendu sera flou. Utilisez si possible une version haute définition de la carte (150 ppp ou plus, soit {round(
-                  150 * @map.cell_size_in
-                )} px par case).
+                — faible, le rendu sera flou. Utilisez si possible une version haute définition de la map (150 ppp ou plus<span :if={
+                  !@map.gridless
+                }>, soit {round(150 * @map.cell_size_in)} px par case</span>).
               </span>
             </p>
             <p :if={@better} class="hint">
@@ -754,8 +848,8 @@ defmodule AtelierMjWeb.MapLive.Show do
         </section>
 
         <section class="panel-block">
-          <.button class="btn-danger" phx-click="delete" data-confirm="Supprimer cette carte ?">
-            Supprimer la carte
+          <.button class="btn-danger" phx-click="delete" data-confirm="Supprimer cette map ?">
+            Supprimer la map
           </.button>
         </section>
       </aside>

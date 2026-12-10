@@ -7,7 +7,7 @@ defmodule AtelierMjWeb.MapsLiveTest do
 
   test "import d'une carte puis redirection vers le calibrage", %{conn: conn, user: user} do
     {:ok, view, html} = live(conn, ~p"/")
-    assert html =~ "Mes cartes"
+    assert html =~ "Mes maps"
 
     upload =
       file_input(view, "#map-upload-form", :map, [
@@ -81,6 +81,111 @@ defmodule AtelierMjWeb.MapsLiveTest do
     html = conn |> get(~p"/print/maps/#{map.id}") |> html_response(200)
     assert html =~ "@page { size: 11.693in 16.535in; margin: 0; }"
     assert html =~ ~s(data-tile="A1")
+  end
+
+  test "map sans grille : pas de calibrage, impression entière sur une feuille", %{
+    conn: conn,
+    user: user
+  } do
+    map = map_fixture(user)
+    {:ok, view, _html} = live(conn, ~p"/maps/#{map.id}")
+
+    html = view |> element("#gridless-form") |> render_change(%{"gridless" => "true"})
+    assert html =~ "Map sans grille"
+    assert html =~ "1 page"
+    refute html =~ "calib-form"
+
+    map = Maps.get_map(user, map.id)
+    assert map.gridless
+    {:ok, plan} = Maps.tile_plan(map)
+    assert [tile] = plan.tiles
+    # 400 × 300 px sur un A4 portrait (marges 0,25 po) : toute la largeur utile.
+    {pw, _ph} = AtelierMj.Printing.Paper.printable_area("a4", "portrait", 0.25)
+    assert_in_delta tile.width_in, pw, 0.01
+    assert_in_delta tile.height_in, pw * 300 / 400, 0.01
+
+    html = conn |> get(~p"/print/maps/#{map.id}") |> html_response(200)
+    assert html =~ ~s(data-tile="A1")
+    refute html =~ "Afficher la grille"
+
+    {:ok, _view, html} = live(conn, ~p"/")
+    assert html =~ "Sans grille"
+    refute html =~ "À calibrer"
+
+    # Retour à une map avec grille.
+    {:ok, view, _html} = live(conn, ~p"/maps/#{map.id}")
+    view |> element("#gridless-form") |> render_change(%{"gridless" => "false"})
+    refute Maps.get_map(user, map.id).gridless
+  end
+
+  test "choix des tuiles à imprimer", %{conn: conn, user: user} do
+    map = map_fixture(user, calibrated: true)
+    # Grandes cases : la carte tient sur plusieurs pages.
+    {:ok, map} = Maps.update_print_settings(map, %{cell_size_in: "3", margin_in: "0.25"})
+    {:ok, plan} = Maps.tile_plan(map)
+    assert [first, second | _] = Enum.map(plan.tiles, & &1.label)
+    total = length(plan.tiles)
+
+    # Par défaut : toutes les tuiles, toutes cochées.
+    html = conn |> get(~p"/print/maps/#{map.id}") |> html_response(200)
+    assert count(html, ~r/data-tile="/) == total
+    assert count(html, ~r/name="tiles\[\]" value="[A-Z]\d+" checked/) == total
+
+    # Cases cochées par le formulaire (avec la valeur vide toujours envoyée).
+    html =
+      conn
+      |> get(~p"/print/maps/#{map.id}?#{[tiles: ["", first, second]]}")
+      |> html_response(200)
+
+    assert count(html, ~r/data-tile="/) == 2
+    assert html =~ ~s(data-tile="#{first}")
+    assert html =~ "2 page(s) sur #{total}"
+    # La sélection est gardée en affichant la grille.
+    assert html =~ "grid=1&amp;tiles=#{first}%2C#{second}"
+
+    # Aucune case cochée : rien à imprimer.
+    html = conn |> get(~p"/print/maps/#{map.id}?#{[tiles: [""]]}") |> html_response(200)
+    assert count(html, ~r/data-tile="/) == 0
+    assert html =~ "Aucune tuile cochée"
+  end
+
+  defp count(html, regex), do: length(Regex.scan(regex, html))
+
+  test "écarter des tuiles au calibrage : l'impression en tient compte", %{
+    conn: conn,
+    user: user
+  } do
+    map = map_fixture(user, calibrated: true)
+    {:ok, map} = Maps.update_print_settings(map, %{cell_size_in: "3", margin_in: "0.25"})
+    {:ok, plan} = Maps.tile_plan(map)
+    [first | _] = labels = Enum.map(plan.tiles, & &1.label)
+    total = length(labels)
+
+    {:ok, view, html} = live(conn, ~p"/maps/#{map.id}")
+    assert html =~ "#{total} / #{total} tuile(s) à imprimer"
+
+    # Clic sur une tuile de la map : écartée, et enregistrée avec la map.
+    html = view |> element("#tile-#{first}") |> render_click()
+    assert html =~ "#{total - 1} / #{total} tuile(s) à imprimer"
+    assert Maps.get_map(user, map.id).excluded_tiles == [first]
+
+    # L'impression part de ce choix…
+    html = conn |> get(~p"/print/maps/#{map.id}") |> html_response(200)
+    assert count(html, ~r/data-tile="/) == total - 1
+    refute html =~ ~s(data-tile="#{first}")
+
+    # … mais « Tout cocher » sur la page d'impression les reprend toutes.
+    html =
+      conn |> get(~p"/print/maps/#{map.id}?#{[tiles: labels]}") |> html_response(200)
+
+    assert count(html, ~r/data-tile="/) == total
+
+    # Un second clic la reprend ; changer l'échelle remet le choix à zéro.
+    view |> element("#tile-#{first}") |> render_click()
+    assert Maps.get_map(user, map.id).excluded_tiles == []
+    view |> element("#tile-#{first}") |> render_click()
+    {:ok, map} = Maps.update_print_settings(Maps.get_map(user, map.id), %{cell_size_in: "2"})
+    assert map.excluded_tiles == []
   end
 
   test "impossible d'accéder à la carte d'un autre utilisateur", %{conn: conn} do

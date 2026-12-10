@@ -136,7 +136,10 @@ defmodule AtelierMj.Campaigns do
              progress(import, %{progress: 90, message: "Analyse des donjons et des fiches…"}) do
         analysis =
           lines
-          |> Analyzer.analyze(images, outline: PdfExtractor.outline(pdf))
+          |> Analyzer.analyze(images,
+            outline: PdfExtractor.outline(pdf),
+            creature_names: aidedd_monster_names()
+          )
           |> Map.put("pages", pages)
           |> Map.put("mode", mode)
 
@@ -258,7 +261,9 @@ defmodule AtelierMj.Campaigns do
       cache: %{},
       warnings: [],
       book_versions: [],
-      statblocks: statblocks
+      statblocks: statblocks,
+      # Usage privé : illustrations des fiches AideDD (case cochée à l'import).
+      aidedd_images: opts["aidedd_images"] in [true, "true"]
     }
 
     total = max(length(dungeons), 1)
@@ -350,6 +355,17 @@ defmodule AtelierMj.Campaigns do
         {:ok, level} = Dungeons.rename_level(level, String.slice(info["name"], 0, 120))
         st = put_map(st, level, info, d)
 
+        # Une carte d'événement par lieu numéroté du plan (marqueur 1 → « O1. … »).
+        for ev <- info["events"] || [] do
+          Dungeons.add_event(dungeon, %{
+            "title" => String.slice("#{ev["code"]}. #{ev["name"]}", 0, 120),
+            "trigger" =>
+              String.slice("Marqueur #{ev["marker"]} du plan « #{info["name"]} »", 0, 200),
+            "text" => ev["text"],
+            "level_id" => level.id
+          })
+        end
+
         Enum.reduce(info["creatures"], st, fn creature, st ->
           add_creature(st, Dungeons.get_level(st.user, dungeon.id, level.id), creature, d, info)
         end)
@@ -391,7 +407,7 @@ defmodule AtelierMj.Campaigns do
 
     # Personnage du livre : sa propre fiche. Sinon version 2024 d'abord (AideDD),
     # puis la fiche du livre, sinon alerte.
-    character? = sb != nil and sb["character"] != nil
+    character? = sb != nil and (sb["character"] != nil or sb["book"] == true)
 
     {st, card} =
       case if(character?, do: {st, :book}, else: card_from_aidedd(st, creature["name"])) do
@@ -455,6 +471,32 @@ defmodule AtelierMj.Campaigns do
     end
   end
 
+  defp aidedd_image(card, %{image_url: url}) when is_binary(url) do
+    with {:ok, path} <- AideDD.download_image(url) do
+      try do
+        case Cards.set_image(card, path, %{credit: "Illustration : AideDD (#{url})"}) do
+          {:ok, card} -> card
+          _ -> card
+        end
+      after
+        File.rm(path)
+      end
+    else
+      _ -> card
+    end
+  end
+
+  defp aidedd_image(card, _parsed), do: card
+
+  # Noms des monstres AideDD 2024, pour reconnaître les créatures citées sans
+  # renvoi (« quatre méphites de vapeur »). Vide si AideDD est injoignable.
+  defp aidedd_monster_names do
+    case AideDD.index() do
+      {:ok, index} -> Enum.map(index, &elem(&1, 0))
+      _ -> []
+    end
+  end
+
   defp card_from_aidedd(st, name) do
     key = {:aidedd, Analyzer.normalize_name(name)}
 
@@ -472,6 +514,8 @@ defmodule AtelierMj.Campaigns do
                 data: parsed.data,
                 source_url: parsed.source_url
               })
+
+            card = if st[:aidedd_images], do: aidedd_image(card, parsed), else: card
 
             {%{st | cache: Map.put(st.cache, key, card)}, card}
 
@@ -530,7 +574,15 @@ defmodule AtelierMj.Campaigns do
         data: Map.put(parsed.data, "source", present(parsed.data["source"], st.import.filename))
       })
 
-    card
+    # Illustration de l'objet dans le livre, s'il y en a une.
+    with key when is_binary(key) <- item["image"],
+         {:ok, path} <- image_path(st.import, key),
+         {:ok, card} <-
+           Cards.set_image(card, path, %{credit: "Illustration : #{st.import.filename}"}) do
+      card
+    else
+      _ -> card
+    end
   end
 
   defp present(v, default), do: if(is_binary(v) and String.trim(v) != "", do: v, else: default)

@@ -136,7 +136,11 @@ h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
 .grid-line { stroke: rgba(0, 170, 255, .75); stroke-width: 1; }
 .etalon { fill: rgba(255, 140, 0, .25); stroke: #ff7a00; stroke-width: 2.5; }
 .tile-rect { fill: none; stroke: #d0021b; stroke-width: 2.5; stroke-dasharray: 8 5; }
-.tile-text { fill: rgba(208, 2, 27, .55); text-anchor: middle; dominant-baseline: middle; font-weight: 700; font-family: system-ui, sans-serif; }
+.tile-rect-pick { fill: rgba(0, 0, 0, 0); pointer-events: all; cursor: pointer; }
+.tile-rect-pick:hover { fill: rgba(208, 2, 27, .08); }
+.tile-rect-off { fill: rgba(40, 35, 30, .6); stroke: #888; }
+.tile-rect-off:hover { fill: rgba(40, 35, 30, .45); }
+.tile-text { pointer-events: none; fill: rgba(208, 2, 27, .55); text-anchor: middle; dominant-baseline: middle; font-weight: 700; font-family: system-ui, sans-serif; }
 .drag-layer { position: absolute; inset: 0; pointer-events: none; }
 .drag-box { position: absolute; border: 2px solid #ff7a00; background: rgba(255, 122, 0, .2); }
 

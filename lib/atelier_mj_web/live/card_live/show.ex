@@ -39,7 +39,12 @@ defmodule AtelierMjWeb.CardLive.Show do
       card ->
         {:ok,
          socket
-         |> assign(card: card, page_title: card.name, format: "poker", errors: [])
+         |> assign(
+           card: card,
+           page_title: card.name,
+           format: CardComponents.default_format(),
+           errors: []
+         )
          |> assign(
            search_form: to_form(%{"q" => card.name}, as: :search),
            search_results: nil,
@@ -71,7 +76,9 @@ defmodule AtelierMjWeb.CardLive.Show do
   end
 
   def handle_event("format", %{"format" => format}, socket) do
-    format = if format in CardComponents.format_keys(), do: format, else: "poker"
+    format =
+      if format in CardComponents.format_keys(), do: format, else: CardComponents.default_format()
+
     {:noreply, assign(socket, format: format)}
   end
 

@@ -22,6 +22,9 @@ defmodule AtelierMj.Maps.DungeonMap do
     field :clean_requested, :boolean, default: false
     field :original_image_path, :string
     field :original_content_type, :string
+    # Tuiles décochées au calibrage : pas imprimées par défaut.
+    field :excluded_tiles, {:array, :string}, default: []
+    field :gridless, :boolean, default: false
 
     belongs_to :user, AtelierMj.Accounts.User
 
@@ -43,6 +46,25 @@ defmodule AtelierMj.Maps.DungeonMap do
     |> validate_number(:cell_w_px, greater_than_or_equal_to: 4, message: "trop petite (≥ 4 px)")
     |> validate_number(:cell_h_px, greater_than_or_equal_to: 4, message: "trop petite (≥ 4 px)")
     |> validate_inclusion(:calibration_source, ["auto", "manual"])
+    |> reset_excluded_tiles([:cell_w_px, :cell_h_px, :offset_x, :offset_y])
+  end
+
+  @doc "Map sans grille : pas de calibrage, impression de l'image entière."
+  def gridless_changeset(map, gridless) do
+    map |> change(gridless: gridless) |> reset_excluded_tiles([:gridless])
+  end
+
+  @doc "Tuiles à ne pas imprimer (libellés du découpage actuel)."
+  def tiles_changeset(map, excluded) do
+    change(map, excluded_tiles: excluded |> Enum.uniq() |> Enum.sort())
+  end
+
+  # Le découpage change (grille, échelle, papier, marges) : les libellés ne
+  # désignent plus les mêmes morceaux de map, le choix des tuiles repart à zéro.
+  defp reset_excluded_tiles(changeset, fields) do
+    if Enum.any?(fields, &Map.has_key?(changeset.changes, &1)),
+      do: put_change(changeset, :excluded_tiles, []),
+      else: changeset
   end
 
   @doc "Paramètres d'impression."
@@ -55,6 +77,7 @@ defmodule AtelierMj.Maps.DungeonMap do
     |> validate_number(:margin_in, greater_than_or_equal_to: 0, less_than_or_equal_to: 1.5)
     |> validate_inclusion(:paper, Paper.keys())
     |> validate_inclusion(:orientation, Paper.orientations())
+    |> reset_excluded_tiles([:cell_size_in, :paper, :orientation, :margin_in])
   end
 
   @doc "Remplacement de l'image (nettoyage des textes ou retour à l'original)."
@@ -70,5 +93,10 @@ defmodule AtelierMj.Maps.DungeonMap do
 
   def cleaned?(%__MODULE__{original_image_path: path}), do: is_binary(path)
 
+  def calibrated?(%__MODULE__{gridless: true}), do: false
   def calibrated?(%__MODULE__{cell_w_px: w, cell_h_px: h}), do: is_number(w) and is_number(h)
+
+  @doc "Prête à imprimer : calibrée, ou sans grille."
+  def printable?(%__MODULE__{gridless: true}), do: true
+  def printable?(map), do: calibrated?(map)
 end

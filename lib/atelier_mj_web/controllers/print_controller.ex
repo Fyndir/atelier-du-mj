@@ -15,7 +15,10 @@ defmodule AtelierMjWeb.PrintController do
 
     with %{} = map <- Maps.get_map(user, id),
          {:ok, plan} <- Maps.tile_plan(map) do
-      Logger.info("Impression de la carte « #{map.name} » : #{length(plan.tiles)} page(s)",
+      selected = selected_tiles(map, plan, params["tiles"])
+
+      Logger.info(
+        "Impression de la carte « #{map.name} » : #{length(selected)}/#{length(plan.tiles)} page(s)",
         event: :map_printed,
         map_id: map.id
       )
@@ -24,9 +27,10 @@ defmodule AtelierMjWeb.PrintController do
       |> put_layout(false)
       |> put_root_layout(false)
       |> render(:map,
-        map: map,
+        map: Maps.for_print(map),
         plan: plan,
-        show_grid: params["grid"] == "1",
+        selected: selected,
+        show_grid: params["grid"] == "1" and not map.gridless,
         page_title: "Impression — #{map.name}"
       )
     else
@@ -46,6 +50,20 @@ defmodule AtelierMjWeb.PrintController do
         )
         |> redirect(to: ~p"/maps/#{id}")
     end
+  end
+
+  # Tuiles cochées (`tiles[]=A1&tiles[]=B2`, ou `tiles=A1,B2`) ; par défaut, celles
+  # gardées au calibrage de la map.
+  # Le formulaire envoie toujours une valeur vide, pour qu'« aucune case cochée »
+  # se distingue de l'absence de choix.
+  defp level_tiles(%{} = tiles, level_id), do: tiles[to_string(level_id)]
+  defp level_tiles(_tiles, _level_id), do: nil
+
+  defp selected_tiles(map, plan, nil), do: Maps.default_tiles(map, plan)
+
+  defp selected_tiles(_map, plan, tiles) do
+    wanted = tiles |> List.wrap() |> Enum.flat_map(&String.split(&1, ",")) |> MapSet.new()
+    for t <- plan.tiles, MapSet.member?(wanted, t.label), do: t.label
   end
 
   def sheet(conn, %{"id" => id}) do
@@ -93,7 +111,9 @@ defmodule AtelierMjWeb.PrintController do
       |> Enum.take(300)
 
     format =
-      if params["format"] in CardComponents.format_keys(), do: params["format"], else: "poker"
+      if params["format"] in CardComponents.format_keys(),
+        do: params["format"],
+        else: CardComponents.default_format()
 
     paper = if params["paper"] in Paper.keys(), do: params["paper"], else: "a4"
     backs = params["backs"] != "0"
@@ -112,7 +132,7 @@ defmodule AtelierMjWeb.PrintController do
       fmt: CardComponents.format(format),
       paper: paper,
       backs: backs,
-      page: Paper.dimensions(paper, "portrait"),
+      page: CardComponents.card_page(paper, CardComponents.format(format)),
       ids: Enum.join(ids, ","),
       page_title: "Impression — cartes D&D"
     )
@@ -146,14 +166,16 @@ defmodule AtelierMjWeb.PrintController do
           end
 
         format =
-          if params["format"] in CardComponents.format_keys(), do: params["format"], else: "poker"
+          if params["format"] in CardComponents.format_keys(),
+            do: params["format"],
+            else: CardComponents.default_format()
 
         backs = params["backs"] != "0"
-        card_page = Paper.dimensions("a4", "portrait")
+        card_page = CardComponents.card_page("a4", CardComponents.format(format))
 
         levels =
           for level <- dungeon.levels, level.id in selected_levels do
-            build_level(user, level, parts)
+            build_level(user, level, parts, params["tiles"])
           end
 
         sizes =
@@ -165,6 +187,15 @@ defmodule AtelierMjWeb.PrintController do
             end)
 
         events = if "events" in parts, do: AtelierMj.Dungeons.list_events(dungeon), else: []
+
+        # Aide du MJ : une feuille par niveau, au papier de sa map.
+        gm_sheets =
+          for card <- CardComponents.gm_cards(dungeon, events) do
+            paper = if card.data["paper"] in Paper.keys(), do: card.data["paper"], else: "a4"
+            %{card: card, page: Paper.dimensions(paper, card.data["orientation"] || "portrait")}
+          end
+
+        sizes = sizes ++ Enum.map(gm_sheets, & &1.page)
 
         Logger.info("Impression du donjon « #{dungeon.name} » (#{length(levels)} étage(s))",
           event: :dungeon_printed
@@ -179,8 +210,7 @@ defmodule AtelierMjWeb.PrintController do
           parts: parts,
           events: events,
           event_cards: CardComponents.event_cards(dungeon, events),
-          gm_card: CardComponents.gm_card(dungeon, events),
-          mini: CardComponents.format("mini"),
+          gm_sheets: gm_sheets,
           selected_levels: selected_levels,
           format: format,
           fmt: CardComponents.format(format),
@@ -192,7 +222,8 @@ defmodule AtelierMjWeb.PrintController do
     end
   end
 
-  defp build_level(user, level, parts) do
+  # `tiles` : tuiles cochées par étage (`tiles[12][]=A1`) ; toutes sans choix.
+  defp build_level(user, level, parts, tiles) do
     alias AtelierMj.Dungeons
 
     plan =
@@ -216,15 +247,16 @@ defmodule AtelierMjWeb.PrintController do
 
     %{
       level: level,
-      map: level.map,
+      map: level.map && Maps.for_print(level.map),
       map_issue:
         cond do
           "maps" not in parts -> nil
           level.map == nil -> "aucune carte"
-          plan == nil -> "carte non calibrée : tuiles non générées"
+          plan == nil -> "map non calibrée : tuiles non générées"
           true -> nil
         end,
       plan: plan,
+      selected: plan && selected_tiles(level.map, plan, level_tiles(tiles, level.id)),
       arrangement: arrangement,
       cards: npcs ++ items,
       npcs: npcs,

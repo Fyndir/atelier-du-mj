@@ -91,6 +91,38 @@ defmodule AtelierMjWeb.DungeonsLiveTest do
     assert html =~ "Galeries"
   end
 
+  test "impression d'un donjon : choix des tuiles par étage", %{conn: conn, user: user} do
+    {:ok, d} = Dungeons.create_dungeon(user, %{"name" => "Mine", "levels" => "1"})
+    [level] = d.levels
+    map = map_fixture(user, calibrated: true)
+    # Grandes cases : la map tient sur plusieurs pages.
+    {:ok, map} =
+      AtelierMj.Maps.update_print_settings(map, %{cell_size_in: "3", margin_in: "0.25"})
+
+    {:ok, _} = Dungeons.set_map(user, level, map.id)
+    {:ok, plan} = AtelierMj.Maps.tile_plan(map)
+    [first | _] = labels = Enum.map(plan.tiles, & &1.label)
+    total = length(labels)
+    assert total >= 2
+
+    # Par défaut : toutes les tuiles, cochées.
+    html = conn |> get(~p"/print/dungeons/#{d.id}") |> html_response(200)
+    assert count(html, ~r/data-tile="/) == total
+    assert count(html, ~r/name="tiles\[#{level.id}\]\[\]" value="[A-Z]\d+" checked/) == total
+
+    # Une seule tuile cochée pour cet étage.
+    html =
+      conn
+      |> get(~p"/print/dungeons/#{d.id}?#{[tiles: %{to_string(level.id) => ["", first]}]}")
+      |> html_response(200)
+
+    assert count(html, ~r/data-tile="/) == 1
+    assert html =~ ~s(data-tile="#{first}")
+    assert html =~ "1 / #{total} tuile(s)"
+  end
+
+  defp count(html, regex), do: length(Regex.scan(regex, html))
+
   test "le donjon d'un autre utilisateur est inaccessible", %{conn: conn} do
     {:ok, d} = Dungeons.create_dungeon(user_fixture(), %{"name" => "Secret", "levels" => "1"})
     assert {:error, {:live_redirect, %{to: "/dungeons"}}} = live(conn, ~p"/dungeons/#{d.id}")
@@ -121,13 +153,38 @@ defmodule AtelierMjWeb.DungeonsLiveTest do
 
     html = conn |> get(~p"/print/dungeons/#{d.id}") |> html_response(200)
     assert html =~ "data-events-cover"
-    # Carte MJ au format mini, cartes événement au format choisi.
-    assert html =~ ~s(data-width="44")
+    # Aide du MJ sur sa propre feuille, cartes événement au format A6 par défaut.
+    assert html =~ "data-gm-sheet"
+    assert html =~ ~s(data-width="105")
     assert html =~ "1. Éboulement — En entrant en C2"
     assert html =~ "Le plafond craque."
     assert html =~ ~s(data-back-kind="event")
 
     html = conn |> get(~p"/print/dungeons/#{d.id}?#{[parts: ["maps"]]}") |> html_response(200)
     refute html =~ "data-events-cover"
+  end
+
+  test "carte MJ : événements sans déclencheur, étage avec ou sans map", %{
+    conn: conn,
+    user: user
+  } do
+    {:ok, d} = Dungeons.create_dungeon(user, %{"name" => "Crypte", "levels" => "1"})
+    [level] = d.levels
+    map = map_fixture(user, calibrated: true)
+    {:ok, _} = Dungeons.set_map(user, level, map.id)
+
+    {:ok, _} = Dungeons.add_event(d, %{"title" => "C1. Entrée", "level_id" => level.id})
+    {:ok, _} = Dungeons.add_event(d, %{"title" => "Chant"})
+    {:ok, _} = Dungeons.add_event(d, %{"title" => "Éboulement", "trigger" => "Au 3e tour"})
+
+    html = conn |> get(~p"/print/dungeons/#{d.id}") |> html_response(200)
+    assert html =~ "C1. Entrée"
+    assert html =~ "2. Chant"
+    assert html =~ "3. Éboulement — Au 3e tour"
+    # Une feuille d'aide du MJ par niveau avec map, plus une pour les autres.
+    assert length(Regex.scan(~r/data-gm-sheet=/, html)) == 2
+    assert html =~ ~s(class="gm-map")
+    # Au dos de la carte d'un événement du niveau : le nom de sa map.
+    assert html =~ ~r/class="dc-back-map">\s*#{level.name}\s*</
   end
 end

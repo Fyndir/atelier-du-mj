@@ -13,22 +13,42 @@
     <div class="print-toolbar no-print">
       <a href={~p"/maps/#{@map.id}"} class="btn">← Retour</a>
       <strong>{@map.name}</strong>
-      <span>
-        {length(@plan.tiles)} page(s) · {@plan.cols} × {@plan.rows} tuiles · case de {num(
-          @map.cell_size_in
-        )} po
+      <span id="print-count">
+        {length(@selected)} page(s) sur {length(@plan.tiles)} · {@plan.cols} × {@plan.rows} tuiles<span :if={
+          !@map.gridless
+        }> · case de {num(@map.cell_size_in)} po</span>
       </span>
-      <a :if={!@show_grid} href={~p"/print/maps/#{@map.id}?grid=1"} class="btn">
+      <a
+        :if={!@show_grid and !@map.gridless}
+        href={map_print_path(@map, true, selection(@selected, @map, @plan))}
+        class="btn"
+      >
         Afficher la grille
       </a>
-      <a :if={@show_grid} href={~p"/print/maps/#{@map.id}"} class="btn">Masquer la grille</a>
-      <button type="button" class="btn btn-primary" onclick="window.print()">Imprimer</button>
+      <a
+        :if={@show_grid}
+        href={map_print_path(@map, false, selection(@selected, @map, @plan))}
+        class="btn"
+      >
+        Masquer la grille
+      </a>
+      <button
+        type="button"
+        class="btn btn-primary"
+        onclick="window.print()"
+        disabled={@selected == []}
+      >
+        Imprimer
+      </button>
       <p class="hint">
         Dans la boîte d'impression : échelle <strong>100 %</strong> (ou « Taille réelle »),
         marges <strong>aucune</strong>, papier {AtelierMj.Printing.Paper.label(@map.paper)}.
+        Décochez les tuiles inutiles (bords vides…) pour ne pas les imprimer.
       </p>
+      <.tile_picker map={@map} plan={@plan} selected={@selected} show_grid={@show_grid} />
     </div>
 
-    <.map_tiles map={@map} plan={@plan} show_grid={@show_grid} />
+    <p :if={@selected == []} class="empty-print">Aucune tuile cochée : rien à imprimer.</p>
+    <.map_tiles map={@map} plan={@plan} selected={@selected} show_grid={@show_grid} />
   </body>
 </html>

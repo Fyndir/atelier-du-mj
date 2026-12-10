@@ -34,11 +34,12 @@ defmodule AtelierMjWeb.PrintHTML do
   attr :plan, :map, required: true
   attr :show_grid, :boolean, default: false
   attr :duplex, :boolean, default: false, doc: "ajoute un verso blanc après chaque tuile"
+  attr :selected, :list, default: nil, doc: "libellés des tuiles à imprimer (toutes si nil)"
 
   @doc "Pages de tuiles d'une carte."
   def map_tiles(assigns) do
     ~H"""
-    <%= for tile <- @plan.tiles do %>
+    <%= for tile <- @plan.tiles, @selected == nil or tile.label in @selected do %>
       <section class="sheet" data-tile={tile.label} style={sheet_style(@plan.page)}>
         <div
           class="tile"
@@ -52,12 +53,114 @@ defmodule AtelierMjWeb.PrintHTML do
           class="tile-label"
           style={"left: #{css_in(@map.margin_in)}; top: #{css_in(@map.margin_in + tile.height_in + 0.03)};"}
         >
-          {@map.name} — tuile {tile.label} (ligne {tile.row + 1}, colonne {tile.col + 1}) · {tile.cells_w} × {tile.cells_h} cases
+          {@map.name} — tuile {tile.label} (ligne {tile.row + 1}, colonne {tile.col + 1})<span :if={
+            !@map.gridless
+          }> · {tile.cells_w} × {tile.cells_h} cases</span>
         </div>
       </section>
       <.blank_page :if={@duplex} page={@plan.page} />
     <% end %>
     """
+  end
+
+  attr :map, :map, required: true
+  attr :plan, :map, required: true
+  attr :selected, :list, required: true
+  attr :show_grid, :boolean, default: false
+
+  @doc """
+  Choix des tuiles à imprimer : une case à cocher par tuile, disposées comme sur
+  la carte, chacune avec son morceau de carte en vignette.
+  """
+  def tile_picker(assigns) do
+    ~H"""
+    <form
+      class="tile-picker no-print"
+      method="get"
+      action={~p"/print/maps/#{@map.id}"}
+      id="tile-picker"
+    >
+      <input :if={@show_grid} type="hidden" name="grid" value="1" />
+      <.tile_grid map={@map} plan={@plan} selected={@selected} name="tiles[]" />
+      <div class="tile-picker-actions">
+        <span>{length(@selected)} / {length(@plan.tiles)} tuile(s) à imprimer</span>
+        <a href={map_print_path(@map, @show_grid, Enum.map(@plan.tiles, & &1.label))} class="btn">
+          Tout cocher
+        </a>
+        <a href={map_print_path(@map, @show_grid, [])} class="btn">Tout décocher</a>
+        <noscript><button type="submit" class="btn">Appliquer</button></noscript>
+      </div>
+    </form>
+    """
+  end
+
+  attr :map, :map, required: true
+  attr :plan, :map, required: true
+  attr :selected, :list, required: true
+  attr :name, :string, required: true, doc: "nom des cases (« tiles[] », « tiles[12][] »)"
+
+  @doc """
+  Vignettes des tuiles disposées comme sur la map, une case à cocher chacune ;
+  cocher ou décocher renvoie le formulaire qui les contient. Une valeur vide
+  distingue « aucune tuile cochée » de « pas de choix » (toutes).
+  """
+  def tile_grid(assigns) do
+    assigns = assign(assigns, :k, picker_scale(assigns.plan))
+
+    ~H"""
+    <input type="hidden" name={@name} value="" />
+    <div class="tile-picker-grid">
+      <label
+        :for={t <- @plan.tiles}
+        class={["tile-pick", t.label not in @selected && "tile-pick-off"]}
+        title={"Tuile #{t.label}"}
+        style={tile_pick_style(@map, t, @k)}
+      >
+        <input
+          type="checkbox"
+          name={@name}
+          value={t.label}
+          checked={t.label in @selected}
+          onchange="this.form.submit()"
+        />
+        <span>{t.label}</span>
+      </label>
+    </div>
+    """
+  end
+
+  @doc "Adresse d'impression d'une carte, avec ou sans grille, pour une sélection de tuiles."
+  def map_print_path(map, show_grid, selected) do
+    query =
+      [grid: show_grid && "1", tiles: selected != :all && Enum.join(selected, ",")]
+      |> Enum.reject(fn {_k, v} -> v in [nil, false] end)
+
+    case query do
+      [] -> ~p"/print/maps/#{map.id}"
+      _ -> ~p"/print/maps/#{map.id}?#{query}"
+    end
+  end
+
+  @doc "Sélection à garder dans les liens : `:all` (choix du calibrage) quand elle n'a pas changé."
+  def selection(selected, map, plan),
+    do: if(selected == AtelierMj.Maps.default_tiles(map, plan), do: :all, else: selected)
+
+  # Échelle des vignettes (rem par pixel de la carte) : la grille tient dans
+  # 18 rem de large et 14 rem de haut.
+  defp picker_scale(plan) do
+    w = plan.tiles |> Enum.filter(&(&1.row == 0)) |> Enum.map(& &1.src_w) |> Enum.sum()
+    h = plan.tiles |> Enum.filter(&(&1.col == 0)) |> Enum.map(& &1.src_h) |> Enum.sum()
+    min(18 / max(w, 1), 14 / max(h, 1))
+  end
+
+  defp tile_pick_style(map, t, k) do
+    rem = fn px -> "#{Float.round(px * k, 3)}rem" end
+
+    "grid-row: #{t.row + 1}; grid-column: #{t.col + 1}; " <>
+      "width: #{rem.(t.src_w)}; height: #{rem.(t.src_h)}; " <>
+      "background-image: url('#{map_src(map)}'); " <>
+      "background-size: #{rem.(map.width_px)} #{rem.(map.height_px)}; " <>
+      "background-position: #{rem.(-t.src_x)} #{rem.(-t.src_y)};"
   end
 
   attr :arrangement, :map, required: true
@@ -141,13 +244,23 @@ defmodule AtelierMjWeb.PrintHTML do
         class={["token-half", "token-#{@placement.token.shape}"]}
         style={"height: #{css_in(@placement.height)};"}
       >
-        <img src={token_src(@placement.token, :front)} alt={@placement.token.name} />
+        <img
+          src={token_src(@placement.token, :front)}
+          style={token_style(@placement.token, :front)}
+          alt={@placement.token.name}
+        />
+        <span :if={@placement.number} class="token-num">{@placement.number}</span>
       </div>
       <div
         class={["token-half", "token-half-back", "token-#{@placement.token.shape}"]}
         style={"height: #{css_in(@placement.height)};"}
       >
-        <img src={token_src(@placement.token, :back)} alt="" />
+        <img
+          src={token_src(@placement.token, :back)}
+          style={token_style(@placement.token, :back)}
+          alt=""
+        />
+        <span :if={@placement.number} class="token-num">{@placement.number}</span>
       </div>
     </div>
     """
@@ -159,9 +272,15 @@ defmodule AtelierMjWeb.PrintHTML do
       class={["token", "token-#{@placement.token.shape}"]}
       data-token={@placement.token.name}
       data-side={@placement.side}
+      data-number={@placement.number}
       style={"left: #{css_in(@margin + @placement.x)}; top: #{css_in(@margin + @placement.y)}; width: #{css_in(@placement.width)}; height: #{css_in(@placement.height)};"}
     >
-      <img src={token_src(@placement.token, @placement.side)} alt={@placement.token.name} />
+      <img
+        src={token_src(@placement.token, @placement.side)}
+        style={token_style(@placement.token, @placement.side)}
+        alt={@placement.token.name}
+      />
+      <span :if={@placement.number} class="token-num">{@placement.number}</span>
     </div>
     """
   end

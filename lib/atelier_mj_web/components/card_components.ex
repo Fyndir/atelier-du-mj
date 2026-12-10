@@ -18,7 +18,22 @@ defmodule AtelierMjWeb.CardComponents do
   def formats, do: @formats
   def format_keys, do: ~w(poker tarot a6)
   def format_options, do: Enum.map(format_keys(), &{@formats[&1].label, &1})
-  def format(key), do: Map.get(@formats, key, @formats["poker"])
+  @doc "Format des cartes à l'impression, sauf choix contraire."
+  def default_format, do: "a6"
+  def format(key), do: Map.get(@formats, key, @formats[default_format()])
+
+  @doc """
+  Page (en pouces) qui place le plus de cartes du format : portrait, ou paysage
+  s'il en tient davantage (deux A6 sur une A4 en paysage, une seule en portrait).
+  Même calcul que la mise en page des cartes (marges de 6 mm).
+  """
+  def card_page(paper, fmt) do
+    fit = fn len_in, card_mm -> max(1, floor((len_in * 25.4 - 12) / card_mm)) end
+    count = fn {w, h} -> fit.(w, fmt.w) * fit.(h, fmt.h) end
+    portrait = AtelierMj.Printing.Paper.dimensions(paper, "portrait")
+    landscape = AtelierMj.Printing.Paper.dimensions(paper, "landscape")
+    if count.(landscape) > count.(portrait), do: landscape, else: portrait
+  end
 
   # 3 lignes de 2 caractéristiques, comme dans les livres 2024.
   @ability_labels [
@@ -71,6 +86,7 @@ defmodule AtelierMjWeb.CardComponents do
           <% "spell" -> %>
             <.spell d={@d} />
           <% _ -> %>
+            <img :if={@d["map_src"]} src={@d["map_src"]} alt="" class="dc-gm-map" data-block />
             <.paragraphs text={@d["text"]} />
         <% end %>
       </div>
@@ -119,6 +135,7 @@ defmodule AtelierMjWeb.CardComponents do
           <span class="dc-corner dc-corner-br"></span>
           <.emblem :if={!@card.data["number"]} kind={@card.kind} />
           <p :if={@card.data["number"]} class="dc-back-number">{@card.data["number"]}</p>
+          <p :if={@card.data["map"] not in [nil, ""]} class="dc-back-map">{@card.data["map"]}</p>
           <p class="dc-back-label">{AtelierMj.Cards.Card.kind_label(@card.kind)}</p>
         </div>
       <% end %>
@@ -280,6 +297,13 @@ defmodule AtelierMjWeb.CardComponents do
 
   @doc "Cartes d'impression (non enregistrées) des événements d'un donjon."
   def event_cards(dungeon, events) do
+    # Au dos, le nom de la map (niveau) avec le numéro : on sait où chercher.
+    level_names =
+      case dungeon.levels do
+        %Ecto.Association.NotLoaded{} -> %{}
+        levels -> Map.new(levels, &{&1.id, &1.name})
+      end
+
     for e <- events do
       %AtelierMj.Cards.Card{
         id: "event-#{e.id}",
@@ -289,24 +313,56 @@ defmodule AtelierMjWeb.CardComponents do
           "meta" => e.trigger || "",
           "text" => e.text || "",
           "source" => dungeon.name,
-          "number" => e.number
+          "number" => e.number,
+          "map" => level_names[e.level_id]
         }
       }
     end
   end
 
-  @doc "Carte récapitulative du MJ : numéro, titre et déclencheur de chaque événement."
-  def gm_card(dungeon, events) do
+  @doc """
+  Cartes d'aide du MJ : une par niveau qui a des événements, avec sa map en
+  petit (les marqueurs 1, 2… y montrent où chaque événement se déclenche) puis
+  la liste des événements. Les événements sans niveau ont une carte sans map.
+  """
+  def gm_cards(dungeon, events) do
+    levels =
+      case dungeon.levels do
+        %Ecto.Association.NotLoaded{} -> []
+        levels -> levels
+      end
+
+    by_level = Enum.group_by(events, & &1.level_id)
+    with_level = for l <- levels, evs = by_level[l.id], evs != nil, do: {l, evs}
+    known = MapSet.new(with_level, fn {l, _} -> l.id end)
+    rest = Enum.reject(events, &MapSet.member?(known, &1.level_id))
+
+    cards =
+      Enum.map(with_level, fn {level, evs} ->
+        map = if match?(%AtelierMj.Maps.DungeonMap{}, level.map), do: level.map
+        gm_card(dungeon, evs, "gm-#{dungeon.id}-#{level.id}", level.name, map)
+      end)
+
+    cards ++ if(rest == [], do: [], else: [gm_card(dungeon, rest, "gm-#{dungeon.id}", nil, nil)])
+  end
+
+  defp gm_card(dungeon, events, id, level_name, map) do
     %AtelierMj.Cards.Card{
-      id: "gm-#{dungeon.id}",
+      id: id,
       kind: "gm",
-      name: "Événements",
+      name: level_name || "Événements",
       data: %{
         "meta" => dungeon.name,
+        "map_src" => map && AtelierMjWeb.ImageURL.map_src(map),
+        # Feuille d'aide du MJ : papier de la map, orientée comme elle.
+        "paper" => map && map.paper,
+        "orientation" =>
+          map && if(map.width_px > map.height_px, do: "landscape", else: "portrait"),
         "text" =>
           Enum.map_join(events, "\n", fn e ->
-            "#{e.number}. #{e.title}" <>
-              if(e.trigger && e.trigger != "", do: " — #{e.trigger}", else: "")
+            # Sur la map, le lieu (« O1. Geysers… ») suffit : son code est le marqueur.
+            if(map, do: e.title, else: "#{e.number}. #{e.title}") <>
+              if(e.trigger not in [nil, ""] and is_nil(map), do: " — #{e.trigger}", else: "")
           end),
         "source" => "Aide du MJ"
       }

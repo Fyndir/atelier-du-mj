@@ -50,7 +50,7 @@ defmodule AtelierMj.Cards.AideDD do
         {:error, :not_recognized}
       else
         Logger.info("Fiche AideDD importée : #{parsed.name}", event: :card_imported)
-        {:ok, Map.put(parsed, :source_url, url)}
+        {:ok, parsed |> Map.put(:source_url, url) |> Map.put(:image_url, image_url(html, url))}
       end
     else
       {:error, reason} = error ->
@@ -276,6 +276,32 @@ defmodule AtelierMj.Cards.AideDD do
 
   defp render({_tag, _, children}, acc), do: render(children, acc)
   defp render(_, acc), do: acc
+
+  @doc """
+  Illustration de la fiche (`<img src='img/mimic.jpg' …>`), en adresse absolue.
+  Les pages déclarent `<base href='../'>` : l'image est sous `/monster/img/`.
+  """
+  def image_url(html, page_url) do
+    base =
+      case Regex.run(~r{<base[^>]+href=['"]([^'"]+)['"]}iu, html) do
+        [_, href] -> page_url |> URI.merge(href) |> to_string()
+        _ -> page_url
+      end
+
+    case Regex.run(~r{<img[^>]+src=['"]([^'"]*img/[^'"]+\.(?:jpe?g|png|webp))['"]}iu, html) do
+      [_, src] -> base |> URI.merge(src) |> to_string()
+      _ -> nil
+    end
+  end
+
+  @doc "Télécharge l'illustration d'une fiche dans un fichier temporaire."
+  def download_image(url) do
+    with {:ok, body} <- AtelierMj.HTTP.get(url, accept: "image/*", max_bytes: 5_000_000) do
+      path = Path.join(System.tmp_dir!(), "aidedd-#{System.unique_integer([:positive])}")
+      File.write!(path, body)
+      {:ok, path}
+    end
+  end
 
   defmodule HTTP do
     @moduledoc "Lecture d'une page AideDD."

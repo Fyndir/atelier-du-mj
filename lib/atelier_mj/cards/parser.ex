@@ -143,10 +143,12 @@ defmodule AtelierMj.Cards.Parser do
 
   @known_stat ~r/^(CA|Initiative|P[Vv]|Vitesse|FOR|DEX|CON|INT|SAG|CHA|MOD|JdS|Compétences|Vulnérabilités|Résistances|Immunités|Équipement|Sens|Langues|FP|Facteur)\b|^[+\-−]?\s*\d+(\s*\(\d+\))?$/u
 
+  # Traits placés avant la première rubrique : de la première entrée « Nom. … »
+  # à la fin, avec les lignes qui les prolongent.
   defp leftover_traits(stat_lines) do
     stat_lines
+    |> Enum.drop_while(&(not entry_start?(&1) or &1 =~ @known_stat))
     |> Enum.reject(&(&1 =~ @known_stat))
-    |> Enum.filter(&entry_start?/1)
     |> merge_entries()
   end
 
@@ -264,6 +266,7 @@ defmodule AtelierMj.Cards.Parser do
   def from_2014(text) do
     text
     |> String.split("\n")
+    |> join_wrapped_stats()
     |> ability_table()
     |> Enum.map(&relabel/1)
     |> merge_immunities()
@@ -274,11 +277,41 @@ defmodule AtelierMj.Cards.Parser do
     line
     |> String.replace(~r/^Classe d'armure\s*:?\s*/iu, "CA ")
     |> String.replace(~r/^Points de vie\s*:?\s*/iu, "PV ")
+    # Zéro lu « O » par l'OCR : « Vitesse O m ».
+    |> String.replace(~r/^Vitesse O\s*m\b/u, "Vitesse 0 m")
     |> String.replace(~r/^Dangerosité\s*:?\s*/iu, "FP ")
+    # Singulier des traductions (« Compétence Perception +10 », « Langue commun »).
+    |> String.replace(~r/^Compétence\b/u, "Compétences")
+    |> String.replace(~r/^Langue\b/u, "Langues")
+    |> String.replace(~r/^Jet de sauvegarde\b/u, "Jets de sauvegarde")
+    |> String.replace(~r/^Sauvegardes\b/u, "Jets de sauvegarde")
+    # « Résistances (dégâts) acide… » (2014, certaines traductions).
+    |> String.replace(
+      ~r/^(Résistances?|Vulnérabilités?|Immunités?) \(dégâts\)\s*/iu,
+      "\\1 aux dégâts "
+    )
     |> String.replace(~r/^Résistances? (contre|aux) (les )?dégâts\s*/iu, "Résistances ")
     |> String.replace(~r/^Vulnérabilités? (contre|aux) (les )?dégâts\s*/iu, "Vulnérabilités ")
     |> String.replace(~r/^Immunités? (contre|aux) (les )?dégâts\s*/iu, "Immunités ")
     |> String.replace(~r/^Immunités? (contre|aux) (les )?états\s*/iu, "Immunités (états) ")
+  end
+
+  # Valeur sur deux lignes (« Résistances … contondants, » puis « perforants et
+  # tranchants… ») : la suite, qui commence par une minuscule, rejoint sa ligne.
+  @wrapping ~r/^(Résistances?|Immunités?|Vulnérabilités?|Sens|Langues?|Compétences?|Jets? de sauvegarde|Vitesse)\b/iu
+
+  defp join_wrapped_stats(lines) do
+    lines
+    |> Enum.reduce([], fn
+      line, [prev | acc] = all ->
+        if prev =~ @wrapping and line =~ ~r/^\s*\p{Ll}/u,
+          do: [prev <> " " <> String.trim(line) | acc],
+          else: [line | all]
+
+      line, [] ->
+        [line]
+    end)
+    |> Enum.reverse()
   end
 
   # « Immunités feu » + « Immunités (états) charmé » → une seule ligne.
