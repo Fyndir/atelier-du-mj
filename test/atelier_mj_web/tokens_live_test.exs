@@ -111,12 +111,12 @@ defmodule AtelierMjWeb.TokensLiveTest do
 
     {:ok, _view, html} = live(conn, ~p"/tokens")
 
-    # Un seul attribut style : le cadrage et la taille d'aperçu (64 px par pouce).
+    # Un seul attribut style : le cadrage et la taille d'aperçu (80 px, fixe).
     [img] = html |> Floki.parse_document!() |> Floki.find("#token-#{token.id} .token-preview img")
     {"img", attrs, _} = img
     assert [style] = for({"style", s} <- attrs, do: s)
     assert style =~ "object-view-box"
-    assert style =~ "width: 64.0px"
+    assert style =~ "width: 80.0px"
   end
 
   test "recadrage à la main d'un jeton, puis retour au cadrage automatique", %{
