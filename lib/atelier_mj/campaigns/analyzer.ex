@@ -426,11 +426,16 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
     # Le titre imprimé sur le plan (« TEMPLE DE L'ORACLE ») nomme le donjon ;
     # son sous-titre (« Gouffre ») nomme le niveau.
-    ch =
+    # Sinon (titre du plan non confirmé par le livre, ou pas de titre), le
+    # grand titre centré du lieu (« ÎLE DE FEU »), à défaut le nom de la zone.
+    from_map =
       case Enum.find(maps, & &1["title"]) do
-        nil -> ch
-        m -> %{ch | name: dungeon_name(m["title"], lines, ch, maps, by_name)}
+        nil -> nil
+        m -> named_from_map(m["title"], lines, ch, maps, by_name)
       end
+
+    first_loc = locs |> Enum.min_by(& &1.index) |> Map.get(:index)
+    ch = %{ch | name: pick_name(from_map, ch.name, lines, first_loc, by_name)}
 
     groups =
       case maps do
@@ -507,7 +512,13 @@ defmodule AtelierMj.Campaigns.Analyzer do
   @heading_window 3
 
   @doc false
-  def dungeon_name(title, lines, ch, maps, ctx) do
+  def dungeon_name(title, lines, ch, maps, ctx),
+    do: title |> named_from_map(lines, ch, maps, ctx) |> elem(0)
+
+  # Nom tiré du titre du plan, et sa fiabilité : :heading (titre de section du
+  # livre), :phrase (tournure du texte), :words (mots corrigés, non confirmés)
+  # ou :chapter (titre illisible, nom du chapitre).
+  defp named_from_map(title, lines, ch, maps, ctx) do
     {first_page, last_page} = page_span(Enum.slice(lines, ch.from..ch.to//1))
 
     window =
@@ -530,27 +541,115 @@ defmodule AtelierMj.Campaigns.Analyzer do
       |> Enum.filter(fn {_, toks} -> wanted != [] and Enum.all?(wanted, &(&1 in toks)) end)
       |> Enum.min_by(fn {h, toks} -> {length(toks -- wanted), h.index} end, fn -> nil end)
 
-    text =
+    {text, kind} =
       case best do
         {h, _} ->
-          h.text
+          {h.text, :heading}
 
         nil ->
-          named_phrase(words, window, Map.get(ctx, :caps, %{})) ||
-            if(garbled? or wanted == [], do: ch.name, else: Enum.join(words, " "))
+          case named_phrase(words, window, Map.get(ctx, :caps, %{})) do
+            nil when garbled? or wanted == [] -> {ch.name, :chapter}
+            nil -> {Enum.join(words, " "), :words}
+            phrase -> {phrase, :phrase}
+          end
       end
 
+    {display_name(text, Map.get(ctx, :caps, %{})), kind}
+  end
+
+  # Nom affiché : minuscules, noms propres du livre en majuscule, sans mot
+  # doublé (« La la prison ») ni élision fautive (« L'bibliothèque »).
+  defp display_name(text, caps) do
     text
     |> String.replace("’", "'")
     |> String.replace(~r/\s+/u, " ")
     |> String.replace(~r/\s*'\s*/u, "'")
     |> String.trim()
-    |> String.downcase()
+    # Titre en capitales : en minuscules ; un titre déjà écrit reste tel quel.
+    |> then(&if(String.upcase(&1) == &1, do: String.downcase(&1), else: &1))
+    |> String.replace(~r/\b(\p{L}+) \1\b/iu, "\\1")
+    |> String.replace(~r/^l'(?=[^aeiouyhâàéèêëîïôöûüœ\W])/iu, "la ")
     |> then(fn t ->
       {first, rest} = String.split_at(t, 1)
       String.upcase(first) <> rest
     end)
-    |> proper_nouns(Map.get(ctx, :caps, %{}))
+    |> proper_nouns(caps)
+  end
+
+  # Nom d'un donjon : celui du plan s'il est confirmé par le livre ; sinon le
+  # grand titre centré du lieu qui précède son premier lieu numéroté (« ÎLE DE
+  # FEU », « LE COLOSSE DE PYTHOR ») ; sinon les mots du plan, puis le nom du
+  # chapitre ou de la zone.
+  defp pick_name(from_map, fallback, lines, first_loc, ctx) do
+    caps = Map.get(ctx, :caps, %{})
+
+    case from_map do
+      {name, kind} when kind in [:heading, :phrase] ->
+        name
+
+      _ ->
+        case site_title(lines, Map.get(ctx, :levels, %{}), first_loc) do
+          nil ->
+            case from_map do
+              {name, :words} -> name
+              _ -> display_name(fallback, caps)
+            end
+
+          site ->
+            display_name(site, caps)
+        end
+    end
+  end
+
+  @site_generic ~r/^(POINTS? D.INT|RENCONTRES?|RUMEURS?|ÉV[ÉE]NEMENTS?|HISTOIRE|FACTIONS?|EXPLOR|ENTRER|DIRIGER|PASSAGE SECRET|ÉCLAIRAGE|CRÉATURES|CHAPITRE|RÉSUMÉ|TRÉSORS?|LIEUX|DESCRIPTION|VOYAGE)/iu
+  @site_pages 4
+
+  # Grand titre centré (entre les colonnes) le plus proche avant le premier
+  # lieu, sur les pages qui précèdent : le nom du lieu dans ces livres.
+  defp site_title(lines, levels, first_loc) do
+    {head, _} = Enum.at(lines, first_loc)
+
+    page_lines =
+      lines
+      |> Enum.filter(fn {l, _} -> l.page >= head.page - @site_pages and l.page <= head.page end)
+
+    by_page = Enum.group_by(page_lines, fn {l, _} -> l.page end, &elem(&1, 0))
+
+    page_lines
+    |> Enum.filter(fn {_, i} -> i < first_loc end)
+    |> Enum.reverse()
+    |> Enum.find_value(fn {l, i} ->
+      t = String.trim(l.text)
+
+      if levels[i] in [1, 2] and site_text?(t) and centered?(l, by_page[l.page]), do: t
+    end)
+  end
+
+  defp site_text?(t) do
+    letters = String.replace(t, ~r/[^\p{L}]/u, "")
+
+    String.length(letters) >= 5 and String.length(t) <= 50 and String.upcase(t) == t and
+      not (t =~ ~r/[\d{}\\|$=<>«»]/u) and not (t =~ @site_generic)
+  end
+
+  # Titre centré : à droite du début de la colonne de gauche, et avant celui de
+  # la colonne de droite.
+  defp centered?(l, page) do
+    body = Enum.filter(page, &(String.length(&1.text) > 35))
+
+    case body do
+      [] ->
+        false
+
+      _ ->
+        left = body |> Enum.map(& &1.x) |> Enum.min()
+        rights = for b <- body, b.x > left + 300, do: b.x
+
+        right =
+          if length(rights) >= 3, do: rights |> Enum.sort() |> Enum.at(div(length(rights), 2))
+
+        l.x > left + 80 and (right == nil or l.x < right - 40)
+    end
   end
 
   # Titre mal lu mais qui garde un nom propre (« … D'ESTORIA ») : la tournure
@@ -747,10 +846,15 @@ defmodule AtelierMj.Campaigns.Analyzer do
         sections = sections(ch_lines, levels, locations)
         {sections, _} = assign_maps(sections, maps)
 
+        first_loc = locations |> Enum.min_by(& &1.index) |> Map.get(:index)
+        name = pick_name(nil, chapter_name(ch.name), lines, first_loc, by_name)
+
         level_list =
-          Enum.map(sections, fn s ->
+          sections
+          |> Enum.with_index(1)
+          |> Enum.map(fn {s, n} ->
             %{
-              "name" => s.name,
+              "name" => level_title(s.name, name, n, length(sections), by_name),
               "map" => s.map,
               "locations" => Enum.map(s.locations, &"#{&1.code}. #{&1.name}"),
               "creatures" => creatures(lines, s, statblocks, by_name),
@@ -760,7 +864,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
           end)
 
         %{
-          "name" => chapter_name(ch.name),
+          "name" => name,
           "pages" => [first_page, last_page],
           "levels" => place_characters(level_list, lines, statblocks, by_name),
           "items" =>
@@ -771,6 +875,29 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
       true ->
         nil
+    end
+  end
+
+  # Nom d'un niveau : son titre de section s'il en a l'air ; sinon (légende de
+  # plan, phrase mal lue par l'OCR) « <donjon> — niveau n », ou le nom du
+  # donjon s'il n'a qu'un niveau.
+  defp level_title(title, dungeon, n, count, ctx) do
+    t = String.trim(title)
+    letters = String.replace(t, ~r/[^\p{L}]/u, "")
+
+    cond do
+      count == 1 and t =~ ~r/^niveau \d+$/iu ->
+        dungeon
+
+      t =~ ~r/^\p{Lu}/u and String.length(t) <= 50 and String.length(letters) >= 5 and
+          not (t =~ ~r/[{}\\|$=<>«»]|\.\s/u) ->
+        display_name(t, Map.get(ctx, :caps, %{}))
+
+      count == 1 ->
+        dungeon
+
+      true ->
+        "#{dungeon} — niveau #{n}"
     end
   end
 
@@ -1370,6 +1497,8 @@ defmodule AtelierMj.Campaigns.Analyzer do
       ~r/(?<=[\p{L}\d,;’'»)]\s)(\p{L}[\p{L}’'-]*)/u
       |> Regex.scan(l.text, capture: :all_but_first)
       |> Enum.reduce(acc, fn [w], acc ->
+        # « l'Ultros », « d'Estoria » : le mot après l'élision.
+        w = String.replace(w, ~r/^[ldjmnstcqu]{1,2}['’](?=\p{L})/iu, "")
         cap? = w =~ ~r/^\p{Lu}/u
 
         Map.update(acc, normalize_name(w), {b2i(cap?), b2i(!cap?)}, fn {c, m} ->

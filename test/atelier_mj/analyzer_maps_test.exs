@@ -117,4 +117,29 @@ defmodule AtelierMj.AnalyzerMapsTest do
     assert [%{"name" => name}] = Analyzer.analyze(lines(@mytros), images)["dungeons"]
     refute name =~ ~r/qxzw|^le de/i
   end
+
+  test "nom du lieu : son grand titre centré, pas la rubrique « Points d'intérêt »" do
+    long = "Une phrase assez longue pour faire une ligne de texte courant."
+
+    book = [
+      {1, 25, 100, "LE GRAND LIVRE"},
+      {1, 10, 100, long},
+      {1, 10, 800, long},
+      {1, 10, 100, long},
+      {1, 10, 800, long},
+      {1, 25, 450, "ÎLE DE FEU"},
+      {1, 10, 100, long},
+      {1, 10, 800, long},
+      {1, 10, 800, long},
+      {2, 25, 100, "POINTS D'INTÉRÊT"},
+      {2, 13, 100, "V1. Entrée"},
+      {2, 10, 100, "Une porte."},
+      {2, 13, 100, "V2. Écuries"},
+      {2, 10, 100, "Des écuries."},
+      {2, 13, 100, "V3. Prison"},
+      {2, 10, 100, "Une prison."}
+    ]
+
+    assert [%{"name" => "Île de feu"}] = Analyzer.analyze(lines(book), [])["dungeons"]
+  end
 end
