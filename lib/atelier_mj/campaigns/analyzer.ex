@@ -344,11 +344,21 @@ defmodule AtelierMj.Campaigns.Analyzer do
   defp build_dungeons(ch, lines, levels, statblocks, items, images, by_name) do
     ch_lines = Enum.slice(lines, ch.from..ch.to//1)
 
+    roman = roman_locations(ch_lines)
+    legend = legend_block(ch_lines)
+    taken = MapSet.union(MapSet.new(roman, & &1.index), MapSet.new(legend, & &1.index))
+
     locations =
-      for {l, i} <- ch_lines, loc = location(l, levels[i]), loc != nil do
+      for {l, i} <- ch_lines,
+          i not in taken,
+          loc = location(l, levels[i]),
+          loc != nil do
         {code, name} = loc
         %{index: i, page: l.page, code: code, name: clean_location_name(name)}
       end
+      |> Kernel.++(roman)
+      |> Kernel.++(legend)
+      |> Enum.sort_by(& &1.index)
       |> drop_legend_entries(lines)
 
     zones =
@@ -400,6 +410,77 @@ defmodule AtelierMj.Campaigns.Analyzer do
         build_dungeon(ch, ch_lines, locations, lines, levels, statblocks, items, images, by_name)
       )
     end
+  end
+
+  # Lieux numérotés en chiffres romains (« XVII. CONSTELLATION DU RÊVEUR ») :
+  # retenus seulement quand le chapitre en a au moins trois bien lus, pour ne
+  # pas confondre « V1. » (zone V) avec un numéro romain. L'OCR lit souvent
+  # les I comme des 1 (« VI11. » pour VIII).
+  @roman_heading ~r/^([IVX][IVX1l]{0,5})\.\s+(\p{Lu}[^\p{Ll}]{2,80})$/u
+
+  defp roman_locations(ch_lines) do
+    found =
+      for {l, i} <- ch_lines, [_, token, name] <- [Regex.run(@roman_heading, l.text)] do
+        %{
+          index: i,
+          page: l.page,
+          code: String.replace(token, ~r/[1l]/, "I"),
+          name: clean_location_name(name),
+          clean: token =~ ~r/^[IVX]+$/
+        }
+      end
+      |> Enum.filter(&roman?(&1.code))
+
+    if Enum.count(found, & &1.clean) >= 3, do: Enum.map(found, &Map.delete(&1, :clean)), else: []
+  end
+
+  defp roman?(code), do: code =~ ~r/^X{0,3}(IX|IV|V?I{0,3})$/ and code != ""
+
+  # Valeur d'un numéro romain (ordre des lieux).
+  def roman_value(code) do
+    values = %{"I" => 1, "V" => 5, "X" => 10}
+
+    code
+    |> String.graphemes()
+    |> Enum.map(&values[&1])
+    |> Enum.chunk_every(2, 1, [0])
+    |> Enum.reduce(0, fn [a, b], acc -> if a < b, do: acc - a, else: acc + a end)
+  end
+
+  # Légende d'un plan sur deux colonnes lue ligne à ligne : « 3. Le Cœur d'Or
+  # 12. Aire du Roc » donne deux lieux. Il faut au moins trois de ces lignes à
+  # la suite (une liste numérotée du texte n'en a pas) ; une ligne d'une seule
+  # entrée juste après (« 9. Thémis ») en fait partie.
+  @legend_pair ~r/^(\d{1,2})\.\s+(\p{Lu}.{1,40}?)\s+(\d{1,2})\.\s+(\p{Lu}.{1,40})$/u
+  @legend_single ~r/^(\d{1,2})\.\s+(\p{Lu}[^.]{1,40})$/u
+
+  defp legend_block(ch_lines) do
+    ch_lines
+    |> Enum.chunk_while(
+      [],
+      fn {l, i}, acc ->
+        if l.text =~ @legend_pair,
+          do: {:cont, [{l, i} | acc]},
+          else: {:cont, Enum.reverse(acc), []}
+      end,
+      &{:cont, Enum.reverse(&1), []}
+    )
+    |> Enum.filter(&(length(&1) >= 3))
+    |> Enum.flat_map(fn run ->
+      {last, li} = List.last(run)
+
+      tail =
+        case Enum.find(ch_lines, fn {_, i} -> i == li + 1 end) do
+          {l, i} -> if l.page == last.page and l.text =~ @legend_single, do: [{l, i}], else: []
+          nil -> []
+        end
+
+      for {l, i} <- run ++ tail,
+          [_ | parts] <- [Regex.run(@legend_pair, l.text) || Regex.run(@legend_single, l.text)],
+          [code, name] <- Enum.chunk_every(parts, 2) do
+        %{index: i, page: l.page, code: code, name: clean_location_name(name)}
+      end
+    end)
   end
 
   # Début d'un donjon dans un long chapitre (signets du PDF) : le dernier grand
@@ -1077,9 +1158,13 @@ defmodule AtelierMj.Campaigns.Analyzer do
   defp sequence?(locations) do
     nums =
       locations
-      |> Enum.map(&Regex.run(~r/\d+$/, &1.code))
+      |> Enum.map(fn loc ->
+        case Regex.run(~r/\d+$/, loc.code) do
+          [n] -> String.to_integer(n)
+          nil -> if roman?(loc.code), do: roman_value(loc.code)
+        end
+      end)
       |> Enum.reject(&is_nil/1)
-      |> Enum.map(fn [n] -> String.to_integer(n) end)
       |> MapSet.new()
 
     length(locations) >= 3 and Enum.any?(nums, &MapSet.member?(nums, &1 + 1))
@@ -1187,8 +1272,45 @@ defmodule AtelierMj.Campaigns.Analyzer do
         # Les lieux placés avant la première section rejoignent celle-ci.
         [first | rest] = groups
         early = Enum.filter(locations, &(&1.index < first.from))
-        [%{first | locations: early ++ first.locations} | rest]
+        merge_roman_series([%{first | locations: early ++ first.locations} | rest])
     end
+  end
+
+  # Une série en chiffres romains (« 0. CONSTELLATION DE L'OURS », « I. »…
+  # « XVII. ») coupée par des intertitres reste un seul niveau.
+  defp merge_roman_series(sections) do
+    series? = fn s -> Enum.all?(s.locations, &(&1.code == "0" or roman?(&1.code))) end
+
+    sections
+    |> Enum.chunk_while(
+      [],
+      fn s, acc ->
+        case acc do
+          [prev | _] ->
+            if series?.(s) and series?.(prev),
+              do: {:cont, [s | acc]},
+              else: {:cont, Enum.reverse(acc), [s]}
+
+          [] ->
+            {:cont, [s]}
+        end
+      end,
+      &{:cont, Enum.reverse(&1), []}
+    )
+    |> Enum.map(fn
+      [s] ->
+        s
+
+      [first | _] = run ->
+        last = List.last(run)
+
+        %{
+          first
+          | to: last.to,
+            pages: {elem(first.pages, 0), elem(last.pages, 1)},
+            locations: Enum.flat_map(run, & &1.locations)
+        }
+    end)
   end
 
   # Chaque niveau reçoit le premier plan non utilisé situé au plus tard sur sa dernière page.
@@ -1200,8 +1322,14 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
       by_zone = Enum.find(available, &(&1["zone"] && MapSet.member?(prefixes, &1["zone"])))
 
+      # Le plan le plus proche du premier lieu, au plus tard la page qui suit la
+      # section (le plan des îles de Thyléa suit sa légende).
+      first_loc = s.locations |> Enum.map(& &1.page) |> Enum.min(fn -> to_page end)
+
       by_page =
-        Enum.find(available, &(&1["page"] <= to_page and (&1["zone"] == nil or by_zone == nil)))
+        available
+        |> Enum.filter(&(&1["page"] <= to_page + 1 and (&1["zone"] == nil or by_zone == nil)))
+        |> Enum.min_by(&abs(&1["page"] - first_loc), fn -> nil end)
 
       case by_zone || by_page do
         nil -> {s, available}

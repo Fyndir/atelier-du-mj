@@ -828,13 +828,57 @@
   // ---------------------------------------------------------------------------
 
   const DungeonBoard = {
+    // Point du plan (fractions) sous (cx, cy), ou au centre de la vue, et sa
+    // place dans la vue : il reste au même endroit après un zoom.
+    focusAt(cx, cy) {
+      const v = this.view.getBoundingClientRect();
+      const b = this.el.getBoundingClientRect();
+      const px = cx === undefined ? v.left + v.width / 2 : cx;
+      const py = cy === undefined ? v.top + v.height / 2 : cy;
+      return { fx: (px - b.left) / b.width, fy: (py - b.top) / b.height, vx: px - v.left, vy: py - v.top };
+    },
+    beforeUpdate() {
+      this.width = this.el.offsetWidth;
+      if (!this.anchor) this.anchor = this.focusAt();
+    },
+    updated() {
+      const a = this.anchor;
+      this.anchor = null;
+      if (!a || this.el.offsetWidth === this.width) return;
+      this.view.scrollLeft = a.fx * this.el.offsetWidth - a.vx;
+      this.view.scrollTop = a.fy * this.el.offsetHeight - a.vy;
+    },
     mounted() {
       this.drag = null;
+      this.view = this.el.parentElement;
       const frac = (e) => {
         const r = this.el.querySelector("img").getBoundingClientRect();
         const clamp = (v) => Math.min(1, Math.max(0, v));
         return { x: clamp((e.clientX - r.left) / r.width), y: clamp((e.clientY - r.top) / r.height) };
       };
+      // Zoom : Ctrl + molette, centré sur la souris.
+      this.view.addEventListener("wheel", (e) => {
+        if (!e.ctrlKey) return;
+        e.preventDefault();
+        this.anchor = this.focusAt(e.clientX, e.clientY);
+        this.pushEvent("zoom", { by: e.deltaY < 0 ? "in" : "out" });
+      }, { passive: false });
+      // Plan zoomé : glisser le fond pour se déplacer.
+      this.pan = null;
+      this.view.addEventListener("pointerdown", (e) => {
+        if (e.target.closest("[data-piece], button") || this.el.dataset.placing === "true") return;
+        if (this.view.scrollWidth <= this.view.clientWidth && this.view.scrollHeight <= this.view.clientHeight) return;
+        this.pan = { x: e.clientX, y: e.clientY, l: this.view.scrollLeft, t: this.view.scrollTop };
+        this.view.classList.add("panning");
+      });
+      this.view.addEventListener("pointermove", (e) => {
+        if (!this.pan) return;
+        this.view.scrollLeft = this.pan.l - (e.clientX - this.pan.x);
+        this.view.scrollTop = this.pan.t - (e.clientY - this.pan.y);
+      });
+      const endPan = () => { this.pan = null; this.view.classList.remove("panning"); };
+      this.view.addEventListener("pointerup", endPan);
+      this.view.addEventListener("pointerleave", endPan);
       this.el.addEventListener("pointerdown", (e) => {
         const piece = e.target.closest("[data-piece]");
         if (!piece || e.target.closest("button")) return;

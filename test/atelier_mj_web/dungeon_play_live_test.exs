@@ -45,7 +45,15 @@ defmodule AtelierMjWeb.DungeonPlayLiveTest do
     pieces = Dungeons.list_pieces(level)
     assert length(pieces) == 12
     assert Enum.any?(pieces, &(&1.label == "Harpie 12"))
-    assert Enum.all?(pieces, &(abs(&1.x - 0.4) < 0.1 and abs(&1.y - 0.6) < 0.1))
+    # Serrées case par case autour du point (case : 50 px sur un plan de 400 × 300),
+    # sans se recouvrir.
+    cell = 50 / 400
+    assert Enum.any?(pieces, &(&1.x == 0.4 and &1.y == 0.6))
+    assert Enum.all?(pieces, &(abs(&1.x - 0.4) <= 2 * cell + 1.0e-6))
+
+    for a <- pieces, b <- pieces, a.id < b.id do
+      assert max(abs(a.x - b.x), abs(a.y - b.y) * 300 / 400) >= cell * 0.9
+    end
 
     # Déplacer puis retirer un jeton.
     [p | _] = pieces
@@ -105,6 +113,18 @@ defmodule AtelierMjWeb.DungeonPlayLiveTest do
     assert AtelierMj.Tokens.size_from_meta("Dragon de taille Gigantesque") == 4.0
     assert AtelierMj.Tokens.size_from_meta("Humanoïde de taille Moyenne") == 1.0
     assert AtelierMj.Tokens.size_from_meta("Élémentaire de taille G, Neutre") == 2.0
+  end
+
+  test "zoom du plan", %{conn: conn, dungeon: d} do
+    {:ok, view, _} = live(conn, ~p"/dungeons/#{d.id}/play")
+    assert render(view) =~ "width: 100%"
+    view |> element("#zoom-in") |> render_click()
+    assert render(view) =~ "width: 150%"
+    view |> element("#zoom-in") |> render_click()
+    view |> element("#zoom-out") |> render_click()
+    assert render(view) =~ "width: 150%"
+    view |> element("#zoom-reset") |> render_click()
+    assert render(view) =~ "width: 100%"
   end
 
   test "lien depuis la préparation du donjon", %{conn: conn, dungeon: d} do

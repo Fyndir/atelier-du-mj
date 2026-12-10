@@ -14,6 +14,9 @@ defmodule AtelierMjWeb.DungeonLive.Play do
   # Case par défaut (fraction de la largeur du plan) quand rien ne la donne.
   @default_cell 0.025
 
+  # Paliers du zoom du plan.
+  @zooms [1.0, 1.5, 2.0, 3.0, 4.0]
+
   @impl true
   def mount(%{"id" => id}, _session, socket) do
     case Dungeons.get_dungeon(socket.assigns.current_user, id) do
@@ -28,7 +31,8 @@ defmodule AtelierMjWeb.DungeonLive.Play do
            page_title: "#{dungeon.name} — partie",
            dungeon: dungeon,
            selected: nil,
-           placing: nil
+           placing: nil,
+           zoom: 1.0
          )
          |> load_level(dungeon.levels |> List.first() |> then(&(&1 && &1.id)))}
     end
@@ -212,6 +216,19 @@ defmodule AtelierMjWeb.DungeonLive.Play do
 
   def handle_event("grid_detected", _params, socket), do: {:noreply, socket}
 
+  def handle_event("zoom", %{"by" => by}, socket) do
+    z = socket.assigns.zoom
+
+    zoom =
+      case by do
+        "in" -> Enum.find(@zooms, List.last(@zooms), &(&1 > z))
+        "out" -> @zooms |> Enum.filter(&(&1 < z)) |> List.last() || 1.0
+        _ -> 1.0
+      end
+
+    {:noreply, assign(socket, zoom: zoom)}
+  end
+
   def handle_event("scale", %{"by" => by}, socket) do
     factor = if by == "up", do: 1.12, else: 1 / 1.12
 
@@ -296,58 +313,93 @@ defmodule AtelierMjWeb.DungeonLive.Play do
         <p :if={@level.map == nil} class="empty">
           Pas de plan pour cet étage : ajoutez-en un depuis la préparation du donjon.
         </p>
-        <div
-          :if={@level.map}
-          id="play-board"
-          class={["play-board", @placing && "placing"]}
-          phx-hook="DungeonBoard"
-          data-placing={@placing && "true"}
-          data-detect-grid={@cell == nil && !@level.map.gridless && "true"}
-        >
-          <img src={ImageURL.map_src(@level.map)} alt={@level.map.name} draggable="false" />
-          <button
-            :for={e <- @events}
-            :if={e.x}
-            type="button"
-            class={["play-marker", @selected && @selected.id == e.id && "active"]}
-            style={"left: #{e.x * 100}%; top: #{e.y * 100}%"}
-            phx-click="open_event"
-            phx-value-id={e.id}
-            id={"marker-#{e.id}"}
-            title={e.title}
-          >
-            {Links.code(e) || e.number}
-          </button>
+        <div :if={@level.map} class="play-viewport" id="play-viewport">
           <div
-            :for={p <- @pieces}
-            class="play-piece"
-            data-piece={p.id}
-            id={"piece-#{p.id}"}
-            style={"left: #{p.x * 100}%; top: #{p.y * 100}%; #{piece_size(p, @cell, @level.map)}"}
-            title={p.label}
+            id="play-board"
+            style={"width: #{round(@zoom * 100)}%"}
+            class={["play-board", @placing && "placing"]}
+            phx-hook="DungeonBoard"
+            data-placing={@placing && "true"}
+            data-detect-grid={@cell == nil && !@level.map.gridless && "true"}
           >
-            <img
-              :if={ImageURL.card_image_src(p.card)}
-              src={ImageURL.card_image_src(p.card)}
-              alt=""
-              draggable="false"
-            />
-            <span :if={!ImageURL.card_image_src(p.card)} class="play-piece-initials">
-              {initials(p.card.name)}
-            </span>
-            <span class="play-piece-num">{piece_number(p.label)}</span>
+            <img src={ImageURL.map_src(@level.map)} alt={@level.map.name} draggable="false" />
             <button
+              :for={e <- @events}
+              :if={e.x}
               type="button"
-              class="play-piece-remove"
-              phx-click="remove_piece"
-              phx-value-id={p.id}
-              aria-label={"Retirer #{p.label}"}
+              class={["play-marker", @selected && @selected.id == e.id && "active"]}
+              style={"left: #{e.x * 100}%; top: #{e.y * 100}%"}
+              phx-click="open_event"
+              phx-value-id={e.id}
+              id={"marker-#{e.id}"}
+              title={e.title}
             >
-              ×
+              {Links.code(e) || e.number}
             </button>
+            <div
+              :for={p <- @pieces}
+              class="play-piece"
+              data-piece={p.id}
+              id={"piece-#{p.id}"}
+              style={"left: #{p.x * 100}%; top: #{p.y * 100}%; #{piece_size(p, @cell, @level.map)}"}
+              title={p.label}
+            >
+              <img
+                :if={ImageURL.card_image_src(p.card)}
+                src={ImageURL.card_image_src(p.card)}
+                alt=""
+                draggable="false"
+              />
+              <span :if={!ImageURL.card_image_src(p.card)} class="play-piece-initials">
+                {initials(p.card.name)}
+              </span>
+              <span class="play-piece-num">{piece_number(p.label)}</span>
+              <button
+                type="button"
+                class="play-piece-remove"
+                phx-click="remove_piece"
+                phx-value-id={p.id}
+                aria-label={"Retirer #{p.label}"}
+              >
+                ×
+              </button>
+            </div>
           </div>
         </div>
         <div :if={@level.map} class="play-board-bar">
+          <span class="play-scale" id="play-zoom">
+            Zoom
+            <button
+              type="button"
+              class="btn btn-small"
+              phx-click="zoom"
+              phx-value-by="out"
+              id="zoom-out"
+              aria-label="Dézoomer"
+            >
+              −
+            </button>
+            <button
+              type="button"
+              class="btn btn-small"
+              phx-click="zoom"
+              phx-value-by="reset"
+              id="zoom-reset"
+              title="Plan entier"
+            >
+              {round(@zoom * 100)} %
+            </button>
+            <button
+              type="button"
+              class="btn btn-small"
+              phx-click="zoom"
+              phx-value-by="in"
+              id="zoom-in"
+              aria-label="Zoomer"
+            >
+              +
+            </button>
+          </span>
           <span class="play-scale" id="play-scale">
             Échelle des jetons
             <button
@@ -373,6 +425,7 @@ defmodule AtelierMjWeb.DungeonLive.Play do
           </span>
           <span :if={@pieces != []}>{length(@pieces)} jeton(s) sur le plan</span>
           <button
+            :if={@pieces != []}
             type="button"
             class="btn btn-small"
             phx-click="clear_pieces"
