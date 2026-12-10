@@ -96,6 +96,26 @@ defmodule AtelierMj.AnalyzerStatblocksTest do
     assert sections["Actions"] =~ "Visage terrifiant"
   end
 
+  test "portrait d'une fiche : celui de sa page légendée, pas celui de la page d'avant" do
+    # Page 1 : une illustration sans fiche. Page 2 : Estor et son portrait.
+    # Page 3 : la fiche d'Hector et son portrait, légendé (mal lu) par l'OCR.
+    estor = Enum.map(page_lines(), &%{&1 | page: 2})
+
+    hector =
+      Enum.map(page_lines(), fn l ->
+        %{l | page: 3, text: String.replace(l.text, ~r/ESTOR ARKELANDER|Estor/, "HECTOR LE SAGE")}
+      end) ++ [%Line{page: 3, x: 900, y: 1500, h: 10.0, text: "Hecfor le [age"}]
+
+    images =
+      for p <- 1..3, do: %{key: "img-00#{p}-001", page: p, width: 400, height: 500}
+
+    a = Analyzer.analyze(estor ++ hector, images)
+    portraits = Map.new(a["statblocks"], &{&1["name"], &1["image"]})
+
+    assert portraits["Estor arkelander"] == "img-002-001"
+    assert portraits["Hector le sage"] == "img-003-001"
+  end
+
   test "illustration d'un objet reconnue à sa légende, même mal lue" do
     texts = [
       {25, "TRÉSORS"},

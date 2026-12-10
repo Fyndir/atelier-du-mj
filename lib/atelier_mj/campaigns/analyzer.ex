@@ -87,7 +87,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
     statblocks =
       statblocks
-      |> attach_art(images)
+      |> attach_art(images, lines)
       |> mark_characters(caps)
       |> classify_by_appendix(lines, levels)
 
@@ -1507,14 +1507,38 @@ defmodule AtelierMj.Campaigns.Analyzer do
     |> String.replace(~r/(\p{L})-\n(\p{Ll})/u, "\\1\\2")
   end
 
-  defp attach_art(statblocks, images) do
+  # Portrait d'une fiche : d'abord une illustration de sa page (ou d'une voisine)
+  # dont la page porte sa légende ou son titre (« Versi [Oradk » pour Versi
+  # l'oracle) ; à défaut, une illustration de sa page, puis de la précédente,
+  # sauf si celle-ci est légendée au nom d'une autre fiche.
+  defp attach_art(statblocks, images, lines) do
+    arts = Enum.filter(images, &(&1["role"] == "art"))
+    names = Enum.map(statblocks, & &1["name"])
+
+    captioned_on? = fn page, name ->
+      Enum.any?(lines, fn {l, _} -> l.page == page and caption_of?(l.text, name) end)
+    end
+
     {result, _} =
       Enum.map_reduce(statblocks, MapSet.new(), fn sb, used ->
-        candidate =
-          Enum.find(images, fn img ->
-            img["role"] == "art" and img["key"] not in used and
-              img["page"] in [sb["page"], sb["page"] - 1]
+        page = sb["page"]
+        free = Enum.filter(arts, &(&1["key"] not in used))
+        others = names -- [sb["name"]]
+        foreign? = fn img -> Enum.any?(others, &captioned_on?.(img["page"], &1)) end
+
+        captioned =
+          free
+          |> Enum.filter(&(&1["page"] in (page - 1)..(page + 1)))
+          |> Enum.sort_by(&abs(&1["page"] - page))
+          |> Enum.find(fn img ->
+            captioned_on?.(img["page"], sb["name"]) and
+              (img["page"] == page or not foreign?.(img))
           end)
+
+        candidate =
+          captioned ||
+            Enum.find(free, &(&1["page"] == page)) ||
+            Enum.find(free, &(&1["page"] == page - 1 and not foreign?.(&1)))
 
         case candidate do
           nil -> {sb, used}
