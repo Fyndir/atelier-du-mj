@@ -243,12 +243,14 @@ defmodule AtelierMjWeb.PrintHTML do
         style={"height: #{css_in(@placement.height)};"}
       >
         <img src={token_src(@placement.token, :front)} alt={@placement.token.name} />
+        <span :if={@placement.number} class="token-num">{@placement.number}</span>
       </div>
       <div
         class={["token-half", "token-half-back", "token-#{@placement.token.shape}"]}
         style={"height: #{css_in(@placement.height)};"}
       >
         <img src={token_src(@placement.token, :back)} alt="" />
+        <span :if={@placement.number} class="token-num">{@placement.number}</span>
       </div>
     </div>
     """
@@ -260,9 +262,11 @@ defmodule AtelierMjWeb.PrintHTML do
       class={["token", "token-#{@placement.token.shape}"]}
       data-token={@placement.token.name}
       data-side={@placement.side}
+      data-number={@placement.number}
       style={"left: #{css_in(@margin + @placement.x)}; top: #{css_in(@margin + @placement.y)}; width: #{css_in(@placement.width)}; height: #{css_in(@placement.height)};"}
     >
       <img src={token_src(@placement.token, @placement.side)} alt={@placement.token.name} />
+      <span :if={@placement.number} class="token-num">{@placement.number}</span>
     </div>
     """
   end

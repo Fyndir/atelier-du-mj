@@ -26,9 +26,20 @@ defmodule AtelierMj.Printing.SheetLayout do
     @moduledoc """
     Jeton placé. `x`/`y` sont relatifs à la zone imprimable. `side` vaut `:front`
     ou `:back` ; `kind` vaut `:single` ou `:fold` (bloc de hauteur double) ;
-    `double` indique un jeton recto verso.
+    `double` indique un jeton recto verso ; `number` numérote les exemplaires d'un
+    même jeton (1, 2, 3…), `nil` s'il n'y en a qu'un.
     """
-    defstruct [:token, :x, :y, :width, :height, side: :front, kind: :single, double: false]
+    defstruct [
+      :token,
+      :x,
+      :y,
+      :width,
+      :height,
+      :number,
+      side: :front,
+      kind: :single,
+      double: false
+    ]
   end
 
   @eps 1.0e-9
@@ -43,10 +54,12 @@ defmodule AtelierMj.Printing.SheetLayout do
     {area_w, area_h} = Paper.printable_area(paper, orientation, margin_in)
 
     units =
-      Enum.flat_map(entries, fn entry ->
+      entries
+      |> Enum.flat_map(fn entry ->
         {token, qty, double?} = normalize(entry)
         List.duplicate(unit(token, double?, mode), max(qty, 0))
       end)
+      |> number_copies()
 
     {fits, too_large} =
       Enum.split_with(units, fn u -> u.w <= area_w + @eps and u.h <= area_h + @eps end)
@@ -78,6 +91,21 @@ defmodule AtelierMj.Printing.SheetLayout do
 
   defp normalize({token, qty}), do: {token, qty, false}
   defp normalize({token, qty, double?}), do: {token, qty, double? == true}
+
+  # Exemplaires d'un même jeton de la planche numérotés 1, 2, 3… pour
+  # les distinguer sur la table : « le soldat 3 est blessé ».
+  defp number_copies(units) do
+    totals = Enum.frequencies_by(units, & &1.token.id)
+
+    {numbered, _} =
+      Enum.map_reduce(units, %{}, fn u, seen ->
+        n = Map.get(seen, u.token.id, 0) + 1
+        number = if totals[u.token.id] > 1, do: n
+        {Map.put(u, :number, number), Map.put(seen, u.token.id, n)}
+      end)
+
+    numbered
+  end
 
   defp unit(token, true, "fold"),
     do: %{token: token, double: true, fold: true, w: token.width_in, h: 2 * token.height_in}
@@ -123,6 +151,7 @@ defmodule AtelierMj.Printing.SheetLayout do
           y: st.y,
           width: u.token.width_in,
           height: u.token.height_in,
+          number: u.number,
           kind: if(u.fold, do: :fold, else: :single)
         }
 

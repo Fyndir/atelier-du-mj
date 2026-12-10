@@ -87,3 +87,12 @@ html, body { margin: 0; padding: 0; }
 .empty-print { color: #fff; text-align: center; padding: 2rem; }
 .blank-page { background: #fff; }
 @media screen { .blank-page { opacity: .35; } .blank-page::after { content: "verso blanc"; display: block; text-align: center; padding-top: 45%; color: #999; font: 10pt system-ui, sans-serif; } }
+/* Numéro discret d'un exemplaire (soldat 1, 2, 3…), en bas au centre : reste
+   visible dans un jeton rond. */
+.token-num {
+  position: absolute; left: 50%; bottom: 6%; transform: translateX(-50%);
+  min-width: 1.4em; padding: 0 .25em; border-radius: 1em;
+  font: 700 6.5pt/1.35 system-ui, sans-serif; text-align: center;
+  color: #222; background: rgba(255, 255, 255, .72);
+}
+.token-half-back .token-num { bottom: auto; top: 6%; transform: translateX(-50%) rotate(180deg); }

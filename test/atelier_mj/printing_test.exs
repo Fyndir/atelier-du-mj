@@ -90,6 +90,25 @@ defmodule AtelierMj.PrintingTest do
     defp token(id, w, h \\ nil), do: %{id: id, name: "t#{id}", width_in: w, height_in: h || w}
     defp fronts(layout), do: Enum.map(layout.pages, & &1.front)
 
+    test "numérote les exemplaires d'un même jeton, pas un jeton unique" do
+      layout =
+        SheetLayout.layout(
+          [{token(1, 1.0), 3, true}, {token(2, 1.5), 1}],
+          "a4",
+          "portrait",
+          0.25,
+          0.1
+        )
+
+      [%{front: front, back: back}] = layout.pages
+      numbers = fn ps, id -> for p <- ps, p.token.id == id, do: p.number end
+
+      assert Enum.sort(numbers.(front, 1)) == [1, 2, 3]
+      assert numbers.(front, 2) == [nil]
+      # Le verso porte le même numéro que son recto.
+      assert Enum.sort(numbers.(back, 1)) == [1, 2, 3]
+    end
+
     test "range les jetons par lignes" do
       layout = SheetLayout.layout([{token(1, 1.0), 10}], "a4", "portrait", 0.25, 0.1)
       assert [page] = fronts(layout)
