@@ -480,6 +480,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
           "map" => map,
           "locations" => Enum.map(glocs, &"#{&1.code}. #{&1.name}"),
           "creatures" => creatures(lines, section, statblocks, by_name),
+          :section => section,
           "events" => location_events(lines, by_name[:levels], glocs, section.to)
         }
       end)
@@ -487,7 +488,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
     %{
       "name" => ch.name,
       "pages" => [first_page, last_page],
-      "levels" => level_list,
+      "levels" => place_characters(level_list, lines, statblocks, by_name),
       "items" => for(it <- items, it["index"] >= ch.from and it["index"] <= ch.to, do: it["id"]),
       "statblocks" =>
         for(sb <- statblocks, sb["index"] >= ch.from and sb["index"] <= ch.to, do: sb["id"])
@@ -708,6 +709,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
               "map" => s.map,
               "locations" => Enum.map(s.locations, &"#{&1.code}. #{&1.name}"),
               "creatures" => creatures(lines, s, statblocks, by_name),
+              :section => s,
               "events" => location_events(lines, levels, s.locations, s.to)
             }
           end)
@@ -715,7 +717,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
         %{
           "name" => chapter_name(ch.name),
           "pages" => [first_page, last_page],
-          "levels" => level_list,
+          "levels" => place_characters(level_list, lines, statblocks, by_name),
           "items" =>
             for(it <- items, it["index"] >= ch.from and it["index"] <= ch.to, do: it["id"]),
           "statblocks" =>
@@ -879,10 +881,13 @@ defmodule AtelierMj.Campaigns.Analyzer do
             resolve_mention(%{"name" => singular, "count" => n, "location" => location}, by_name)
           end
 
+        proper = proper_names(text)
+
         named =
-          for {n, entry} <- scan_known(text, Map.get(by_name, :known, %{})) do
+          for {n, entry, key} <- scan_known(text, Map.get(by_name, :known, %{})) do
             %{"name" => entry.name, "count" => n, "location" => location}
             |> Map.put("statblock", entry.statblock)
+            |> put_named(proper, key)
           end
 
         cited ++ named
@@ -914,6 +919,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
       |> Map.put("location", Enum.map_join(places, " ; ", & &1["location"]) |> blank_to_nil())
       |> Map.put("locations", places)
       |> Map.put("statblock", statblock)
+      |> put_if("named", Enum.find_value(all, & &1["named"]))
     end)
     |> Enum.sort_by(& &1["name"])
   end
@@ -939,6 +945,121 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
   defp blank_to_nil(""), do: nil
   defp blank_to_nil(s), do: s
+
+  defp put_if(map, _key, nil), do: map
+  defp put_if(map, key, value), do: Map.put(map, key, value)
+
+  # « une guenaude aquatique dénommée Héléka » : nom propre donné à une créature
+  # générique. → [{mots normalisés qui précèdent, "Héléka"}].
+  @proper_name ~r/((?:[\p{L}'’-]+\s+){1,5})(?:dénommée?s?|nommée?s?|appelée?s?|surnommée?s?)\s+(\p{Lu}[\p{L}'’-]+)/u
+
+  defp proper_names(text) do
+    for [_, before, name] <- Regex.scan(@proper_name, text),
+        do: {normalize_name(before), name}
+  end
+
+  defp put_named(mention, proper, key) do
+    key = Enum.join(key, " ")
+
+    case Enum.find(proper, fn {before, _} -> String.ends_with?(before, key) end) do
+      nil -> mention
+      {_, name} -> Map.put(mention, "named", name)
+    end
+  end
+
+  # --- Personnages : dans le lieu où ils se trouvent ------------------------------------
+  #
+  # Un personnage est cité un peu partout (« Protéus implore Braeca d'empêcher
+  # la sorcière de faire du mal à Versi », dès le lieu O3), mais il se trouve
+  # là où le texte parle le plus de lui : Versi et Héléka en O8, la chambre de
+  # l'Oracle. Il quitte le niveau où il a été repéré pour ce lieu (le dernier
+  # en cas d'égalité), sur tous les niveaux du donjon.
+  defp place_characters(level_list, lines, statblocks, by_name) do
+    level_list = Enum.map(level_list, &Map.put_new(&1, :section, nil))
+    sb_by_id = Map.new(statblocks, &{&1["id"], &1})
+
+    texts =
+      for {level, li} <- Enum.with_index(level_list),
+          level.section != nil,
+          {loc, text} <- location_texts(lines, level.section, Map.get(by_name, :levels, %{})),
+          loc != nil,
+          do: {li, loc, normalize_name(text)}
+
+    moves =
+      for {level, li} <- Enum.with_index(level_list),
+          c <- level["creatures"],
+          person = person_name(c, sb_by_id),
+          person != nil,
+          target = main_place(texts, person),
+          target != nil,
+          do: {li, c, target}
+
+    level_list
+    |> Enum.with_index()
+    |> Enum.map(fn {level, li} ->
+      kept =
+        Enum.flat_map(level["creatures"], fn c ->
+          case Enum.find(moves, fn {from, m, _} -> from == li and m == c end) do
+            nil ->
+              [c]
+
+            _ ->
+              if c["count"] > 1,
+                do: [c |> Map.put("count", c["count"] - 1) |> Map.delete("named")],
+                else: []
+          end
+        end)
+
+      arrived =
+        for {_, c, {^li, loc}} <- moves do
+          Map.merge(c, %{
+            "count" => 1,
+            "location" => loc,
+            "locations" => [%{"location" => loc, "count" => 1}]
+          })
+        end
+
+      level
+      |> Map.put("creatures", Enum.sort_by(kept ++ arrived, & &1["name"]))
+      |> Map.delete(:section)
+    end)
+  end
+
+  # Nom sous lequel le texte parle du personnage : « Versi » pour la fiche
+  # « Versi l'oracle », « Héléka » pour la guenaude ainsi nommée.
+  defp person_name(c, sb_by_id) do
+    sb = c["statblock"] && sb_by_id[c["statblock"]]
+
+    name =
+      cond do
+        c["named"] ->
+          normalize_name(c["named"])
+
+        sb && (sb["character"] != nil or sb["kind"] == "npc") ->
+          sb["name"] |> character_core() |> normalize_name()
+
+        true ->
+          nil
+      end
+
+    if name in [nil, ""], do: nil, else: name
+  end
+
+  defp main_place(texts, person) do
+    re = ~r/(?:^|\s)#{Regex.escape(person)}(?=\s|$)/
+
+    best =
+      texts
+      |> Enum.map(fn {li, loc, text} -> {length(Regex.scan(re, text)), li, loc} end)
+      |> Enum.filter(fn {n, _, _} -> n > 0 end)
+      |> Enum.reduce(nil, fn
+        {n, li, loc}, nil -> {n, {li, loc}}
+        {n, li, loc}, {top, _} when n >= top -> {n, {li, loc}}
+        _, acc -> acc
+      end)
+
+    best && elem(best, 1)
+  end
 
   # --- Créatures nommées sans renvoi --------------------------------------------------------
   #
@@ -1031,8 +1152,12 @@ defmodule AtelierMj.Campaigns.Analyzer do
       end
 
     case match do
-      {len, entry} -> scan_known(words, i + len + 1, known, longest, [{count, entry} | acc])
-      nil -> scan_known(words, i + 1, known, longest, acc)
+      {len, entry} ->
+        key = for k <- (i + 1)..(i + len), do: elem(words, k)
+        scan_known(words, i + len + 1, known, longest, [{count, entry, key} | acc])
+
+      nil ->
+        scan_known(words, i + 1, known, longest, acc)
     end
   end
 

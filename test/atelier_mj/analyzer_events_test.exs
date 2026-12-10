@@ -36,6 +36,7 @@ defmodule AtelierMj.AnalyzerEventsTest do
     {2, 10, "Trésor. Une perle qui vaut 100 po."},
     {2, 13, "A3. Grotte"},
     {2, 10, "Une grotte humide où Héléka fait souffrir Versi."},
+    {2, 10, "Une guenaude aquatique dénommée Héléka garde Versi."},
     {3, 25, "APPENDICE D : DRAMATIS PERSONAE"},
     {3, 18, "VERSI L'ORACLE"},
     {3, 10, "Fée de taille M, neutre bonne"},
@@ -96,6 +97,14 @@ defmodule AtelierMj.AnalyzerEventsTest do
     # Versi, citée dans l'introduction, a sa fiche dans le Dramatis personae.
     versi = Enum.find(a["statblocks"], &(&1["name"] =~ ~r/versi/i))
     assert versi["kind"] == "npc" and versi["book"]
-    assert Enum.any?(creatures, &(&1["statblock"] == versi["id"]))
+    # Citée dans l'introduction, elle est placée dans le lieu qui parle le plus
+    # d'elle : la grotte.
+    assert %{"location" => "A3. Grotte", "count" => 1} =
+             Enum.find(creatures, &(&1["statblock"] == versi["id"]))
+
+    # « une guenaude aquatique dénommée Héléka » : la guenaude porte son nom,
+    # et se trouve en A3 (citée aussi en A2, mais moins).
+    assert %{"named" => "Héléka", "location" => "A3. Grotte", "count" => 1} =
+             by_name["Guenaude marine"]
   end
 end
