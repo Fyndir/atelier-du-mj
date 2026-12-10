@@ -92,11 +92,18 @@ defmodule AtelierMj.Cards do
   end
 
   @doc """
-  Point de l'illustration gardé au centre quand elle remplit la carte
-  (fractions de l'image, de 0 à 1).
+  Cadrage de l'illustration au dos : point gardé au centre (x, y entre 0 et 1)
+  et zoom (1 à 4 ; sans zoom donné, celui déjà choisi est gardé).
   """
-  def set_image_focus(%Card{} = card, x, y) do
-    focus = %{"x" => Float.round(clamp01(x), 4), "y" => Float.round(clamp01(y), 4)}
+  def set_image_focus(%Card{} = card, x, y, zoom \\ nil) do
+    zoom = zoom || (card.image_focus || %{})["zoom"] || 1.0
+
+    focus = %{
+      "x" => Float.round(clamp01(x), 4),
+      "y" => Float.round(clamp01(y), 4),
+      "zoom" => Float.round((zoom * 1.0) |> max(1.0) |> min(4.0), 2)
+    }
+
     card |> Card.image_changeset(%{image_focus: focus}) |> Repo.update()
   end
 

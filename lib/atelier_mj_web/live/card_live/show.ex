@@ -93,8 +93,9 @@ defmodule AtelierMjWeb.CardLive.Show do
   def handle_event("toggle_framing", _params, socket),
     do: {:noreply, assign(socket, framing: !socket.assigns.framing)}
 
-  def handle_event("focus_image", %{"x" => x, "y" => y}, socket) do
-    {:ok, card} = Cards.set_image_focus(socket.assigns.card, x, y)
+  def handle_event("focus_image", %{"x" => x, "y" => y} = params, socket) do
+    zoom = if is_number(params["zoom"]), do: params["zoom"]
+    {:ok, card} = Cards.set_image_focus(socket.assigns.card, x, y, zoom)
     {:noreply, assign(socket, card: card)}
   end
 
@@ -329,9 +330,22 @@ defmodule AtelierMjWeb.CardLive.Show do
                   />
                   <span class="framer-dot" data-mark hidden></span>
                 </div>
+                <label class="framer-zoom">
+                  Zoom
+                  <input
+                    type="range"
+                    min="100"
+                    max="400"
+                    step="10"
+                    value={round(((@card.image_focus || %{})["zoom"] || 1.0) * 100)}
+                    data-zoom
+                    aria-label="Zoom de l'illustration au dos"
+                  />
+                </label>
               </div>
               <p class="hint">
-                Cliquez sur l'image entière pour choisir le point qui reste visible au centre du dos.
+                Cliquez sur l'image entière pour choisir le point au centre du dos ; le curseur zoome
+                sur ce point.
               </p>
             </div>
           </figure>
@@ -341,8 +355,16 @@ defmodule AtelierMjWeb.CardLive.Show do
           <article :for={t <- @tables} id={"card-table-#{t.id}"} class="card-table">
             <h4><.link navigate={~p"/cards/#{t.id}"}>{t.name}</.link></h4>
             <table class="ref-table">
-              <tr :for={row <- String.split(t.data["text"] || "", "\n", trim: true)}>
-                <td :for={cell <- String.split(row, "|")}>{String.trim(cell)}</td>
+              <colgroup :if={elem(ref_rows(t), 1) > 0}>
+                <col
+                  :for={
+                    w <- AtelierMj.Cards.RefTable.widths(elem(ref_rows(t), 0), elem(ref_rows(t), 1))
+                  }
+                  style={"width: #{w}%"}
+                />
+              </colgroup>
+              <tr :for={row <- elem(ref_rows(t), 0)}>
+                <td :for={cell <- row}>{cell}</td>
               </tr>
             </table>
           </article>
@@ -578,4 +600,6 @@ defmodule AtelierMjWeb.CardLive.Show do
     </div>
     """
   end
+
+  defp ref_rows(table), do: AtelierMj.Cards.RefTable.rows(table.data["text"])
 end

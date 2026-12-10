@@ -39,7 +39,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
   @item_meta ~r/^(Objet merveilleux|Arme|Armure|Anneau|Baguette|Bâton|Potion|Parchemin|Sceptre|Bouclier)\b.*\b(commun|peu commun|courant|peu courant|rare|très rare|légendaire|artefact)\b/iu
   @location ~r/^([A-Z]{0,2}\d{1,3})\.?\s+(\p{Lu}.{1,80})$/u
   # Même chose lue par OCR : « ES. L'AGORA » (5 lu S), « TI. ENTRÉE » (1 lu I).
-  @ocr_location ~r/^([A-Z]{1,2})([\dSOIl]{1,3})\.\s+(\p{Lu}[^\p{Ll}]{1,80})$/u
+  @ocr_location ~r/^([A-Z]{1,2})([\dSOIlGB]{1,3})\.\s+(\p{Lu}[^\p{Ll}]{1,80})$/u
   @stat_titles ~w(Traits Actions Réactions) ++
                  ["Actions bonus", "Actions légendaires", "Actions de repaire"]
 
@@ -1098,6 +1098,10 @@ defmodule AtelierMj.Campaigns.Analyzer do
           |> String.replace("S", "5")
           |> String.replace("O", "0")
           |> String.replace(~r/[Il]/, "1")
+          # « SG. L'ASCENSEUR » : S6 ; « Y6G. CASERNE », « ZG6. » : le 6 lu deux fois.
+          |> String.replace(~r/6G|G6/, "6")
+          |> String.replace("G", "6")
+          |> String.replace("B", "8")
 
         {prefix <> digits, name}
 

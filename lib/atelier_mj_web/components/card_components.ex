@@ -290,31 +290,10 @@ defmodule AtelierMjWeb.CardComponents do
   attr :text, :string, default: ""
 
   defp ref_table(assigns) do
-    rows =
-      (assigns.text || "")
-      |> String.split(~r/\n+/u, trim: true)
-      |> Enum.map(&String.trim/1)
-      |> Enum.reject(&(&1 == ""))
-      |> Enum.map(fn line ->
-        if String.contains?(line, "|"),
-          do: {:row, line |> String.split("|") |> Enum.map(&String.trim/1)},
-          else: {:para, line}
-      end)
-
-    all_cells = for {:row, c} <- rows, do: c
-    ncol = all_cells |> Enum.map(&length/1) |> Enum.max(fn -> 0 end)
-
-    widths =
-      for k <- 0..(ncol - 1)//1 do
-        all_cells
-        |> Enum.map(&String.length(Enum.at(&1, k) || ""))
-        |> Enum.max(fn -> 1 end)
-        |> max(3)
-      end
-
-    total = Enum.sum(widths)
-    widths = Enum.map(widths, &Float.round(max(&1 / max(total, 1) * 100, 8.0), 1))
-    first_row = Enum.find_index(rows, &match?({:row, _}, &1))
+    {table_rows, ncol} = AtelierMj.Cards.RefTable.rows(assigns.text)
+    widths = AtelierMj.Cards.RefTable.widths(table_rows, ncol)
+    rows = Enum.map(table_rows, &if(ncol == 0, do: {:para, Enum.join(&1, " ")}, else: {:row, &1}))
+    first_row = if ncol > 0, do: 0
 
     assigns =
       assign(assigns,

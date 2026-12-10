@@ -192,7 +192,7 @@ defmodule AtelierMj.Campaigns.Ocr do
   defp block_lines(block, page_w) do
     parts = block |> Enum.chunk_by(& &1.key) |> Enum.map(&split_columns(&1, page_w))
 
-    if Enum.any?(parts, &(length(&1) == 2)) do
+    if Enum.any?(parts, &(length(&1) >= 2)) do
       mid = page_w / 2
       {left, right} = parts |> Enum.concat() |> Enum.split_with(fn ws -> hd(ws).x < mid end)
       left ++ right
@@ -201,25 +201,42 @@ defmodule AtelierMj.Campaigns.Ocr do
     end
   end
 
-  # Deux colonnes lues comme une seule ligne (page du blemmye : « BLEMMYE Classe
-  # d'armure 14 ») : coupée au grand blanc qui traverse le milieu de la page.
+  # Une ligne de l'OCR coupée à chaque grand blanc :
+  # - deux colonnes lues ensemble (page du blemmye : « BLEMMYE Classe d'armure
+  #   14 ») : blanc qui traverse le milieu de la page ;
+  # - cellules d'un tableau (« Lame porte-bonheur   10   20000   une épée
+  #   magique ») : blanc d'au moins trois hauteurs de lettre, sauf entre les
+  #   colonnes du tableau des caractéristiques (« FOR  DEX  CON »).
   defp split_columns(ws, nil), do: [ws]
 
   defp split_columns(ws, page_w) do
     mid = page_w / 2
-    gap_min = 2.5 * median(Enum.map(ws, & &1.h))
+    h = median(Enum.map(ws, & &1.h))
 
-    cut =
-      ws
-      |> Enum.chunk_every(2, 1, :discard)
-      |> Enum.find_index(fn [a, b] ->
-        a.x + a.w < mid and b.x > mid and b.x - (a.x + a.w) >= gap_min
+    ws
+    |> Enum.chunk_every(2, 1, :discard)
+    |> Enum.with_index()
+    |> Enum.filter(fn {[a, b], _} ->
+      gap = b.x - (a.x + a.w)
+
+      (a.x + a.w < mid and b.x > mid and gap >= 2.5 * h) or
+        (gap >= 3.0 * h and not (ability_token?(a.text) and ability_token?(b.text)))
+    end)
+    |> Enum.map(fn {_, k} -> k + 1 end)
+    |> then(&split_at(ws, &1))
+  end
+
+  defp ability_token?(t),
+    do: t =~ ~r/^(FOR|DEX|CON|INT|SAG|CHA|For|Dex|Con|Int|Sag|Cha|\d{1,2}\s*\(.*\)?)$/u
+
+  defp split_at(ws, cuts) do
+    {parts, rest, _} =
+      Enum.reduce(cuts, {[], ws, 0}, fn cut, {parts, rest, done} ->
+        {part, rest} = Enum.split(rest, cut - done)
+        {[part | parts], rest, cut}
       end)
 
-    case cut do
-      nil -> [ws]
-      k -> Enum.split(ws, k + 1) |> Tuple.to_list()
-    end
+    Enum.reverse([rest | parts]) |> Enum.reject(&(&1 == []))
   end
 
   defp median(list) do

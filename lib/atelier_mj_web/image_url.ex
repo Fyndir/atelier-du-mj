@@ -28,8 +28,18 @@ defmodule AtelierMjWeb.ImageURL do
   Position de l'illustration recadrée d'une carte : son point focal reste
   visible, au centre autant que possible.
   """
-  def focus_style(%{image_fit: fit, image_focus: %{"x" => x, "y" => y}}) when fit != "contain",
-    do: "object-position: #{Float.round(x * 100.0, 2)}% #{Float.round(y * 100.0, 2)}%"
+  def focus_style(%{image_fit: fit, image_focus: %{"x" => x, "y" => y} = focus})
+      when fit != "contain" do
+    pos = "#{Float.round(x * 100.0, 2)}% #{Float.round(y * 100.0, 2)}%"
+
+    case focus["zoom"] do
+      z when is_number(z) and z > 1 ->
+        "object-position: #{pos}; transform: scale(#{z}); transform-origin: #{pos}"
+
+      _ ->
+        "object-position: #{pos}"
+    end
+  end
 
   def focus_style(_), do: nil
 

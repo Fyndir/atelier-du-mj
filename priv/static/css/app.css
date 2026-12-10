@@ -293,4 +293,5 @@ h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
 .ref-table td { padding: 0.3rem 0.5rem; border-bottom: 1px solid #e3dccf; vertical-align: top; }
 .ref-table tr:first-child td { font-weight: 600; background: #f3ede2; }
 .ref-table tr:nth-child(even) td { background: #faf7f1; }
-.ref-table td:first-child { white-space: nowrap; font-weight: 600; }
+.ref-table { table-layout: fixed; }
+.ref-table td:first-child { font-weight: 600; }

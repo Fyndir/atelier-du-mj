@@ -227,9 +227,21 @@ defmodule AtelierMjWeb.CardsLiveTest do
     view |> element("#frame-card") |> render_click()
 
     html = view |> element("#card-focus") |> render_hook("focus_image", %{"x" => 0.25, "y" => 1})
+    assert html =~ "data-zoom"
 
     assert %{"x" => 0.25, "y" => 1.0} = Cards.get_card(user, card.id).image_focus
     assert html =~ "object-position: 25.0% 100.0%"
+
+    # Zoom sur ce point (le curseur envoie 2 pour 200 %) ; un clic garde le zoom.
+    view
+    |> element("#card-focus")
+    |> render_hook("focus_image", %{"x" => 0.25, "y" => 1, "zoom" => 2.0})
+
+    assert %{"zoom" => 2.0} = Cards.get_card(user, card.id).image_focus
+    assert render(view) =~ "transform: scale(2.0); transform-origin: 25.0% 100.0%"
+
+    view |> element("#card-focus") |> render_hook("focus_image", %{"x" => 0.5, "y" => 0.5})
+    assert %{"x" => 0.5, "zoom" => 2.0} = Cards.get_card(user, card.id).image_focus
 
     # Nouvelle illustration : de nouveau centrée.
     {:ok, card} =
