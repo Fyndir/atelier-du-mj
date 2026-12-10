@@ -49,6 +49,28 @@ defmodule AtelierMjWeb.DungeonLive.Show do
     end
   end
 
+  # Étage ouvert dans l'adresse (/dungeons/3?level=7) : le retour arrière du
+  # navigateur revient sur le même onglet.
+  @impl true
+  def handle_params(params, _uri, %{assigns: %{dungeon: dungeon}} = socket) do
+    case Integer.parse(params["level"] || "") do
+      {id, ""} when id != socket.assigns.level_id ->
+        {:noreply, assign_dungeon(socket, dungeon, id)}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_params(_params, _uri, socket), do: {:noreply, socket}
+
+  defp patch_level(socket, level_id) do
+    push_patch(socket,
+      to: ~p"/dungeons/#{socket.assigns.dungeon.id}?#{[level: level_id]}",
+      replace: true
+    )
+  end
+
   # --- Donjon -----------------------------------------------------------------------
 
   @impl true
@@ -67,12 +89,12 @@ defmodule AtelierMjWeb.DungeonLive.Show do
   # --- Étages -----------------------------------------------------------------------
 
   def handle_event("select_level", %{"id" => id}, socket) do
-    {:noreply, socket |> assign(level_id: String.to_integer(id)) |> load_level()}
+    {:noreply, patch_level(socket, String.to_integer(id))}
   end
 
   def handle_event("add_level", _params, socket) do
     {:ok, level} = Dungeons.add_level(socket.assigns.current_user, socket.assigns.dungeon)
-    {:noreply, socket |> assign(level_id: level.id) |> reload()}
+    {:noreply, socket |> assign(level_id: level.id) |> reload() |> patch_level(level.id)}
   end
 
   def handle_event("rename_level", %{"level" => %{"name" => name}}, socket) do

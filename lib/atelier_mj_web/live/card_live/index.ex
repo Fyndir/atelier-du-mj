@@ -21,13 +21,27 @@ defmodule AtelierMjWeb.CardLive.Index do
        importing: false,
        ocr: :idle,
        import_form: to_form(%{"url" => ""}, as: :aidedd)
-     )
-     |> load_cards()}
+     )}
+  end
+
+  # Filtre et format sont dans l'adresse (/cards?kind=monster&format=tarot) :
+  # le retour arrière du navigateur les retrouve.
+  @impl true
+  def handle_params(params, _uri, socket) do
+    kinds = Enum.map(Card.kind_options(), &elem(&1, 1))
+    kind = if params["kind"] in kinds, do: params["kind"]
+
+    format =
+      if params["format"] in CardComponents.format_keys(),
+        do: params["format"],
+        else: CardComponents.default_format()
+
+    {:noreply, socket |> assign(filter: kind, format: format) |> load_cards()}
   end
 
   @impl true
   def handle_event("filter", %{"kind" => kind}, socket) do
-    {:noreply, socket |> assign(filter: if(kind == "", do: nil, else: kind)) |> load_cards()}
+    {:noreply, patch_list(socket, kind, socket.assigns.format)}
   end
 
   def handle_event("toggle", %{"id" => id}, socket) do
@@ -57,7 +71,7 @@ defmodule AtelierMjWeb.CardLive.Index do
     format =
       if format in CardComponents.format_keys(), do: format, else: CardComponents.default_format()
 
-    {:noreply, assign(socket, format: format)}
+    {:noreply, patch_list(socket, socket.assigns.filter, format)}
   end
 
   def handle_event("new", %{"kind" => kind}, socket) when kind in ~w(monster npc spell item) do
@@ -148,6 +162,17 @@ defmodule AtelierMjWeb.CardLive.Index do
   defp import_error(:not_recognized), do: "Fiche lue, mais le bloc n'a pas été reconnu."
   defp import_error(:too_large), do: "Page trop volumineuse."
   defp import_error(_), do: "AideDD est injoignable pour le moment, réessayez plus tard."
+
+  # Remplace l'entrée d'historique : le retour arrière ramène à la page
+  # précédente, avec ce filtre, sans repasser par chaque changement.
+  defp patch_list(socket, kind, format) do
+    query =
+      [kind: kind, format: format != CardComponents.default_format() && format]
+      |> Enum.filter(fn {_, v} -> v not in [nil, false, ""] end)
+
+    to = if query == [], do: ~p"/cards", else: ~p"/cards?#{query}"
+    push_patch(socket, to: to, replace: true)
+  end
 
   defp load_cards(socket) do
     assign(socket, cards: Cards.list_cards(socket.assigns.current_user, socket.assigns.filter))

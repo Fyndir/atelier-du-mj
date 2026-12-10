@@ -61,6 +61,19 @@ defmodule AtelierMjWeb.CardLive.Show do
     end
   end
 
+  # Format d'aperçu dans l'adresse (?format=tarot) : gardé au retour arrière.
+  @impl true
+  def handle_params(params, _uri, %{assigns: %{card: _}} = socket) do
+    format =
+      if params["format"] in CardComponents.format_keys(),
+        do: params["format"],
+        else: CardComponents.default_format()
+
+    {:noreply, assign(socket, format: format)}
+  end
+
+  def handle_params(_params, _uri, socket), do: {:noreply, socket}
+
   @impl true
   def handle_event("save", %{"card" => attrs}, socket) do
     case Cards.update_card(socket.assigns.card, attrs) do
@@ -84,7 +97,12 @@ defmodule AtelierMjWeb.CardLive.Show do
     format =
       if format in CardComponents.format_keys(), do: format, else: CardComponents.default_format()
 
-    {:noreply, assign(socket, format: format)}
+    to =
+      if format == CardComponents.default_format(),
+        do: ~p"/cards/#{socket.assigns.card.id}",
+        else: ~p"/cards/#{socket.assigns.card.id}?#{[format: format]}"
+
+    {:noreply, push_patch(socket, to: to, replace: true)}
   end
 
   def handle_event("add_section", _params, socket) do

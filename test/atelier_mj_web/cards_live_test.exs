@@ -216,4 +216,22 @@ defmodule AtelierMjWeb.CardsLiveTest do
 
     assert card.image_focus == nil
   end
+
+  test "filtre et format gardés dans l'adresse (retour arrière)", %{conn: conn, user: user} do
+    {:ok, _} = Cards.create_card(user, %{kind: "spell", name: "Boule de feu", data: %{}})
+    {:ok, _} = Cards.create_card(user, %{kind: "item", name: "Anneau de saut", data: %{}})
+    {:ok, view, _html} = live(conn, ~p"/cards")
+
+    view |> form("#card-filter", kind: "spell") |> render_change()
+    assert_patch(view, ~p"/cards?#{[kind: "spell"]}")
+
+    view |> form("#card-format", format: "tarot") |> render_change()
+    assert_patch(view, ~p"/cards?#{[kind: "spell", format: "tarot"]}")
+
+    {:ok, back, html} = live(conn, ~p"/cards?#{[kind: "spell", format: "tarot"]}")
+    assert html =~ "Boule de feu"
+    refute html =~ "Anneau de saut"
+    assert has_element?(back, ~s(#card-filter option[value="spell"][selected]))
+    assert has_element?(back, ~s(#card-format option[value="tarot"][selected]))
+  end
 end
