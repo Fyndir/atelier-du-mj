@@ -224,4 +224,32 @@ defmodule AtelierMj.AnalyzerStatblocksTest do
     assert sb["name"] == "Néréide"
     assert Parser.parse(sb["text"], "monster").name =~ ~r/^néréide$/iu
   end
+
+  test "deux fiches côte à côte, lignes entrelacées par l'OCR : une colonne chacune" do
+    rows = [
+      {800, 150, "=: _ SEIGNEUR CENTAURE"},
+      {810, 200, "? 4 Créature monstrueuse de Grande taille, Chaotique Neutre"},
+      {850, 270, "| Classe d'armure 15"},
+      {870, 300, "Points de vie 152 (16d10 + 64)"},
+      {150, 440, "HÉROS CENTAURE"},
+      {150, 490, "Créature monstrueuse de Grande taille, Chaotique Neutre"},
+      {870, 520, "Dangerosité 9 (5000 PX)"},
+      {150, 560, "Classe d'armure 14"},
+      {150, 590, "Points de vie 57 (6d10 + 24)"},
+      {870, 650, "Charge. Si le seigneur centaure se déplace d'au moins 9 m."},
+      {150, 860, "Dangerosité 3 (700 PX)"},
+      {150, 930, "Charge. Si le centaure se déplace d'au moins 9 m."}
+    ]
+
+    lines = Enum.map(rows, fn {x, y, t} -> %Line{page: 1, x: x, y: y, h: 18.0, text: t} end)
+    sbs = Analyzer.analyze(lines, [])["statblocks"]
+    lord = Enum.find(sbs, &(&1["name"] == "Seigneur centaure"))
+    hero = Enum.find(sbs, &(&1["name"] == "Héros centaure"))
+
+    assert lord["text"] =~ "152"
+    assert lord["text"] =~ "seigneur centaure se déplace"
+    refute lord["text"] =~ "57 (6d10"
+    assert hero["text"] =~ "Dangerosité 3"
+    refute hero["text"] =~ "seigneur"
+  end
 end

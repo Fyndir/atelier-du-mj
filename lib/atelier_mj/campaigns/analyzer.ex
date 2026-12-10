@@ -1952,15 +1952,17 @@ defmodule AtelierMj.Campaigns.Analyzer do
     n = tuple_size(arr)
 
     anchors =
-      for {l, i} <- lines, l.text =~ ~r/^(CA|Classe d['’]armure)\s+\d+/u, do: i
+      for {l, i} <- lines, l.text =~ ~r/^[|=:_?*•.\s]*(CA|Classe d['’]armure)\s+\d+/u, do: i
 
     anchors
     |> Enum.flat_map(fn i ->
       meta_i =
-        Enum.find((i - 1)..max(i - 4, 0)//-1, fn j -> elem(arr, j).text =~ ~r/de taille/iu end)
+        Enum.find((i - 1)..max(i - 4, 0)//-1, fn j ->
+          elem(arr, j).text =~ ~r/\bde\s+(?:\p{L}+\s+){0,2}taille\b/iu
+        end)
 
       if meta_i && meta_i > 0 do
-        [{meta_i - 1, meta_i}]
+        [{meta_i - 1, meta_i, i}]
       else
         []
       end
@@ -1969,18 +1971,21 @@ defmodule AtelierMj.Campaigns.Analyzer do
     |> then(fn starts ->
       starts
       |> Enum.with_index()
-      |> Enum.map(fn {{start, meta_i}, k} ->
-        next_start =
-          case Enum.at(starts, k + 1) do
-            {s, _} -> s
-            nil -> n
-          end
-
-        limit = min(next_start, n)
-        stop = block_end(arr, levels, meta_i + 1, limit)
-
+      |> Enum.map(fn {{start, meta_i, anchor}, k} ->
         indexes =
-          Enum.to_list(start..(stop - 1)//1) ++ next_column(arr, levels, start, stop, limit)
+          if side_by_side?(arr, starts, start, anchor) do
+            column_block(arr, levels, starts, start, meta_i, anchor)
+          else
+            next_start =
+              case Enum.at(starts, k + 1) do
+                {s, _, _} -> s
+                nil -> n
+              end
+
+            limit = min(next_start, n)
+            stop = block_end(arr, levels, meta_i + 1, limit)
+            Enum.to_list(start..(stop - 1)//1) ++ next_column(arr, levels, start, stop, limit)
+          end
 
         meta = elem(arr, meta_i).text
         name = statblock_name(arr, start)
@@ -1989,8 +1994,8 @@ defmodule AtelierMj.Campaigns.Analyzer do
         # une citation.
         texts = Enum.map(indexes, &elem(arr, &1).text)
 
-        texts =
-          if title_like?(clean_title(hd(texts))), do: texts, else: [name | tl(texts)]
+        title = clean_title(hd(texts))
+        texts = if title_like?(title), do: [title | tl(texts)], else: [name | tl(texts)]
 
         text = join_block(texts)
 
@@ -2007,8 +2012,47 @@ defmodule AtelierMj.Campaigns.Analyzer do
     end)
   end
 
+  # Deux blocs côte à côte sur une page (Héros centaure à gauche, Seigneur
+  # centaure à droite) : l'OCR entrelace leurs lignes. Chaque bloc est alors
+  # recomposé à partir de sa seule colonne.
+  @column_gap 300
+
+  defp side_by_side?(arr, starts, start, anchor) do
+    page = elem(arr, start).page
+    x = elem(arr, anchor).x
+
+    Enum.any?(starts, fn {s, _, a} ->
+      s != start and elem(arr, s).page == page and abs(elem(arr, a).x - x) > @column_gap
+    end)
+  end
+
+  defp column_block(arr, levels, starts, start, meta_i, anchor) do
+    %{page: page, y: y0} = elem(arr, start)
+    x = elem(arr, anchor).x
+    others = for {s, _, _} <- starts, s != start, do: s
+
+    seq =
+      0..(tuple_size(arr) - 1)
+      |> Enum.filter(fn j ->
+        l = elem(arr, j)
+        l.page == page and l.y >= y0 and abs(l.x - x) < @column_gap
+      end)
+      |> Kernel.++([start, meta_i])
+      |> Enum.uniq()
+      |> Enum.sort_by(&elem(arr, &1).y)
+      |> Enum.take_while(&(&1 == start or &1 not in others))
+
+    sub = List.to_tuple(Enum.map(seq, &elem(arr, &1)))
+    sub_levels = seq |> Enum.with_index() |> Map.new(fn {j, k} -> {k, levels[j]} end)
+    meta_k = Enum.find_index(seq, &(&1 == meta_i))
+    stop = block_end(sub, sub_levels, meta_k + 1, length(seq))
+    Enum.take(seq, stop)
+  end
+
   # Fin du bloc : titre de chapitre ou de section, lieu numéroté, objet magique,
   # ou titre de niveau 3 qui n'est pas une rubrique du bloc (Actions…).
+  defp block_end(_arr, _levels, from, limit) when from >= limit, do: limit
+
   defp block_end(arr, levels, from, limit) do
     head = elem(arr, from - 1)
 
@@ -2107,7 +2151,11 @@ defmodule AtelierMj.Campaigns.Analyzer do
   end
 
   defp clean_title(text),
-    do: text |> String.trim() |> String.trim_trailing("|") |> String.trim()
+    do:
+      text
+      |> String.replace(~r/^[|=:_?*•.\s]+/u, "")
+      |> String.trim_trailing("|")
+      |> String.trim()
 
   defp quote_source?(t), do: t =~ ~r/^[-—–]\s*(Tiré|Extrait|D['’]après)\b/iu
 
@@ -2261,7 +2309,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
         Enum.find((meta_i + 1)..(n - 1)//1, n, fn j ->
           levels[j] != nil or elem(arr, j).text =~ ~r/^(CA|Classe d['’]armure)\s+\d+/u or
             (j + 1 < n and elem(arr, j + 1).text =~ @item_meta) or
-            (j + 1 < n and elem(arr, j + 1).text =~ ~r/de taille/iu)
+            (j + 1 < n and elem(arr, j + 1).text =~ ~r/\bde\s+(?:\p{L}+\s+){0,2}taille\b/iu)
         end)
 
       text = start..(stop - 1)//1 |> Enum.map(&elem(arr, &1).text) |> join_block()
