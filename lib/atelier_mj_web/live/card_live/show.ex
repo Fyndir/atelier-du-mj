@@ -44,6 +44,7 @@ defmodule AtelierMjWeb.CardLive.Show do
            page_title: card.name,
            format: CardComponents.default_format(),
            tables: Cards.tables_of(socket.assigns.current_user, card),
+           profiles: profiles(socket.assigns.current_user, card),
            errors: []
          )
          |> assign(
@@ -83,13 +84,32 @@ defmodule AtelierMjWeb.CardLive.Show do
   def handle_event("save", %{"card" => attrs}, socket) do
     case Cards.update_card(socket.assigns.card, attrs) do
       {:ok, card} ->
-        {:noreply, assign(socket, card: card, page_title: card.name, errors: [])}
+        {:noreply,
+         assign(socket,
+           card: card,
+           page_title: card.name,
+           errors: [],
+           profiles: profiles(socket.assigns.current_user, card)
+         )}
 
       {:error, cs} ->
         {:noreply,
          assign(socket,
            errors: Enum.map(cs.errors, fn {f, e} -> "#{f} #{translate_error(e)}" end)
          )}
+    end
+  end
+
+  # Profil d'un PNJ mineur : statistiques reprises d'une autre fiche.
+  def handle_event("set_base", %{"base_id" => id}, socket) do
+    user = socket.assigns.current_user
+
+    with {id, ""} <- Integer.parse(id),
+         %Card{} = base <- Cards.get_card(user, id),
+         {:ok, card} <- Cards.set_base(socket.assigns.card, base) do
+      {:noreply, assign(socket, card: card)}
+    else
+      _ -> {:noreply, put_flash(socket, :error, "Profil impossible à appliquer.")}
     end
   end
 
@@ -246,7 +266,7 @@ defmodule AtelierMjWeb.CardLive.Show do
         d: assigns.card.data,
         fields:
           case assigns.card.kind do
-            "monster" -> @monster_fields
+            kind when kind in ["monster", "npc", "minor_npc"] -> @monster_fields
             "spell" -> @spell_fields
             "table" -> [{"meta", "Sous-titre (ex. : livre, chapitre)"}]
             _ -> [{"meta", "Type, rareté, harmonisation"}]
@@ -392,6 +412,28 @@ defmodule AtelierMjWeb.CardLive.Show do
       </section>
 
       <aside class="panel">
+        <section :if={@card.kind == "minor_npc"} class="panel-block" id="card-base">
+          <h3>Profil hérité</h3>
+          <p class="hint">
+            Fiche de monstre dont ce PNJ reprend les statistiques. En changer remplace
+            les statistiques de la carte (et son illustration si le dos est uniforme).
+          </p>
+          <form id="card-base-form" phx-change="set_base">
+            <label for="card_base" class="sr-only">Profil</label>
+            <select name="base_id" id="card_base">
+              <option value="" selected={is_nil(@card.base_card_id)}>— Choisir un profil —</option>
+              <option :for={{name, id} <- @profiles} value={id} selected={@card.base_card_id == id}>
+                {name}
+              </option>
+            </select>
+          </form>
+          <p :if={@card.base_card_id} class="hint">
+            <.link navigate={~p"/cards/#{@card.base_card_id}"} id="card-base-link">
+              Voir la fiche du profil
+            </.link>
+          </p>
+        </section>
+
         <section class="panel-block">
           <p :for={e <- @errors} class="field-error">{e}</p>
           <form id="card-form" phx-change="save" phx-submit="save">
@@ -407,6 +449,21 @@ defmodule AtelierMjWeb.CardLive.Show do
             <% else %>
               <input type="hidden" name="card[kind]" value={@card.kind} />
             <% end %>
+            <aside
+              :if={Card.stat_block?(@card.kind) and present?(@d["variant_rule"])}
+              class="variant-rule"
+              id="card-variant-rule"
+            >
+              <h4>Règle de variante</h4>
+              <p class="hint">Pour mémoire : elle n'est pas imprimée sur la carte.</p>
+              <textarea
+                name="card[data][variant_rule]"
+                id="card_data_variant_rule"
+                rows="5"
+                phx-debounce="400"
+                aria-label="Règle de variante"
+              >{@d["variant_rule"]}</textarea>
+            </aside>
             <div :if={@card.image_path} class="field">
               <label for="card_image_fit">Cadrage de l'illustration</label>
               <select name="card[image_fit]" id="card_image_fit">
@@ -630,4 +687,9 @@ defmodule AtelierMjWeb.CardLive.Show do
   end
 
   defp ref_rows(table), do: AtelierMj.Cards.RefTable.rows(table.data["text"])
+
+  defp profiles(user, %Card{kind: "minor_npc"}), do: Cards.list_profiles(user)
+  defp profiles(_user, _card), do: []
+
+  defp present?(v), do: is_binary(v) and String.trim(v) != ""
 end

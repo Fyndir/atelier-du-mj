@@ -14,12 +14,12 @@ defmodule AtelierMj.Cards.Card do
 
   @fields %{
     "monster" =>
-      ~w(meta ac initiative hp speed skills vulnerabilities resistances immunities gear senses languages cr source),
+      ~w(meta ac initiative hp speed skills vulnerabilities resistances immunities gear senses languages cr source variant_rule),
     "npc" =>
-      ~w(meta ac initiative hp speed skills vulnerabilities resistances immunities gear senses languages cr source),
+      ~w(meta ac initiative hp speed skills vulnerabilities resistances immunities gear senses languages cr source variant_rule),
     # PNJ nommé qui reprend le profil d'un monstre (« Braeca », soldat).
     "minor_npc" =>
-      ~w(meta ac initiative hp speed skills vulnerabilities resistances immunities gear senses languages cr source),
+      ~w(meta ac initiative hp speed skills vulnerabilities resistances immunities gear senses languages cr source variant_rule),
     "spell" => ~w(meta casting_time range components duration text higher_levels source),
     "item" => ~w(meta text source),
     # Tableau de référence du livre (liste de sorts de domaine, table de rencontres…).
@@ -52,6 +52,8 @@ defmodule AtelierMj.Cards.Card do
     field :plain_back, :boolean, default: false
     # Cartes « tableau de référence » citées par cette carte.
     field :table_ids, {:array, :integer}, default: []
+    # PNJ mineur : la fiche de monstre dont il reprend le profil.
+    belongs_to :base_card, __MODULE__
 
     belongs_to :user, AtelierMj.Accounts.User
 

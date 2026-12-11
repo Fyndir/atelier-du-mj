@@ -2728,13 +2728,14 @@ defmodule AtelierMj.Campaigns.Analyzer do
       end)
       |> remove_forbidden(flat)
 
-    # L'encadré devient un trait, avant les actions ; ses ajouts rejoignent
-    # les traits, les actions ou les actions bonus.
+    # Les ajouts de l'encadré rejoignent les traits, les actions ou les actions
+    # bonus ; son texte reste à part (règle de variante, montrée à l'édition
+    # de la carte mais pas imprimée).
     {traits, rest} = Enum.split_while(text, &(not (&1 =~ ~r/^ACTIONS\b/u)))
     by_kind = Enum.group_by(additions, &elem(&1, 0), &elem(&1, 1))
 
     text =
-      (traits ++ ["Variante. #{intro}" | by_kind[:trait] || []] ++ rest)
+      (traits ++ (by_kind[:trait] || []) ++ rest)
       |> add_to_section("ACTIONS", by_kind[:action] || [])
       |> add_to_section("ACTIONS BONUS", by_kind[:bonus] || [])
       |> add_to_section("RÉACTIONS", by_kind[:reaction] || [])
@@ -2747,7 +2748,8 @@ defmodule AtelierMj.Campaigns.Analyzer do
       "name" => name,
       "page" => page,
       "text" => text,
-      "variant_of" => base["id"]
+      "variant_of" => base["id"],
+      "variant_rule" => "#{name}. #{intro}"
     })
   end
 

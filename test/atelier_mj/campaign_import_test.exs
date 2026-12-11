@@ -172,6 +172,7 @@ defmodule AtelierMj.CampaignImportTest do
     assert osric.kind == "minor_npc"
     assert osric.data["meta"] =~ ~r/^Squelette — /
     assert osric.data["ac"] == squelette.data["ac"]
+    assert osric.base_card_id == squelette.id
     # Même image que le monstre : dos uniforme pour ne pas les confondre.
     assert osric.plain_back
     refute squelette.plain_back
