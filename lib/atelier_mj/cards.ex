@@ -168,7 +168,11 @@ defmodule AtelierMj.Cards do
            card
            |> Ecto.Changeset.change(
              base_card_id: base.id,
-             data: Map.put(base.data, "meta", meta),
+             # Ses notes (ce que le livre dit de lui) restent les siennes.
+             data:
+               base.data
+               |> Map.put("meta", meta)
+               |> Map.put("notes", card.data["notes"] || []),
              source_url: base.source_url
            )
            |> Repo.update() do

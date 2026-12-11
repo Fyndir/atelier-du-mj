@@ -340,4 +340,54 @@ defmodule AtelierMjWeb.CardsLiveTest do
     {:ok, view, _html} = live(conn, ~p"/cards/#{soldat.id}")
     refute has_element?(view, "#card-base")
   end
+
+  test "PNJ : ce que le livre dit de lui, modifiable, jamais imprimé", %{conn: conn, user: user} do
+    {:ok, card} =
+      Cards.create_card(user, %{
+        kind: "npc",
+        name: "Braeca",
+        data: %{
+          "ac" => "16",
+          "notes" => [
+            %{"page" => 36, "text" => "Braeca a posté quatre soldats à l'entrée."},
+            %{"page" => 36, "text" => "Braeca et ses hommes possèdent 25 po."}
+          ]
+        }
+      })
+
+    assert [%{"page" => "36"}, _] = card.data["notes"]
+
+    {:ok, view, html} = live(conn, ~p"/cards/#{card.id}")
+    assert html =~ "Dans le livre"
+    assert view |> element("#card-notes") |> render() =~ "quatre soldats"
+    refute view |> element("#card-preview-wrap") |> render() =~ "quatre soldats"
+    refute conn |> get(~p"/print/cards?ids=#{card.id}") |> html_response(200) =~ "quatre soldats"
+
+    # Modifiée, supprimée, ajoutée.
+    view
+    |> form("#card-form",
+      card: %{data: %{notes: %{"0" => %{page: "37", text: "Braeca attend."}}}}
+    )
+    |> render_change()
+
+    assert [%{"page" => "37", "text" => "Braeca attend."} | _] =
+             Cards.get_card(user, card.id).data["notes"]
+
+    view |> element(~s(#card-notes button[aria-label="Supprimer la note 2"])) |> render_click()
+    assert [%{"page" => "37"}] = Cards.get_card(user, card.id).data["notes"]
+
+    view |> element("#add-note") |> render_click()
+    assert [_, %{"page" => "", "text" => ""}] = Cards.get_card(user, card.id).data["notes"]
+    assert has_element?(view, "#card-note-1")
+
+    # Un PNJ mineur garde ses notes quand son profil change.
+    {:ok, soldat} = Cards.create_card(user, %{kind: "monster", name: "Soldat", data: %{}})
+    {:ok, mineur} = Cards.update_card(Cards.get_card(user, card.id), %{kind: "minor_npc"})
+    {:ok, mineur} = Cards.set_base(mineur, soldat)
+    assert [%{"text" => "Braeca attend."}, _] = mineur.data["notes"]
+
+    # Pas d'encart pour un monstre.
+    {:ok, view, _html} = live(conn, ~p"/cards/#{soldat.id}")
+    refute has_element?(view, "#card-notes")
+  end
 end

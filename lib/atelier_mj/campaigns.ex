@@ -780,7 +780,7 @@ defmodule AtelierMj.Campaigns do
             name: String.slice(named, 0, 160),
             # Même image que le monstre : dos uniforme pour les distinguer.
             plain_back: true,
-            data: %{}
+            data: %{"notes" => book_notes(st, "named:" <> key)}
           })
 
         # Statistiques et illustration du monstre : son profil.
@@ -810,6 +810,7 @@ defmodule AtelierMj.Campaigns do
               parsed.data
               |> Map.put("source", present(parsed.data["source"], st.import.filename))
               |> Map.put("variant_rule", sb["variant_rule"])
+              |> Map.put("notes", book_notes(st, sb["id"]))
           })
 
         card =
@@ -944,6 +945,13 @@ defmodule AtelierMj.Campaigns do
   end
 
   # Numéro imprimé dans le livre (et non la page du PDF).
+  # Ce que le livre dit du personnage, aux pages du livre imprimé.
+  defp book_notes(st, key) do
+    for n <- (st.import.analysis["notes"] || %{})[key] || [] do
+      %{"page" => book_page(st, n), "text" => n["text"]}
+    end
+  end
+
   defp book_page(st, %{"page" => page}) when is_integer(page),
     do: page - (st.import.analysis["page_offset"] || 0)
 

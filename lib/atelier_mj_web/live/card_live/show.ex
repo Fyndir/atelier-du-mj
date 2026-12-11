@@ -100,6 +100,13 @@ defmodule AtelierMjWeb.CardLive.Show do
     end
   end
 
+  # Notes du livre sur un PNJ : ajout (vide, à remplir) et suppression.
+  def handle_event("add_note", _params, socket),
+    do: update_notes(socket, &(&1 ++ [%{"page" => "", "text" => ""}]))
+
+  def handle_event("remove_note", %{"index" => i}, socket),
+    do: update_notes(socket, &List.delete_at(&1, String.to_integer(i)))
+
   # Profil d'un PNJ mineur : statistiques reprises d'une autre fiche.
   def handle_event("set_base", %{"base_id" => id}, socket) do
     user = socket.assigns.current_user
@@ -464,6 +471,48 @@ defmodule AtelierMjWeb.CardLive.Show do
                 aria-label="Règle de variante"
               >{@d["variant_rule"]}</textarea>
             </aside>
+            <aside :if={@card.kind in ["npc", "minor_npc"]} class="book-notes" id="card-notes">
+              <h4>Dans le livre</h4>
+              <p class="hint">
+                Ce que le livre dit du personnage, page par page. Pour mémoire : non imprimé sur la carte.
+              </p>
+              <p :if={(@d["notes"] || []) == []} class="muted small">Aucune note.</p>
+              <div
+                :for={{n, i} <- Enum.with_index(@d["notes"] || [])}
+                class="book-note"
+                id={"card-note-#{i}"}
+              >
+                <div class="book-note-head">
+                  <label for={"card_note_page_#{i}"} class="small">Page</label>
+                  <input
+                    type="text"
+                    name={"card[data][notes][#{i}][page]"}
+                    id={"card_note_page_#{i}"}
+                    value={n["page"]}
+                    class="book-note-page"
+                    phx-debounce="400"
+                  />
+                  <button
+                    type="button"
+                    class="btn btn-small"
+                    phx-click="remove_note"
+                    phx-value-index={i}
+                    aria-label={"Supprimer la note #{i + 1}"}
+                  >
+                    ✕
+                  </button>
+                </div>
+                <textarea
+                  name={"card[data][notes][#{i}][text]"}
+                  rows="4"
+                  phx-debounce="500"
+                  aria-label={"Note #{i + 1}"}
+                >{n["text"]}</textarea>
+              </div>
+              <button type="button" class="btn btn-small" phx-click="add_note" id="add-note">
+                + Ajouter une note
+              </button>
+            </aside>
             <div :if={@card.image_path} class="field">
               <label for="card_image_fit">Cadrage de l'illustration</label>
               <select name="card[image_fit]" id="card_image_fit">
@@ -687,6 +736,16 @@ defmodule AtelierMjWeb.CardLive.Show do
   end
 
   defp ref_rows(table), do: AtelierMj.Cards.RefTable.rows(table.data["text"])
+
+  defp update_notes(socket, fun) do
+    card = socket.assigns.card
+    notes = fun.(card.data["notes"] || [])
+
+    case Cards.update_card(card, %{"data" => Map.put(card.data, "notes", notes)}) do
+      {:ok, card} -> {:noreply, assign(socket, card: card)}
+      _ -> {:noreply, socket}
+    end
+  end
 
   defp profiles(user, %Card{kind: "minor_npc"}), do: Cards.list_profiles(user)
   defp profiles(_user, _card), do: []
