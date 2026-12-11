@@ -394,4 +394,37 @@ defmodule AtelierMj.AnalyzerEventsTest do
 
     assert codes == ~w(B1 B2 B3 B4 B10 B11 B12)
   end
+
+  test "créatures représentées, comparées, avec un adjectif ; noms AideDD 2014" do
+    book = [
+      {1, 30, "LE FORT DE VORN"},
+      {1, 10, "Un fort de bois perché sur un volcan."},
+      {2, 25, "A1. LA COUR"},
+      {2, 10,
+       "Une statue de molosse garde le portail, et quatre hommes-lézards montent la garde."},
+      {2, 10, "La bannière montre une pieuvre géante au-dessus des tridents."},
+      {2, 25, "A2. LE SANCTUAIRE"},
+      {2, 10, "Deux chamans hommes-lézards prient. Une reine lézard les observe."},
+      {2, 10, "La statue est un molosse pétrifié qui reprend vie la nuit."},
+      {2, 25, "A3. LA CAVERNE"},
+      {2, 10, "Une vieille chimère y dort. Les marches sont trop hautes pour un cyclope."},
+      {2, 10, "L'automate ressemble à un cyclope de bronze."}
+    ]
+
+    names =
+      ["Molosse", "Pieuvre géante", "Chimère", "Cyclope", "Homme-lézard"] ++
+        ["Homme-lézard, chaman", "Roi/reine lézard", "Roc"]
+
+    [d] = Analyzer.analyze(lines(book), [], creature_names: names)["dungeons"]
+    by = Map.new(Enum.flat_map(d["levels"], & &1["creatures"]), &{&1["name"], &1})
+
+    assert %{"count" => 4, "location" => "A1. La cour"} = by["Homme-lézard"]
+    assert %{"count" => 2, "location" => "A2. Le sanctuaire"} = by["Homme-lézard, chaman"]
+    assert %{"count" => 1} = by["Roi/reine lézard"]
+    # La statue de A1 est une statue ; celle de A2 est un molosse pétrifié.
+    assert %{"count" => 1, "location" => "A2. Le sanctuaire"} = by["Molosse"]
+    refute by["Pieuvre géante"]
+    assert %{"count" => 1, "location" => "A3. La caverne"} = by["Chimère"]
+    refute by["Cyclope"]
+  end
 end

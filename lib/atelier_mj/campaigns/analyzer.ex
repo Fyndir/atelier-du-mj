@@ -1853,7 +1853,19 @@ defmodule AtelierMj.Campaigns.Analyzer do
         all |> Enum.map(& &1["page"]) |> Enum.reject(&is_nil/1) |> Enum.min(fn -> nil end)
       )
     end)
+    |> drop_named_duplicates()
     |> Enum.sort_by(& &1["name"])
+  end
+
+  # « Graxis, un minotaure féroce » et Graxis, héros minotaure du livre : un
+  # seul personnage, celui qui a sa fiche dans le livre.
+  defp drop_named_duplicates(creatures) do
+    with_book =
+      for c <- creatures, c["named"] && c["statblock"], into: MapSet.new(), do: c["named"]
+
+    Enum.reject(creatures, fn c ->
+      c["named"] in with_book and is_nil(c["statblock"]) and c["count"] == 1
+    end)
   end
 
   # Effectif par lieu : le plus grand nombre cité dans le texte du lieu (« quatre
@@ -1887,7 +1899,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
   # « Graxis, un minotaure féroce », « Graxis est un héros minotaure » : le nom
   # d'abord. Chaque début de la description peut être la créature.
-  @proper_name_first ~r/(?<![\p{L}.])(\p{Lu}\p{Ll}[\p{L}'’-]+)(?:,\s+|\s+est\s+)(?:un|une)\s+((?:[\p{L}'’-]+\s*){1,4})/u
+  @proper_name_first ~r/(?<![\p{L}.'’])(\p{Lu}\p{Ll}[\p{L}'’-]+)(?:,\s+|\s+est\s+)(?:un|une)\s+((?:[\p{L}'’-]+\s*){1,4})/u
 
   @not_names ~w(ensuite soudain puis alors enfin cependant toutefois parfois sinon pourtant néanmoins heureusement malheureusement chaque lorsque quand mais dans derrière devant ainsi ici aussi seul seule)
 
@@ -2111,23 +2123,23 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
   # « deux » et « trois » se lisent « deu » et « troi » une fois normalisés.
 
+  # Noms AideDD qui sont aussi des mots courants (« un roc », « un élan de »).
+  @ambiguous_names ["roc", "elan", "fanatique"]
+
   # Index des noms connus : liste de mots normalisés → `%{name, statblock}`.
   # Les blocs du livre passent avant AideDD ; « Tapis étrangleur animé » se
   # reconnaît aussi sans « animé ».
   defp known_creatures(statblocks, aidedd_names) do
+    # Les noms 2024 (en tête de liste) priment sur ceux de 2014 : Map.new garde le dernier.
+    aidedd_names = Enum.reverse(aidedd_names)
+
     aidedd =
-      Enum.flat_map(aidedd_names, fn name ->
-        words = name |> normalize_name() |> String.split()
-        entry = %{name: name, statblock: nil}
-
-        case List.last(words) do
-          w when w in ["anime", "animee"] and length(words) > 2 ->
-            [{words, entry}, {Enum.drop(words, -1), entry}]
-
-          _ ->
-            [{words, entry}]
-        end
-      end)
+      for name <- aidedd_names,
+          normalize_name(name) not in @ambiguous_names,
+          entry = %{name: name, statblock: nil},
+          words <- name_forms(name),
+          variant <- animated_forms(words),
+          do: {variant, entry}
 
     aliases =
       for {from, to} <- @aliases,
@@ -2155,6 +2167,42 @@ defmodule AtelierMj.Campaigns.Analyzer do
           do: {masc, entry}
 
     Map.new(aidedd ++ aliases ++ variants ++ book_masculine ++ book)
+  end
+
+  # Formes d'un nom AideDD telles que le texte les écrit : « Homme-lézard,
+  # chaman » (2014) → « chaman homme-lézard » ; « Roi/reine lézard » → « roi
+  # lézard », « reine lézard » ; « Gnome des profondeurs (svirfnebelin) ».
+  defp name_forms(name) do
+    {base, aside} =
+      case Regex.run(~r/^(.*?)\s*\(([^)]+)\)\s*$/u, name) do
+        [_, base, aside] -> {base, [aside]}
+        _ -> {name, []}
+      end
+
+    ordered =
+      case String.split(base, ",", parts: 2) do
+        [a, b] -> [b <> " " <> a, a <> " " <> b]
+        [a] -> [a]
+      end
+
+    (ordered ++ aside)
+    |> Enum.flat_map(fn form ->
+      case Regex.run(~r/^(\p{L}+)\/(\p{L}+)\s+(.+)$/u, String.trim(form)) do
+        [_, a, b, rest] -> [a <> " " <> rest, b <> " " <> rest]
+        _ -> [form]
+      end
+    end)
+    |> Enum.map(&(&1 |> normalize_name() |> String.split()))
+    |> Enum.reject(&(&1 == []))
+    |> Enum.uniq()
+  end
+
+  # « Épée volante animée » citée « une épée volante ».
+  defp animated_forms(words) do
+    case List.last(words) do
+      w when w in ["anime", "animee"] and length(words) > 2 -> [words, Enum.drop(words, -1)]
+      _ -> [words]
+    end
   end
 
   defp masculine_word(w),
@@ -2186,11 +2234,50 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
   defp scan_known(_text, known) when map_size(known) == 0, do: []
 
+  # Phrase par phrase : une statue décrite au début de la phrase ne cache pas
+  # les gardes de la phrase suivante.
   defp scan_known(text, known) do
-    words = text |> normalize_name() |> String.split() |> List.to_tuple()
     longest = known |> Map.keys() |> Enum.map(&length/1) |> Enum.max()
-    scan_known(words, 0, known, longest, [])
+
+    text
+    |> String.split(~r/[.;!?,]/u)
+    |> Enum.flat_map(fn clause ->
+      words = clause |> normalize_name() |> String.split() |> List.to_tuple()
+      scan_known(words, 0, known, longest, [])
+    end)
   end
+
+  # Créature représentée, pas présente : « une statue de molosse », « un motif :
+  # des tridents au-dessus d'une pieuvre géante », « une image de lion ».
+  @depictions ~w(statue statuette image frise moule embleme effigie sculpture sculpte
+                 tableau portrait mannequin motif fresque gravure relief tapisserie blason
+                 armoirie mosaique dessin peinture peint represente representant figurine
+                 symbole tatouage silhouette banniere ecusson medaillon ressemble
+                 ressemblant apparence)
+
+  # « La statue est un chien du trépas pétrifié », « une statue et deux gardes » :
+  # la créature est là.
+  @copulas ~w(est et son etait devient)
+
+  # Comparaison : « plus petites qu'un cyclope », « même pour un minotaure ».
+  @comparisons ~w(qu que comme pour tel telle)
+
+  defp compared?(words, i), do: i > 0 and elem(words, i - 1) in @comparisons
+
+  defp depicted?(words, i) do
+    before = for k <- max(i - 12, 0)..(i - 1)//1, do: elem(words, k)
+
+    case before |> Enum.reverse() |> Enum.find_index(&(&1 in @depictions)) do
+      nil -> false
+      k -> not Enum.any?(Enum.take(Enum.reverse(before), k), &(&1 in @copulas))
+    end
+  end
+
+  # « une vieille chimère », « un énorme troglodyte » : un adjectif entre le
+  # nombre et le nom.
+  @adjectives ~w(vieux vieil vieille jeune grand grande gros grosse petit petite enorme
+                 immense redoutable terrible feroce puissant puissante autre dernier
+                 derniere farouche colossal colossale gigantesque monstrueux monstrueuse)
 
   defp scan_known(words, i, _known, _longest, acc) when i >= tuple_size(words),
     do: Enum.reverse(acc)
@@ -2200,20 +2287,32 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
     match =
       if count do
-        Enum.find_value(min(longest, tuple_size(words) - start)..1//-1, fn len ->
-          key = for k <- start..(start + len - 1)//1, do: elem(words, k)
-          if entry = known[key], do: {len, entry}
-        end)
+        known_at(words, start, known, longest) ||
+          ((start < tuple_size(words) and elem(words, start) in @adjectives) &&
+             known_at(words, start + 1, known, longest))
       end
 
     case match do
-      {len, entry} ->
-        key = for k <- start..(start + len - 1)//1, do: elem(words, k)
-        scan_known(words, start + len, known, longest, [{count, entry, key} | acc])
+      {from, len, _entry} when is_integer(from) ->
+        if depicted?(words, i) or compared?(words, i),
+          do: scan_known(words, from + len, known, longest, acc),
+          else: found(words, count, match, known, longest, acc)
 
-      nil ->
+      _ ->
         scan_known(words, i + 1, known, longest, acc)
     end
+  end
+
+  defp found(words, count, {from, len, entry}, known, longest, acc) do
+    key = for k <- from..(from + len - 1)//1, do: elem(words, k)
+    scan_known(words, from + len, known, longest, [{count, entry, key} | acc])
+  end
+
+  defp known_at(words, start, known, longest) do
+    Enum.find_value(min(longest, tuple_size(words) - start)..1//-1, fn len ->
+      key = for k <- start..(start + len - 1)//1, do: elem(words, k)
+      if entry = known[key], do: {start, len, entry}
+    end)
   end
 
   # « un couple de salamandres », « une douzaine d'océanides », « un trio de

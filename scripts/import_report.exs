@@ -8,7 +8,7 @@
 #   ocr.bin       lignes OCR, :erlang.term_to_binary({lignes, _, _})
 #   images.json   images de l'import (clé, page, taille, rôle, légende)
 #   source.pdf    le livre (sommaire)
-#   creatures.txt, items.txt   noms AideDD, un par ligne
+#   creatures.txt, items.txt   noms AideDD (2024 puis 2014), un par ligne
 # Écrit DOSSIER/report.txt et DOSSIER/audit.txt ; comparer avec la référence :
 #   diff DOSSIER/reference.txt DOSSIER/report.txt
 alias AtelierMj.Campaigns.{Analyzer, PdfExtractor}

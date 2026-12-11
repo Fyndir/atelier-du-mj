@@ -241,6 +241,9 @@ defmodule AtelierMj.Cards.AideDD do
   @doc "Index des monstres 2024 : `[{nom, slug}]` (mis en cache un jour)."
   def index, do: index(@index_url)
 
+  @doc "Index des monstres 2014 : `[{nom, slug}]` (mis en cache un jour)."
+  def index_2014, do: index(@index_2014_url)
+
   defp index(url) do
     now = System.monotonic_time(:millisecond)
 

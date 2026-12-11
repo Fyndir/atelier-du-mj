@@ -766,11 +766,14 @@ defmodule AtelierMj.Campaigns do
     end
   end
 
+  # Avec les noms de 2014 (« Homme-lézard », « Homme-lézard, chaman ») : les
+  # livres de 2014 les citent, et l'import prend alors la fiche 2014.
   defp aidedd_monster_names do
-    case AideDD.index() do
-      {:ok, index} -> Enum.map(index, &elem(&1, 0))
-      _ -> []
-    end
+    for index <- [AideDD.index(), AideDD.index_2014()],
+        {:ok, list} <- [index],
+        {name, _} <- list,
+        uniq: true,
+        do: name
   end
 
   defp card_from_aidedd(st, name) do
