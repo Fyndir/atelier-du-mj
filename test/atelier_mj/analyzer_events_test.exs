@@ -368,4 +368,30 @@ defmodule AtelierMj.AnalyzerEventsTest do
              {"A12", "Le marché"}
            ]
   end
+
+  test "titres de lieu mal lus : « Bi. », guillemet parasite, sans point, « Eli. »" do
+    book = [
+      {1, 30, "LA PRISON DE VORN"},
+      {1, 10, "Une prison taillée dans un bloc de basalte noir."},
+      {2, 25, "Bi. ENTRÉE"},
+      {2, 10, "Un couloir étroit mène à la première salle."},
+      {2, 25, "B2. HALL D'ENTRÉE"},
+      {2, 10, "Des colonnes de basalte soutiennent la voûte."},
+      {2, 25, "\"B3. CHAMBRE DES VERS"},
+      {2, 10, "Le sol grouille de vers blancs et luisants."},
+      {2, 22, "B4 LE TERRIER DES LOUPS"},
+      {2, 10, "Des ossements jonchent le sol de la tanière."},
+      {3, 25, "B10. LA GRANDE SALLE"},
+      {3, 10, "Une salle immense, ouverte sur le ciel nocturne."},
+      {3, 25, "Bli. LE ROCHER"},
+      {3, 10, "Un rocher se dresse au milieu de la salle."},
+      {3, 25, "B12. LA SORTIE"},
+      {3, 10, "Une porte de bronze donne sur la mer."}
+    ]
+
+    [d] = Analyzer.analyze(lines(book), [], creature_names: @names)["dungeons"]
+    codes = for l <- d["levels"], e <- l["events"], do: e["code"]
+
+    assert codes == ~w(B1 B2 B3 B4 B10 B11 B12)
+  end
 end

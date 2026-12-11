@@ -44,7 +44,10 @@ defmodule AtelierMj.Campaigns.Analyzer do
   @location ~r/^([A-Z]{0,2}\d{1,3})[.,]?\s+(\p{Lu}.{1,80})$/u
   # Même chose lue par OCR : « ES. L'AGORA » (5 lu S), « TI. ENTRÉE » (1 lu I),
   # « ZA. L'ABATTOIR » (4 lu A), « SG. L'ASCENSEUR » (6 lu G).
-  @ocr_location ~r/^([A-Z]{1,2})([\dSOIlGBA]{0,3})\.\s+(\p{Lu}[^\p{Ll}]{1,80})$/u
+  # Titre de lieu mal lu : « Eli. » (E11), « Bi. » (B1), « "P10. » (guillemet
+  # parasite) ; sans point (« K8 LE TERRIER DES LOUPS ») si le numéro est un chiffre.
+  @ocr_location ~r/^[\s"'«“*•-]*([A-Z]{1,2})([\dSOIlGBAi]{0,3})\.\s+(\p{Lu}[^\p{Ll}]{1,80})$/u
+  @ocr_location_bare ~r/^[\s"'«“*•-]*([A-Z]{1,2})(\d{1,3})\s+(\p{Lu}[^\p{Ll}]{2,80})$/u
   @stat_titles ~w(Traits Actions Réactions) ++
                  ["Actions bonus", "Actions légendaires", "Actions de repaire"]
 
@@ -1593,7 +1596,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
         [_, code, name] = Regex.run(@location, text)
         {code, name}
 
-      m = Regex.run(@ocr_location, text) ->
+      m = Regex.run(@ocr_location, text) || Regex.run(@ocr_location_bare, text) ->
         [_, prefix, digits, name] = m
 
         # « ZA. » (Z4), « FS. » (F5), « ZG6. » (Z6) : la deuxième lettre est un chiffre mal lu,
@@ -1608,7 +1611,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
           digits
           |> String.replace("S", "5")
           |> String.replace("O", "0")
-          |> String.replace(~r/[Il]/, "1")
+          |> String.replace(~r/[Ili]/, "1")
           # « SG. L'ASCENSEUR » : S6 ; « Y6G. CASERNE », « ZG6. » : le 6 lu deux fois.
           |> String.replace(~r/6G|G6/, "6")
           |> String.replace("G", "6")
