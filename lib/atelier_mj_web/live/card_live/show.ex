@@ -401,6 +401,7 @@ defmodule AtelierMjWeb.CardLive.Show do
                 <select name="card[kind]" id="card_kind">
                   <option value="monster" selected={@card.kind == "monster"}>Monstre</option>
                   <option value="npc" selected={@card.kind == "npc"}>PNJ</option>
+                  <option value="minor_npc" selected={@card.kind == "minor_npc"}>PNJ mineur</option>
                 </select>
               </div>
             <% else %>

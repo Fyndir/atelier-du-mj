@@ -144,6 +144,11 @@ defmodule AtelierMjWeb.CardsLiveTest do
     assert view |> element("#card-back-preview") |> render() =~ ~s(data-back-kind="npc")
     assert Cards.get_card(user, card.id).kind == "npc"
 
+    view |> form("#card-form", card: %{kind: "minor_npc"}) |> render_change()
+    assert view |> element("#card-back-preview") |> render() =~ "PNJ mineur"
+    assert Cards.get_card(user, card.id).kind == "minor_npc"
+    view |> form("#card-form", card: %{kind: "npc"}) |> render_change()
+
     # Illustration envoyée : elle remplace le motif.
     art =
       file_input(view, "#art-form", :art, [

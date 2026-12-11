@@ -48,6 +48,7 @@
 
 /* --- Types --- */
 .dnd-card-npc { --dc-accent: #2f5d3a; }
+.dnd-card-minor_npc { --dc-accent: #4f7a45; }
 
 /* --- Dos de carte --- */
 .dc-back { padding: 0; position: relative; }
