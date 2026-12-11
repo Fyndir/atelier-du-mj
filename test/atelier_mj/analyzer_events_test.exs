@@ -408,12 +408,13 @@ defmodule AtelierMj.AnalyzerEventsTest do
       {2, 10, "La statue est un molosse pétrifié qui reprend vie la nuit."},
       {2, 25, "A3. LA CAVERNE"},
       {2, 10, "Une vieille chimère y dort. Les marches sont trop hautes pour un cyclope."},
-      {2, 10, "L'automate ressemble à un cyclope de bronze."}
+      {2, 10, "L'automate ressemble à un cyclope de bronze."},
+      {2, 10, "Le gardien est plus grand qu'un ogre. Il explique qu'une harpie niche ici."}
     ]
 
     names =
       ["Molosse", "Pieuvre géante", "Chimère", "Cyclope", "Homme-lézard"] ++
-        ["Homme-lézard, chaman", "Roi/reine lézard", "Roc"]
+        ["Homme-lézard, chaman", "Roi/reine lézard", "Roc", "Ogre", "Harpie"]
 
     [d] = Analyzer.analyze(lines(book), [], creature_names: names)["dungeons"]
     by = Map.new(Enum.flat_map(d["levels"], & &1["creatures"]), &{&1["name"], &1})
@@ -426,5 +427,8 @@ defmodule AtelierMj.AnalyzerEventsTest do
     refute by["Pieuvre géante"]
     assert %{"count" => 1, "location" => "A3. La caverne"} = by["Chimère"]
     refute by["Cyclope"]
+    # « plus grand qu'un ogre » compare ; « explique qu'une harpie » la cite.
+    refute by["Ogre"]
+    assert %{"count" => 1, "location" => "A3. La caverne"} = by["Harpie"]
   end
 end

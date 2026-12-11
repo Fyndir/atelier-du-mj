@@ -56,6 +56,9 @@ defmodule AtelierMj.OrdersTest do
     {:ok, npc} =
       Cards.create_card(user, %{kind: "npc", name: "Contremaître", data: %{"meta" => "Humanoïde"}})
 
+    # Tableau de référence rattaché au PNJ : commandé avec lui.
+    {:ok, table} = Cards.create_card(user, %{kind: "table", name: "Rumeurs", data: %{}})
+    {:ok, npc} = Cards.link_tables(npc, [table.id])
     {:ok, _} = Dungeons.add_card(user, Dungeons.get_level(user, d.id, level.id), npc.id, :npc)
 
     {:ok, _} =
@@ -77,7 +80,8 @@ defmodule AtelierMj.OrdersTest do
     assert board =~ "tapis 8×8 po"
     assert s.tokens == 5
     assert s.big_tokens == ["Ogre"]
-    assert s.cards == 2
+    # PNJ, son tableau de référence, point d'intérêt.
+    assert s.cards == 3
     assert s.gm_cards == 1
   end
 
@@ -131,6 +135,12 @@ defmodule AtelierMj.OrdersTest do
     assert chit.name == goblin.name and chit.quantity == 4
     assert Enum.any?(creates, fn {p, x} -> p == "/gamepart" and x.part_id == "PART-MARKER" end)
     assert {:cart, "SKU-" <> _} = List.last(calls)
+  end
+
+  test "adresses de création du catalogue : préfixe de l'API pas doublé" do
+    alias AtelierMj.Orders.GameCrafter
+    assert GameCrafter.url("/api/boxtop") == "https://www.thegamecrafter.com/api/boxtop"
+    assert GameCrafter.url("/deck") == "https://www.thegamecrafter.com/api/deck"
   end
 
   test "identifiants refusés : la commande échoue avec un message clair" do

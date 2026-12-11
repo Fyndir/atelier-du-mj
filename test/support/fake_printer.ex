@@ -113,6 +113,14 @@ defmodule AtelierMj.FakePrinter do
   def game(_s, id), do: {:ok, %{"id" => id, "sku_id" => "SKU-" <> id}}
 
   @impl true
+  def delete_game(_s, id),
+    do:
+      (
+        record({:delete_game, id})
+        :ok
+      )
+
+  @impl true
   def cart_with(_s, sku),
     do:
       (

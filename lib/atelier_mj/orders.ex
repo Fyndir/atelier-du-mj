@@ -93,14 +93,16 @@ defmodule AtelierMj.Orders do
              subject_id: subject_id,
              name: contents.name,
              status: "pending",
-             options: %{
-               "format" =>
-                 if(params["format"] in Map.keys(@deck_identity),
-                   do: params["format"],
-                   else: "poker"
-                 ),
-               "markers" => params["markers"] in [true, "true"]
-             }
+             options:
+               %{
+                 "format" =>
+                   if(params["format"] in Map.keys(@deck_identity),
+                     do: params["format"],
+                     else: "poker"
+                   ),
+                 "markers" => params["markers"] in [true, "true"]
+               }
+               |> put_replaced(user, params)
            })
            |> Repo.insert() do
       creds = {to_string(params["username"]), to_string(params["password"])}
@@ -112,6 +114,17 @@ defmodule AtelierMj.Orders do
       {:error, _} = e -> e
     end
   end
+
+  # Régénération : le jeu de la commande précédente est supprimé chez
+  # l'imprimeur une fois le nouveau prêt (case « remplacer » cochée).
+  defp put_replaced(options, user, %{"replace" => id, "delete_previous" => "true"}) do
+    case get_order(user, id) do
+      %Order{game_id: game} when is_binary(game) -> Map.put(options, "replaces", game)
+      _ -> options
+    end
+  end
+
+  defp put_replaced(options, _user, _params), do: options
 
   defp run(fun) do
     if Application.get_env(:atelier_mj, :sync_jobs),
@@ -204,10 +217,24 @@ defmodule AtelierMj.Orders do
       maps: maps,
       uncalibrated: uncalibrated,
       tokens: tokens,
-      cards: Cards.get_cards(user, card_ids),
+      cards: with_tables(user, Cards.get_cards(user, card_ids)),
       events: events,
       cover: cover
     }
+  end
+
+  # Tableaux de référence rattachés aux cartes (domaines d'un dieu, rumeurs
+  # d'un PNJ) : rangés sur aucun niveau, ils partent avec leur carte.
+  defp with_tables(user, cards) do
+    ids = MapSet.new(cards, & &1.id)
+
+    tables =
+      cards
+      |> Enum.flat_map(&(&1.table_ids || []))
+      |> Enum.uniq()
+      |> Enum.reject(&MapSet.member?(ids, &1))
+
+    cards ++ Cards.get_cards(user, tables)
   end
 
   @doc "Dimensions d'un plan à l'échelle, en pouces."
@@ -391,6 +418,7 @@ defmodule AtelierMj.Orders do
 
         {:ok, game} = p.game(s, game["id"])
         {:ok, cart_url} = p.cart_with(s, game["sku_id"])
+        st = replace_previous(st)
 
         warnings =
           Enum.reverse(st.warnings) ++
@@ -433,6 +461,15 @@ defmodule AtelierMj.Orders do
     order = progress(st.order, %{progress: pct, message: message})
     fun.(%{st | order: order})
   end
+
+  defp replace_previous(%{order: %{options: %{"replaces" => old}}} = st) when is_binary(old) do
+    case st.p.delete_game(st.s, old) do
+      :ok -> warn(st, "Ancien jeu supprimé chez The Game Crafter.")
+      _ -> warn(st, "Ancien jeu non supprimé : supprimez-le sur le site de The Game Crafter.")
+    end
+  end
+
+  defp replace_previous(st), do: st
 
   defp warn(st, msg), do: %{st | warnings: [msg | st.warnings]}
 

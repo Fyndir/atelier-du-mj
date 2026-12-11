@@ -2260,9 +2260,22 @@ defmodule AtelierMj.Campaigns.Analyzer do
   @copulas ~w(est et son etait devient)
 
   # Comparaison : « plus petites qu'un cyclope », « même pour un minotaure ».
-  @comparisons ~w(qu que comme pour tel telle)
+  # « qu' » seul ne compare pas : « il explique qu'une guenaude est arrivée ».
+  @comparisons ~w(comme pour tel telle)
+  # Mots déjà mis au singulier : « plus » se lit « plu ».
+  @comparatives ~w(plu moin aussi autant si meme davantage mieu pire moindre)
 
-  defp compared?(words, i), do: i > 0 and elem(words, i - 1) in @comparisons
+  defp compared?(words, i) when i > 0 do
+    case elem(words, i - 1) do
+      w when w in ~w(qu que) ->
+        Enum.any?(max(i - 7, 0)..(i - 2)//1, &(elem(words, &1) in @comparatives))
+
+      w ->
+        w in @comparisons
+    end
+  end
+
+  defp compared?(_words, _i), do: false
 
   defp depicted?(words, i) do
     before = for k <- max(i - 12, 0)..(i - 1)//1, do: elem(words, k)
