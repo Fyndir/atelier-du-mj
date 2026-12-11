@@ -73,6 +73,7 @@ defmodule AtelierMjWeb.DungeonLive.Play do
       level: level,
       all_events: all_events,
       events: events,
+      event_creatures: Dungeons.creatures_by_event(dungeon),
       monsters: if(level, do: Dungeons.level_cards(user, level, :npc), else: []),
       items: if(level, do: Dungeons.level_cards(user, level, :item), else: []),
       pieces: if(level, do: Dungeons.list_pieces(level), else: []),
@@ -208,7 +209,7 @@ defmodule AtelierMjWeb.DungeonLive.Play do
 
       event ->
         n =
-          for {card, count} <- Links.monsters(event.text, monsters), reduce: 0 do
+          for {card, count} <- event_monsters(socket, event, monsters), reduce: 0 do
             acc ->
               {:ok, k} = Dungeons.spawn_pieces(user, level, card.id, count, event)
               acc + k
@@ -270,6 +271,14 @@ defmodule AtelierMjWeb.DungeonLive.Play do
   def handle_event("clear_pieces", _params, socket) do
     Dungeons.clear_pieces(socket.assigns.level)
     {:noreply, reload_pieces(socket)}
+  end
+
+  # Créatures rattachées au point d'intérêt, sinon celles que cite son texte.
+  defp event_monsters(socket, event, monsters) do
+    case socket.assigns.event_creatures[event.id] do
+      [_ | _] = creatures -> Enum.map(creatures, &{&1.card, &1.count})
+      _ -> Links.monsters(event.text, monsters)
+    end
   end
 
   defp replace_event(socket, event) do
@@ -475,6 +484,7 @@ defmodule AtelierMjWeb.DungeonLive.Play do
       monsters={@monsters}
       items={@items}
       all_events={@all_events}
+      creatures={@event_creatures[@selected.id] || []}
       has_map={@level.map != nil}
       levels={@dungeon.levels}
     />
@@ -484,7 +494,12 @@ defmodule AtelierMjWeb.DungeonLive.Play do
   defp poi_modal(assigns) do
     assigns =
       assign(assigns,
-        found_monsters: Links.monsters(assigns.event.text, assigns.monsters),
+        # Créatures rattachées au point, sinon celles que cite son texte.
+        found_monsters:
+          if(assigns.creatures != [],
+            do: Enum.map(assigns.creatures, &{&1.card, &1.count}),
+            else: Links.monsters(assigns.event.text, assigns.monsters)
+          ),
         found_items: Links.items(assigns.event.text, assigns.items),
         refs: Links.refs(assigns.event.text, assigns.all_events, assigns.event)
       )

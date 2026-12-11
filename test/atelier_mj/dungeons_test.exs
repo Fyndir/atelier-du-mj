@@ -147,4 +147,43 @@ defmodule AtelierMj.DungeonsTest do
                {5, "O8. Chambre"}
              ]
   end
+
+  test "créatures d'un point d'intérêt : sur son étage, modifiables", %{user: user} do
+    {:ok, d} = Dungeons.create_dungeon(user, %{"name" => "Temple", "levels" => "2"})
+    [haut, bas] = d.levels
+
+    {:ok, tapis} =
+      Cards.create_card(user, %{kind: "monster", name: "Tapis étrangleur", data: %{}})
+
+    {:ok, o7} = Dungeons.add_event(d, %{"title" => "O7. Grotte", "level_id" => haut.id})
+    {:ok, o8} = Dungeons.add_event(d, %{"title" => "O8. Chambre", "level_id" => haut.id})
+
+    quantity = fn level ->
+      level = Dungeons.get_level(user, d.id, level.id)
+      sheet = Dungeons.level_sheet(user, level)
+      token = Tokens.list_tokens(user) |> Enum.find(&(&1.card_id == tapis.id))
+      item = token && Enum.find(sheet.items, &(&1.token_id == token.id))
+      cards = Enum.map(Dungeons.level_cards(user, level, :npc), & &1.name)
+      {(item && item.quantity) || 0, "Tapis étrangleur" in cards}
+    end
+
+    {:ok, [_]} = Dungeons.set_event_creature(user, o7, tapis.id, 2)
+    {:ok, _} = Dungeons.set_event_creature(user, o8, tapis.id, 1)
+    assert quantity.(haut) == {3, true}
+
+    # O7 descend : ses deux tapis avec lui ; celui d'O8 reste.
+    {:ok, o7} = Dungeons.update_event(o7, %{"level_id" => bas.id})
+    assert quantity.(haut) == {1, true}
+    assert quantity.(bas) == {2, true}
+
+    # Plus de tapis en O8 : la carte quitte l'étage.
+    {:ok, []} = Dungeons.set_event_creature(user, o8, tapis.id, 0)
+    assert quantity.(haut) == {0, false}
+
+    {:ok, [%{count: 3}]} = Dungeons.set_event_creature(user, o7, tapis.id, 3)
+    assert quantity.(bas) == {3, true}
+
+    {:ok, _} = Dungeons.delete_event(o7)
+    assert quantity.(bas) == {0, false}
+  end
 end

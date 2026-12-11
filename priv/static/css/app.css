@@ -379,3 +379,11 @@ h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
 .variant-rule { border-left: 4px solid var(--accent, #8a5a1f); background: rgba(138, 90, 31, .08); border-radius: 8px; padding: .6rem .8rem; margin: .8rem 0; }
 .variant-rule h4 { margin: 0 0 .2rem; }
 .variant-rule textarea { width: 100%; margin-top: .4rem; font: inherit; }
+
+/* Créatures d'un point d'intérêt : elles suivent son étage */
+.event-item { border-top: 1px solid var(--line); }
+.event-item .event-row { border-top: 0; }
+.event-creatures { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; padding: 0 0 .6rem 2.4rem; }
+.event-creature { display: inline-flex; align-items: center; gap: .3rem; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: .1rem .3rem .1rem .6rem; }
+.event-creature-count { width: 3.6rem; padding: .15rem .3rem; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+.event-creature-add select { padding: .25rem .4rem; border: 1px solid var(--line); border-radius: 6px; font: inherit; }

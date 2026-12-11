@@ -475,6 +475,10 @@ defmodule AtelierMj.Campaigns do
         end)
       end)
 
+    # Créatures rattachées à leurs lieux ; un lieu rangé sur un autre plan y
+    # emmène ses créatures.
+    st = link_creatures(st, dungeon)
+
     # Points d'intérêt numérotés comme leurs codes (O7 avant O8, même rangé
     # sur un autre plan).
     Dungeons.renumber_events_by_code(dungeon)
@@ -606,6 +610,14 @@ defmodule AtelierMj.Campaigns do
     {st, card} = named_card(st, card, creature["named"])
 
     if card do
+      st =
+        Map.update(
+          st,
+          :creature_links,
+          [{level.id, card, creature}],
+          &[{level.id, card, creature} | &1]
+        )
+
       {:ok, level} = Dungeons.add_card(st.user, level, card.id, :npc)
 
       # Jeton : un par créature présente.
@@ -635,6 +647,47 @@ defmodule AtelierMj.Campaigns do
       st
     end
   end
+
+  # Chaque créature est rattachée aux points d'intérêt où le livre la place
+  # (« O7. Grotte de l'oracle » : le tapis étrangleur). Un lieu rangé sur un
+  # autre plan que la créature y emmène ses jetons.
+  defp link_creatures(st, dungeon) do
+    by_title = Map.new(Dungeons.list_events(dungeon), &{event_key(&1.title), &1})
+
+    for {level_id, card, creature} <- Enum.reverse(st[:creature_links] || []),
+        {label, count} <- creature_places(creature),
+        event = by_title[event_key(label)] do
+      {event, card, level_id, count}
+    end
+    |> Enum.group_by(fn {event, card, _, _} -> {event.id, card.id} end)
+    |> Enum.each(fn {_, [{event, card, _, _} | _] = group} ->
+      total = group |> Enum.map(&elem(&1, 3)) |> Enum.sum()
+      Dungeons.link_creature(event, card, total, sync: false)
+
+      for {_, _, level_id, count} <- group, level_id != event.level_id do
+        Dungeons.shift_creature(st.user, level_id, card, -count)
+        Dungeons.shift_creature(st.user, event.level_id, card, count)
+      end
+    end)
+
+    Map.put(st, :creature_links, [])
+  end
+
+  defp creature_places(creature) do
+    case creature["locations"] do
+      [%{} | _] = places ->
+        for p <- places, is_binary(p["location"]), do: {p["location"], p["count"] || 1}
+
+      _ ->
+        case String.split(creature["location"] || "", " ; ", trim: true) do
+          [one] -> [{one, creature["count"] || 1}]
+          many -> Enum.map(many, &{&1, 1})
+        end
+    end
+  end
+
+  defp event_key(title),
+    do: title |> String.slice(0, 120) |> String.trim() |> String.downcase()
 
   # Tableaux cités par la carte (fiche ou objet) : rattachés à elle.
   defp link_tables(st, card, ids) when is_list(ids) and ids != [] do

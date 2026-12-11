@@ -238,7 +238,8 @@ defmodule AtelierMjWeb.DungeonLive.Show do
       event ->
         case Dungeons.update_event(event, attrs) do
           {:ok, _} ->
-            {:noreply, load_events(socket)}
+            # Changement d'étage : ses créatures le suivent.
+            {:noreply, reload(socket)}
 
           {:error, _} ->
             {:noreply, put_flash(socket, :error, "Titre du point d'intérêt obligatoire.")}
@@ -248,7 +249,29 @@ defmodule AtelierMjWeb.DungeonLive.Show do
 
   def handle_event("delete_event", %{"id" => id}, socket) do
     if e = Dungeons.get_event(socket.assigns.dungeon, id), do: Dungeons.delete_event(e)
-    {:noreply, load_events(socket)}
+    {:noreply, reload(socket)}
+  end
+
+  # Créatures d'un point d'intérêt : nombre modifié (0 la retire) ou ajout.
+  def handle_event("set_creature", %{"event_id" => eid, "card_id" => cid} = params, socket) do
+    user = socket.assigns.current_user
+
+    with {cid, ""} <- Integer.parse(cid),
+         %{} = event <- Dungeons.get_event(socket.assigns.dungeon, eid) do
+      current =
+        Enum.find(socket.assigns.event_creatures[event.id] || [], &(&1.card_id == cid))
+
+      count =
+        cond do
+          params["add"] -> ((current && current.count) || 0) + 1
+          true -> parse_count(params["count"])
+        end
+
+      Dungeons.set_event_creature(user, event, cid, count)
+      {:noreply, reload(socket)}
+    else
+      _ -> {:noreply, socket}
+    end
   end
 
   @impl true
@@ -401,8 +424,26 @@ defmodule AtelierMjWeb.DungeonLive.Show do
     |> load_events()
   end
 
-  defp load_events(socket),
-    do: assign(socket, events: Dungeons.list_events(socket.assigns.dungeon))
+  defp load_events(socket) do
+    dungeon = socket.assigns.dungeon
+
+    assign(socket,
+      events: Dungeons.list_events(dungeon),
+      event_creatures: Dungeons.creatures_by_event(dungeon),
+      creature_choices:
+        socket.assigns.current_user
+        |> Cards.list_cards()
+        |> Enum.filter(&Card.stat_block?(&1.kind))
+        |> Enum.sort_by(&String.downcase(&1.name))
+    )
+  end
+
+  defp parse_count(v) do
+    case Integer.parse(to_string(v || "")) do
+      {n, _} -> max(n, 0)
+      :error -> 0
+    end
+  end
 
   defp load_level(socket) do
     user = socket.assigns.current_user
@@ -718,52 +759,95 @@ defmodule AtelierMjWeb.DungeonLive.Show do
         déclencheurs) est imprimée pour le MJ.
       </p>
       <p :if={@events == []} class="muted">Aucun point d'intérêt.</p>
-      <form :for={e <- @events} id={"event-#{e.id}"} class="event-row" phx-change="save_event">
-        <input type="hidden" name="event_id" value={e.id} />
-        <span class="event-number">{AtelierMj.Dungeons.Links.code(e) || e.number}</span>
-        <div class="event-fields">
-          <div class="field-row">
-            <input
-              type="text"
-              name="event[title]"
-              value={e.title}
-              aria-label="Titre"
-              placeholder="Titre"
-              phx-debounce="500"
-            />
-            <input
-              type="text"
-              name="event[trigger]"
-              value={e.trigger}
-              aria-label="Déclencheur"
-              placeholder="Quand / où (pour le MJ)"
-              phx-debounce="500"
-            />
-            <select name="event[level_id]" aria-label="Étage">
-              <option value="">Tout le donjon</option>
-              <option :for={l <- @dungeon.levels} value={l.id} selected={e.level_id == l.id}>
-                {l.name}
-              </option>
-            </select>
+      <div :for={e <- @events} class="event-item" id={"event-item-#{e.id}"}>
+        <form id={"event-#{e.id}"} class="event-row" phx-change="save_event">
+          <input type="hidden" name="event_id" value={e.id} />
+          <span class="event-number">{AtelierMj.Dungeons.Links.code(e) || e.number}</span>
+          <div class="event-fields">
+            <div class="field-row">
+              <input
+                type="text"
+                name="event[title]"
+                value={e.title}
+                aria-label="Titre"
+                placeholder="Titre"
+                phx-debounce="500"
+              />
+              <input
+                type="text"
+                name="event[trigger]"
+                value={e.trigger}
+                aria-label="Déclencheur"
+                placeholder="Quand / où (pour le MJ)"
+                phx-debounce="500"
+              />
+              <select name="event[level_id]" aria-label="Étage">
+                <option value="">Tout le donjon</option>
+                <option :for={l <- @dungeon.levels} value={l.id} selected={e.level_id == l.id}>
+                  {l.name}
+                </option>
+              </select>
+            </div>
+            <textarea
+              name="event[text]"
+              rows="2"
+              aria-label="Texte de la carte"
+              placeholder="Texte lu ou montré aux joueurs"
+              phx-debounce="700"
+            >{e.text}</textarea>
           </div>
-          <textarea
-            name="event[text]"
-            rows="2"
-            aria-label="Texte de la carte"
-            placeholder="Texte lu ou montré aux joueurs"
-            phx-debounce="700"
-          >{e.text}</textarea>
+          <button
+            type="button"
+            class="btn btn-small btn-danger"
+            phx-click="delete_event"
+            phx-value-id={e.id}
+            aria-label={"Supprimer le point d'intérêt #{e.number}"}
+          >
+            ✕
+          </button>
+        </form>
+        <div class="event-creatures" id={"event-creatures-#{e.id}"}>
+          <span class="small muted">Créatures :</span>
+          <form
+            :for={c <- @event_creatures[e.id] || []}
+            class="event-creature"
+            id={"event-creature-#{c.id}"}
+            phx-change="set_creature"
+          >
+            <input type="hidden" name="event_id" value={e.id} />
+            <input type="hidden" name="card_id" value={c.card_id} />
+            <.link navigate={~p"/cards/#{c.card_id}"}>{c.card.name}</.link>
+            <input
+              type="number"
+              name="count"
+              min="0"
+              value={c.count}
+              class="event-creature-count"
+              aria-label={"Nombre : #{c.card.name}"}
+              phx-debounce="400"
+            />
+            <button
+              type="button"
+              class="btn btn-small"
+              phx-click="set_creature"
+              phx-value-event_id={e.id}
+              phx-value-card_id={c.card_id}
+              phx-value-count="0"
+              aria-label={"Retirer #{c.card.name}"}
+            >
+              ✕
+            </button>
+          </form>
+          <form class="event-creature-add" id={"event-creature-add-#{e.id}"} phx-change="set_creature">
+            <input type="hidden" name="event_id" value={e.id} />
+            <input type="hidden" name="add" value="1" />
+            <select name="card_id" aria-label="Ajouter une créature">
+              <option value="">+ Créature…</option>
+              <option :for={card <- @creature_choices} value={card.id}>{card.name}</option>
+            </select>
+          </form>
         </div>
-        <button
-          type="button"
-          class="btn btn-small btn-danger"
-          phx-click="delete_event"
-          phx-value-id={e.id}
-          aria-label={"Supprimer le point d'intérêt #{e.number}"}
-        >
-          ✕
-        </button>
-      </form>
+      </div>
     </section>
     """
   end
