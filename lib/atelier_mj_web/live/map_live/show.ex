@@ -23,6 +23,9 @@ defmodule AtelierMjWeb.MapLive.Show do
       map ->
         calibrated = DungeonMap.calibrated?(map)
 
+        if connected?(socket),
+          do: Phoenix.PubSub.subscribe(AtelierMj.PubSub, Maps.topic(map))
+
         {:ok,
          socket
          |> assign(
@@ -350,12 +353,56 @@ defmodule AtelierMjWeb.MapLive.Show do
     {:noreply, socket |> assign(map: map) |> put_flash(:info, "Image d'origine restaurée.")}
   end
 
+  def handle_event("upscale", _params, socket) do
+    case Maps.upscale(socket.assigns.map) do
+      {:ok, map} ->
+        {:noreply, assign(socket, map: map)}
+
+      {:error, reason} ->
+        {:noreply, put_flash(socket, :error, upscale_error(reason))}
+    end
+  end
+
+  def handle_event("undo_upscale", _params, socket) do
+    {:ok, map} = Maps.undo_upscale(socket.assigns.map)
+
+    {:noreply,
+     socket
+     |> assign(map: map)
+     |> assign_print_form(Maps.change_print_settings(map))
+     |> assign_plan()
+     |> put_flash(:info, "Image d'avant l'agrandissement restaurée.")}
+  end
+
   def handle_event("delete", _params, socket) do
     {:ok, _} = Maps.delete_map(socket.assigns.map)
     {:noreply, socket |> put_flash(:info, "Map supprimée.") |> push_navigate(to: ~p"/")}
   end
 
+  @impl true
+  def handle_info({:map, map}, socket) do
+    socket =
+      socket
+      |> assign(map: map)
+      |> assign_print_form(Maps.change_print_settings(map))
+      |> assign_plan()
+
+    {:noreply,
+     case map.upscale_status do
+       "failed" -> put_flash(socket, :error, "L'agrandissement a échoué.")
+       nil -> put_flash(socket, :info, "Image agrandie : #{map.width_px} × #{map.height_px} px.")
+       _ -> socket
+     end}
+  end
+
   # --- Interne -----------------------------------------------------------------
+  defp upscale_error(:already), do: "Cette image est déjà agrandie."
+  defp upscale_error(:running), do: "Agrandissement déjà en cours."
+
+  defp upscale_error(:too_large),
+    do: "Image déjà en haute résolution (plus de #{AtelierMj.Upscaler.max_side()} px de côté)."
+
+  defp upscale_error(:unavailable), do: "Agrandissement par IA indisponible sur ce serveur."
 
   defp handle_cleaned_progress(:cleaned, entry, socket) do
     if entry.done? do
@@ -637,6 +684,42 @@ defmodule AtelierMjWeb.MapLive.Show do
       </section>
 
       <aside class="panel">
+        <section class="panel-block" id="upscale-panel">
+          <h2>Qualité d'impression</h2>
+          <p :if={DungeonMap.calibrated?(@map)} class="muted" id="print-dpi">
+            Résolution à l'impression : {round(@map.cell_w_px / @map.cell_size_in)} ppp
+            ({@map.width_px} × {@map.height_px} px).
+          </p>
+          <%= cond do %>
+            <% @map.upscale_status == "running" -> %>
+              <p class="alert alert-info" id="upscale-status">
+                Agrandissement par IA en cours… (quelques minutes, vous pouvez quitter la page)
+              </p>
+            <% DungeonMap.upscaled?(@map) -> %>
+              <p class="hint" id="upscale-status">
+                Image agrandie ×4 par IA.
+                <button type="button" class="btn btn-small" phx-click="undo_upscale" id="undo-upscale">
+                  Revenir à l'image d'avant
+                </button>
+              </p>
+            <% true -> %>
+              <p class="muted">
+                Agrandit l'image ×4 par IA (Real-ESRGAN) : contours et grille plus nets à
+                l'impression. Le détail ajouté est deviné ; l'image d'avant est gardée.
+              </p>
+              <p :if={@map.upscale_status == "failed"} class="alert alert-error">
+                Le dernier agrandissement a échoué.
+              </p>
+              <.button
+                phx-click="upscale"
+                id="upscale-button"
+                disabled={max(@map.width_px, @map.height_px) > AtelierMj.Upscaler.max_side()}
+              >
+                Agrandir par IA (×4)
+              </.button>
+          <% end %>
+        </section>
+
         <section class="panel-block" id="text-panel">
           <h2>Textes et numéros</h2>
           <form id="cleaned-upload-form" phx-change="validate_cleaned" hidden>

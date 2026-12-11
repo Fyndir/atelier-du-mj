@@ -17,6 +17,18 @@ WORKDIR /assets
 COPY assets/package.json assets/package-lock.json assets/vendor.mjs ./
 RUN npm ci --no-audit --no-fund && npm run vendor
 
+# --- Real-ESRGAN (agrandissement des maps par IA, sur processeur via Vulkan) ---
+FROM ${RUNNER_IMAGE} AS esrgan
+RUN apt-get update -y \
+  && apt-get install -y --no-install-recommends curl ca-certificates unzip \
+  && curl -sSL -o /tmp/r.zip https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-ubuntu.zip \
+  && echo "e5aa6eb131234b87c0c51f82b89390f5e3e642b7b70f2b9bbe95b6a285a40c96  /tmp/r.zip" | sha256sum -c \
+  && unzip -q /tmp/r.zip -d /tmp/r \
+  && mkdir -p /opt/realesrgan/models \
+  && cp /tmp/r/realesrgan-ncnn-vulkan /opt/realesrgan/ \
+  && cp /tmp/r/models/realesr-animevideov3-x4.* /opt/realesrgan/models/ \
+  && chmod +x /opt/realesrgan/realesrgan-ncnn-vulkan
+
 # --- Build ----------------------------------------------------------------------
 FROM ${BUILDER_IMAGE} AS build
 
@@ -50,9 +62,12 @@ RUN mix release
 FROM ${RUNNER_IMAGE} AS runner
 
 RUN apt-get update -y \
-  && apt-get install -y --no-install-recommends libstdc++6 openssl libncurses6 locales ca-certificates curl poppler-utils mupdf-tools tesseract-ocr tesseract-ocr-fra chromium fonts-dejavu-core \
+  && apt-get install -y --no-install-recommends libstdc++6 openssl libncurses6 locales ca-certificates curl poppler-utils mupdf-tools tesseract-ocr tesseract-ocr-fra chromium fonts-dejavu-core libvulkan1 mesa-vulkan-drivers libgomp1 \
   && rm -rf /var/lib/apt/lists/* \
   && sed -i '/en_US.UTF-8/s/^# //g' /etc/locale.gen && locale-gen
+
+COPY --from=esrgan /opt/realesrgan /opt/realesrgan
+RUN ln -s /opt/realesrgan/realesrgan-ncnn-vulkan /usr/local/bin/realesrgan-ncnn-vulkan
 
 ENV LANG=en_US.UTF-8 LANGUAGE=en_US:en LC_ALL=en_US.UTF-8 \
     MIX_ENV=prod PHX_SERVER=true PORT=4000 \

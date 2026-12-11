@@ -19,6 +19,13 @@ defmodule AtelierMj.Application do
     opts = [strategy: :one_for_one, name: AtelierMj.Supervisor]
 
     with {:ok, pid} <- Supervisor.start_link(children, opts) do
+      # Ne bloque jamais le démarrage (base pas encore migrée, par exemple).
+      try do
+        AtelierMj.Maps.reset_interrupted_upscales()
+      rescue
+        _ -> :ok
+      end
+
       Logger.info("L'Atelier du MJ démarré (version #{Application.spec(:atelier_mj, :vsn)})",
         event: :app_started
       )

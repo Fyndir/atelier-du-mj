@@ -3,7 +3,7 @@ defmodule AtelierMj.Maps do
   import Ecto.Query
   require Logger
 
-  alias AtelierMj.{Repo, Storage}
+  alias AtelierMj.{Repo, Storage, Upscaler}
   alias AtelierMj.Maps.DungeonMap
   alias AtelierMj.Printing.{Paper, Tiler}
 
@@ -116,6 +116,11 @@ defmodule AtelierMj.Maps do
   @doc "Revient à l'image d'origine (avant effacement des textes)."
   def restore_original(%DungeonMap{original_image_path: nil} = map), do: {:ok, map}
 
+  # Agrandie après nettoyage : on revient d'abord à l'image nettoyée, à sa taille.
+  def restore_original(%DungeonMap{upscaled_from_path: p} = map) when is_binary(p) do
+    with {:ok, map} <- undo_upscale(map), do: restore_original(map)
+  end
+
   def restore_original(%DungeonMap{} = map) do
     cleaned = map.image_path
 
@@ -148,10 +153,147 @@ defmodule AtelierMj.Maps do
     end
   end
 
+  # --- Agrandissement par IA ---------------------------------------------------------------
+
+  def topic(%DungeonMap{id: id}), do: "map:#{id}"
+
+  @doc """
+  Agrandit l'image ×4 par IA, en tâche de fond. L'image d'avant est gardée pour
+  revenir en arrière ; le calibrage suit (les points d'intérêt et les jetons sont
+  en fractions du plan et ne bougent pas). Prévient par PubSub (`{:map, map}`).
+  """
+  def upscale(%DungeonMap{} = map) do
+    cond do
+      DungeonMap.upscaled?(map) -> {:error, :already}
+      map.upscale_status == "running" -> {:error, :running}
+      max(map.width_px, map.height_px) > Upscaler.max_side() -> {:error, :too_large}
+      not Upscaler.available?() -> {:error, :unavailable}
+      true -> start_upscale(map)
+    end
+  end
+
+  defp start_upscale(map) do
+    {:ok, map} =
+      map |> DungeonMap.upscale_changeset(%{upscale_status: "running"}) |> Repo.update()
+
+    run(fn -> do_upscale(map) end)
+    {:ok, map}
+  end
+
+  defp do_upscale(map) do
+    {:ok, src} = Storage.absolute_path(map.image_path)
+
+    dest =
+      Path.join(System.tmp_dir!(), "upscale-#{map.id}-#{System.unique_integer([:positive])}.jpg")
+
+    started = System.monotonic_time(:second)
+
+    result =
+      with :ok <- Upscaler.upscale(src, dest),
+           {:ok, rel, info} <- Storage.store_image(dest, map.user_id, :maps) do
+        fx = info.width / map.width_px
+        fy = info.height / map.height_px
+
+        map
+        |> DungeonMap.upscale_changeset(
+          %{
+            image_path: rel,
+            content_type: info.content_type,
+            upscaled_from_path: map.image_path,
+            upscaled_from_content_type: map.content_type,
+            upscale_status: nil,
+            width_px: info.width,
+            height_px: info.height
+          }
+          |> Map.merge(scaled_calibration(map, fx, fy))
+        )
+        |> Repo.update()
+      end
+
+    File.rm(dest)
+
+    map =
+      case result do
+        {:ok, map} ->
+          Logger.info(
+            "Image agrandie par IA « #{map.name} » : #{map.width_px}×#{map.height_px}px en #{System.monotonic_time(:second) - started} s",
+            event: :map_upscaled,
+            map_id: map.id
+          )
+
+          map
+
+        error ->
+          Logger.error("Agrandissement impossible pour « #{map.name} » : #{inspect(error)}",
+            event: :map_upscale_failed,
+            map_id: map.id
+          )
+
+          {:ok, map} =
+            map |> DungeonMap.upscale_changeset(%{upscale_status: "failed"}) |> Repo.update()
+
+          map
+      end
+
+    Phoenix.PubSub.broadcast(AtelierMj.PubSub, topic(map), {:map, map})
+    map
+  end
+
+  @doc "Revient à l'image d'avant l'agrandissement."
+  def undo_upscale(%DungeonMap{upscaled_from_path: nil} = map), do: {:ok, map}
+
+  def undo_upscale(%DungeonMap{} = map) do
+    {:ok, path} = Storage.absolute_path(map.upscaled_from_path)
+
+    with {:ok, info} <- AtelierMj.ImageInfo.read(path),
+         {:ok, updated} <-
+           map
+           |> DungeonMap.upscale_changeset(
+             %{
+               image_path: map.upscaled_from_path,
+               content_type: map.upscaled_from_content_type,
+               upscaled_from_path: nil,
+               upscaled_from_content_type: nil,
+               upscale_status: nil,
+               width_px: info.width,
+               height_px: info.height
+             }
+             |> Map.merge(
+               scaled_calibration(map, info.width / map.width_px, info.height / map.height_px)
+             )
+           )
+           |> Repo.update() do
+      Storage.delete(map.image_path)
+      {:ok, updated}
+    end
+  end
+
+  @doc "Au démarrage : un agrandissement interrompu par un redémarrage est marqué en échec."
+  def reset_interrupted_upscales do
+    from(m in DungeonMap, where: m.upscale_status == "running")
+    |> Repo.update_all(set: [upscale_status: "failed"])
+  end
+
+  defp scaled_calibration(map, fx, fy) do
+    %{
+      cell_w_px: map.cell_w_px && map.cell_w_px * fx,
+      cell_h_px: map.cell_h_px && map.cell_h_px * fy,
+      offset_x: (map.offset_x || 0.0) * fx,
+      offset_y: (map.offset_y || 0.0) * fy
+    }
+  end
+
+  defp run(fun) do
+    if Application.get_env(:atelier_mj, :sync_jobs),
+      do: fun.(),
+      else: Task.Supervisor.start_child(AtelierMj.TaskSupervisor, fun)
+  end
+
   def delete_map(%DungeonMap{} = map) do
     with {:ok, map} <- Repo.delete(map) do
       Storage.delete(map.image_path)
       if map.original_image_path, do: Storage.delete(map.original_image_path)
+      if map.upscaled_from_path, do: Storage.delete(map.upscaled_from_path)
       Logger.info("Carte supprimée « #{map.name} »", event: :map_deleted, map_id: map.id)
       {:ok, map}
     end

@@ -22,6 +22,9 @@ defmodule AtelierMj.Maps.DungeonMap do
     field :clean_requested, :boolean, default: false
     field :original_image_path, :string
     field :original_content_type, :string
+    field :upscaled_from_path, :string
+    field :upscaled_from_content_type, :string
+    field :upscale_status, :string
     # Tuiles décochées au calibrage : pas imprimées par défaut.
     field :excluded_tiles, {:array, :string}, default: []
     field :gridless, :boolean, default: false
@@ -100,6 +103,24 @@ defmodule AtelierMj.Maps.DungeonMap do
   end
 
   def cleaned?(%__MODULE__{original_image_path: path}), do: is_binary(path)
+  def upscaled?(%__MODULE__{upscaled_from_path: path}), do: is_binary(path)
+
+  @doc "Changement d'image par l'agrandissement IA : dimensions et calibrage suivent."
+  def upscale_changeset(map, attrs) do
+    cast(map, attrs, [
+      :image_path,
+      :content_type,
+      :upscaled_from_path,
+      :upscaled_from_content_type,
+      :upscale_status,
+      :width_px,
+      :height_px,
+      :cell_w_px,
+      :cell_h_px,
+      :offset_x,
+      :offset_y
+    ])
+  end
 
   def calibrated?(%__MODULE__{gridless: true}), do: false
   def calibrated?(%__MODULE__{cell_w_px: w, cell_h_px: h}), do: is_number(w) and is_number(h)
