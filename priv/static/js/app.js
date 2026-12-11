@@ -817,7 +817,27 @@
         const p = this.center();
         this.mark.hidden = false;
         Object.assign(this.mark.style, { left: pct(p.x), top: pct(p.y) });
+        this.drawWindow(p, (c && c.zoom) || 1);
       }
+    },
+    // Dos de carte : partie de l'image visible dans le cadre, comme le navigateur
+    // la calcule (« cover », object-position sur le point, puis zoom sur ce point).
+    drawWindow(p, zoom) {
+      const win = this.el.querySelector("[data-window]");
+      const ratio = parseFloat(this.el.dataset.ratio || "0");
+      const iw = this.img.naturalWidth, ih = this.img.naturalHeight;
+      if (!win || !ratio || !iw || !ih) return;
+      const axis = (point, visible) => {
+        const start = point * (1 - visible);
+        return { start: start + point * visible * (1 - 1 / zoom), size: visible / zoom };
+      };
+      const x = axis(p.x, Math.min(1, (ih * ratio) / iw));
+      const y = axis(p.y, Math.min(1, iw / (ih * ratio)));
+      const pct = (v) => 100 * v + "%";
+      win.hidden = false;
+      Object.assign(win.style, {
+        left: pct(x.start), top: pct(y.start), width: pct(x.size), height: pct(y.size),
+      });
     },
   };
 

@@ -18,6 +18,50 @@ defmodule AtelierMj.Tokens.Framing do
 
   @doc "Cadrage du fichier image `path`, ou nil."
   def crop(path) do
+    face_crop(path) || subject_crop_of(path)
+  end
+
+  # Un visage net (personnage, PNJ) : la tête, avec un peu d'air et les épaules.
+  defp face_crop(path) do
+    with {:ok, info} <- AtelierMj.ImageInfo.read(path),
+         [_ | _] = faces <- AtelierMj.Faces.detect(path) do
+      face_square(faces, info.width, info.height)
+    else
+      _ -> nil
+    end
+  end
+
+  @doc """
+  Carré autour du visage le plus marquant (grand et sûr) : environ 2,6 fois sa
+  taille, la tête dans le haut du carré. Nil sans visage assez sûr.
+  """
+  def face_square(faces, iw, ih) do
+    faces
+    |> Enum.filter(&(&1["score"] >= 0.65))
+    |> Enum.max_by(&(&1["w"] * iw * &1["h"] * ih * &1["score"]), fn -> nil end)
+    |> case do
+      nil ->
+        nil
+
+      f ->
+        fw = f["w"] * iw
+        fh = f["h"] * ih
+        short = min(iw, ih)
+        side = (max(fw, fh) * 2.6) |> max(short * 0.3) |> min(short)
+        cx = (f["x"] + f["w"] / 2) * iw
+        cy = (f["y"] + f["h"] / 2) * ih + fh * 0.35
+
+        fractions(
+          clamp(cx - side / 2, 0, iw - side),
+          clamp(cy - side / 2, 0, ih - side),
+          side,
+          iw,
+          ih
+        )
+    end
+  end
+
+  defp subject_crop_of(path) do
     with exe when is_binary(exe) <- System.find_executable("mutool"),
          {:ok, {w, h, pixels}} <- render(exe, path) do
       subject_crop(w, h, gray(pixels), skin(pixels))
@@ -192,6 +236,31 @@ defmodule AtelierMj.Tokens.Framing do
 
     side = side |> max(min_side) |> min(short)
     fractions(clamp(cx - side / 2, 0, w - side), clamp(cy - side / 2, 0, h - side), side, w, h)
+  end
+
+  @doc """
+  Cadrage automatique d'une illustration au dos d'une carte (portrait, rapport
+  largeur / hauteur `ratio`) : le point gardé au centre (le sujet, la tête d'une
+  silhouette debout) et un zoom modéré quand le sujet est petit sur un fond uni.
+  Même forme que le cadrage à la main (`%{"x", "y", "zoom"}`) ; nil si illisible.
+  """
+  def card_focus(path, iw, ih, ratio \\ 0.7) do
+    case crop(path) do
+      %{"x" => x, "y" => y, "w" => w, "h" => h} when iw > 0 and ih > 0 ->
+        # Part de l'image visible dans le cadre (« cover »).
+        vw = min(1.0, ih * ratio / iw)
+        vh = min(1.0, iw / (ih * ratio))
+        zoom = min(vw / (w * 1.05), vh / (h * 1.05)) |> clamp(1.0, 1.6)
+
+        %{
+          "x" => Float.round(x + w / 2, 4),
+          "y" => Float.round(y + h / 2, 4),
+          "zoom" => Float.round(zoom * 1.0, 2)
+        }
+
+      _ ->
+        nil
+    end
   end
 
   @doc """

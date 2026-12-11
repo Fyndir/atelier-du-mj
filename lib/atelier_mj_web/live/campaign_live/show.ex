@@ -67,7 +67,12 @@ defmodule AtelierMjWeb.CampaignLive.Show do
       page_title: c.name,
       form: to_form(Campaigns.change_campaign(c), as: :campaign),
       cards: Campaigns.campaign_cards(socket.assigns.current_user, c),
-      overviews: Campaigns.campaign_overview_maps(socket.assigns.current_user, c)
+      overviews: Campaigns.campaign_overview_maps(socket.assigns.current_user, c),
+      overview_levels:
+        AtelierMj.Dungeons.levels_for_maps(
+          socket.assigns.current_user,
+          c.overview_map_ids || []
+        )
     )
   end
 
@@ -138,6 +143,14 @@ defmodule AtelierMjWeb.CampaignLive.Show do
         <.link navigate={~p"/maps/#{m.id}"}>
           <img src={AtelierMjWeb.ImageURL.map_src(m)} alt="" loading="lazy" />
           <span>{m.name}</span>
+        </.link>
+        <.link
+          :if={l = @overview_levels[m.id]}
+          navigate={~p"/dungeons/#{l.dungeon_id}/play?level=#{l.id}"}
+          class="btn btn-small"
+          id={"play-overview-#{m.id}"}
+        >
+          Mode interactif
         </.link>
       </li>
     </ul>

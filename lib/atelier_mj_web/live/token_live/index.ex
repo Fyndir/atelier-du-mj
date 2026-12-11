@@ -9,6 +9,17 @@ defmodule AtelierMjWeb.TokenLive.Index do
   # pixels), aux proportions du jeton ; la taille réelle est écrite dessous.
   @preview_px 80
 
+  # Depuis la page « Cadrages » (?framing=<id>) : le recadrage de ce jeton ouvert.
+  @impl true
+  def handle_params(%{"framing" => id}, _uri, socket) do
+    case Integer.parse(id) do
+      {id, ""} -> {:noreply, assign(socket, framing: id)}
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_params(_params, _uri, socket), do: {:noreply, socket}
+
   @impl true
   def mount(_params, _session, socket) do
     {:ok,
@@ -342,7 +353,9 @@ defmodule AtelierMjWeb.TokenLive.Index do
           >
             <div class="framer-image">
               <img src={token_src(t)} alt={"Image entière de #{t.name}"} />
-              <span class="framer-box" data-mark hidden></span>
+              <span class={["framer-box", t.shape == "circle" && "framer-round"]} data-mark hidden>
+                <span class="framer-safe"></span>
+              </span>
             </div>
             <label class="framer-zoom">
               Zoom

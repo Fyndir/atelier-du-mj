@@ -29,6 +29,15 @@ RUN apt-get update -y \
   && cp /tmp/r/models/realesr-animevideov3-x4.* /opt/realesrgan/models/ \
   && chmod +x /opt/realesrgan/realesrgan-ncnn-vulkan
 
+# --- Détection des visages (YuNet, OpenCV) pour le cadrage des illustrations ---
+FROM ${RUNNER_IMAGE} AS faces
+RUN apt-get update -y \
+  && apt-get install -y --no-install-recommends python3 python3-venv curl ca-certificates \
+  && python3 -m venv /opt/faces/venv \
+  && /opt/faces/venv/bin/pip install --no-cache-dir opencv-python-headless==4.10.0.84 \
+  && curl -sSL -o /opt/faces/yunet.onnx https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx \
+  && echo "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4  /opt/faces/yunet.onnx" | sha256sum -c
+
 # --- Build ----------------------------------------------------------------------
 FROM ${BUILDER_IMAGE} AS build
 
@@ -62,11 +71,12 @@ RUN mix release
 FROM ${RUNNER_IMAGE} AS runner
 
 RUN apt-get update -y \
-  && apt-get install -y --no-install-recommends libstdc++6 openssl libncurses6 locales ca-certificates curl poppler-utils mupdf-tools tesseract-ocr tesseract-ocr-fra chromium fonts-dejavu-core libvulkan1 mesa-vulkan-drivers libgomp1 \
+  && apt-get install -y --no-install-recommends libstdc++6 openssl libncurses6 locales ca-certificates curl poppler-utils mupdf-tools tesseract-ocr tesseract-ocr-fra chromium fonts-dejavu-core libvulkan1 mesa-vulkan-drivers libgomp1 python3 \
   && rm -rf /var/lib/apt/lists/* \
   && sed -i '/en_US.UTF-8/s/^# //g' /etc/locale.gen && locale-gen
 
 COPY --from=esrgan /opt/realesrgan /opt/realesrgan
+COPY --from=faces /opt/faces /opt/faces
 RUN ln -s /opt/realesrgan/realesrgan-ncnn-vulkan /usr/local/bin/realesrgan-ncnn-vulkan
 
 ENV LANG=en_US.UTF-8 LANGUAGE=en_US:en LC_ALL=en_US.UTF-8 \

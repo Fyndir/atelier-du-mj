@@ -189,4 +189,91 @@ defmodule AtelierMj.AnalyzerEventsTest do
     assert Enum.any?(creatures, &(&1["name"] == "Noble"))
     refute Enum.any?(creatures, &(&1["name"] =~ ~r/sirène noble/i))
   end
+
+  defp ev(code),
+    do: %{
+      "code" => code,
+      "name" => "Lieu",
+      "marker" => String.replace(code, ~r/^\D+/, ""),
+      "text" => ""
+    }
+
+  test "code mal lu au milieu d'une suite : A10, A1, A12 → A11" do
+    codes =
+      Analyzer.repair_codes(Enum.map(~w(A9 A10 A1 A12 A3 A14), &ev/1)) |> Enum.map(& &1["code"])
+
+    assert codes == ~w(A9 A10 A11 A12 A13 A14)
+    assert Analyzer.repair_codes([ev("A1"), ev("A2")]) |> Enum.map(& &1["code"]) == ~w(A1 A2)
+  end
+
+  test "points d'intérêt rangés et posés d'après les numéros des plans" do
+    m = fn ns ->
+      for {n, i} <- Enum.with_index(ns), do: %{"n" => n, "x" => 0.1 * (i + 1), "y" => 0.5}
+    end
+
+    images = [
+      %{"key" => "a", "markers" => m.([1, 2])},
+      %{"key" => "b", "markers" => m.([2, 3, 4, 6])},
+      %{"key" => "c", "markers" => m.([6, 7, 8])}
+    ]
+
+    levels = [
+      %{"map" => "a", "events" => Enum.map(~w(O1 O2 O3 O4), &ev/1)},
+      %{"map" => "b", "events" => Enum.map(~w(O5 O6 O7), &ev/1)},
+      %{"map" => "c", "events" => [ev("O8")]}
+    ]
+
+    [d] = Analyzer.place_by_markers([%{"levels" => levels}], images)
+    codes = for l <- d["levels"], do: Enum.map(l["events"], & &1["code"])
+    assert codes == [~w(O1 O2), ~w(O3 O4 O5 O6), ~w(O7 O8)]
+
+    [l1 | _] = d["levels"]
+    assert %{"x" => 0.2, "y" => 0.5} = Enum.at(l1["events"], 1)
+    # O5 n'est lu sur aucun plan : rangé entre 4 et 6, sans position.
+    refute Map.has_key?(Enum.at(Enum.at(d["levels"], 1)["events"], 2), "x")
+
+    # Chaque niveau repart à 1 : on ne mélange pas.
+    same = [
+      %{"map" => "a", "events" => [ev("1"), ev("2")]},
+      %{"map" => "b", "events" => [ev("1"), ev("2")]}
+    ]
+
+    [d2] = Analyzer.place_by_markers([%{"levels" => same}], images)
+    assert Enum.map(d2["levels"], &length(&1["events"])) == [2, 2]
+  end
+
+  test "lieu dont le point est lu comme une virgule : « Y9, HALL »" do
+    book =
+      Enum.map(@temple, fn
+        {2, 13, "A2. Le portique"} -> {2, 13, "A2, LE PORTIQUE"}
+        line -> line
+      end)
+
+    [d] = Analyzer.analyze(lines(book), [])["dungeons"]
+    codes = for l <- d["levels"], ev <- l["events"], do: ev["code"]
+    assert "A2" in codes
+  end
+
+  test "créature nommée : dans le lieu qui porte son nom" do
+    graxis = %{
+      "name" => "Héros minotaure",
+      "named" => "Graxis",
+      "count" => 1,
+      "location" => "X15. La tombe",
+      "locations" => []
+    }
+
+    d = %{
+      "levels" => [
+        %{"creatures" => [graxis], "events" => [ev("X15")]},
+        %{"creatures" => [], "events" => [%{ev("X21") | "name" => "Tanière de Graxis"}]}
+      ]
+    }
+
+    [l1, l2] = Analyzer.named_to_lair(d)["levels"]
+    assert l1["creatures"] == []
+
+    assert [%{"name" => "Héros minotaure", "location" => "X21. Tanière de Graxis"}] =
+             l2["creatures"]
+  end
 end

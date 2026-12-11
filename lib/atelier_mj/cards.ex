@@ -71,7 +71,7 @@ defmodule AtelierMj.Cards do
            |> Repo.update() do
       if card.image_path, do: Storage.delete(card.image_path)
       Logger.info("Illustration ajoutée à « #{card.name} »", event: :card_image_set)
-      {:ok, updated}
+      auto_focus(updated)
     end
   end
 
@@ -105,6 +105,23 @@ defmodule AtelierMj.Cards do
     }
 
     card |> Card.image_changeset(%{image_focus: focus}) |> Repo.update()
+  end
+
+  @doc """
+  Cadrage automatique de l'illustration au dos (sujet, tête d'une silhouette
+  debout) ; sans effet si l'image ne peut pas être lue.
+  """
+  def auto_focus(%Card{image_path: nil} = card), do: {:ok, card}
+
+  def auto_focus(%Card{} = card) do
+    with true <- card.image_content_type != "image/svg+xml",
+         {:ok, abs} <- Storage.absolute_path(card.image_path),
+         {:ok, info} <- AtelierMj.ImageInfo.read(abs),
+         %{} = focus <- AtelierMj.Tokens.Framing.card_focus(abs, info.width, info.height) do
+      card |> Card.image_changeset(%{image_focus: focus}) |> Repo.update()
+    else
+      _ -> {:ok, card}
+    end
   end
 
   defp clamp01(v), do: (v * 1.0) |> max(0.0) |> min(1.0)

@@ -32,8 +32,17 @@ defmodule AtelierMj.Campaigns do
 
   def get_campaign(user, id) do
     case Repo.get_by(Campaign, id: id, user_id: user.id) do
-      nil -> nil
-      c -> Repo.preload(c, dungeons: from(d in Dungeon, order_by: d.id, preload: :levels))
+      nil ->
+        nil
+
+      c ->
+        Repo.preload(c,
+          dungeons:
+            from(d in Dungeon,
+              order_by: [asc_nulls_last: d.book_page, asc: d.id],
+              preload: :levels
+            )
+        )
     end
   end
 
@@ -142,6 +151,8 @@ defmodule AtelierMj.Campaigns do
       with true <- PdfExtractor.available?() || {:error, :poppler_missing},
            {:ok, pages} <- PdfExtractor.page_count(pdf),
            {:ok, lines, images, mode, offset} <- extract(import, pdf, pages, dir),
+           _ = progress(import, %{progress: 88, message: "Lecture des numéros sur les plans…"}),
+           images = with_markers(images),
            # Couverture (page 1) : image de la boîte quand la campagne est commandée.
            _ = PdfExtractor.render_cover(pdf, Path.join(dir, "cover.png")),
            import =
@@ -277,6 +288,9 @@ defmodule AtelierMj.Campaigns do
       warnings: [],
       statblocks: statblocks,
       tables: a["tables"] || [],
+      # Plans déjà créés, par image du livre : une carte d'ensemble qui sert aussi
+      # de plan à un niveau (Thyléa, les îles) n'est pas dupliquée.
+      map_keys: %{},
       # Usage privé : illustrations des fiches AideDD (case cochée à l'import).
       aidedd_images: opts["aidedd_images"] in [true, "true"]
     }
@@ -324,19 +338,41 @@ defmodule AtelierMj.Campaigns do
       end
 
     # Cartes d'ensemble (continent, îles, cité) : maps sans grille de la campagne.
-    {state, overview_ids} =
-      Enum.reduce(a["overviews"] || [], {state, []}, fn ov, {st, ids} ->
+    # Celle qui sert de plan à un niveau est ce plan (son mode interactif a les
+    # points d'intérêt) ; chacune des autres devient un donjon d'un niveau, pour y
+    # jouer aussi (jetons sur la carte).
+    {state, overviews} =
+      Enum.reduce(a["overviews"] || [], {state, []}, fn ov, {st, acc} ->
         name = ov["name"] || "Carte d'ensemble (p. #{book_page(st, ov)})"
 
-        with {:ok, path} <- image_path(st.import, ov["image"]),
-             {:ok, map} <-
-               Maps.create_map_from_upload(st.user, path, "#{String.slice(name, 0, 120)}.png"),
-             {:ok, map} <- Maps.set_gridless(map, true) do
-          {st, ids ++ [map.id]}
-        else
-          _ -> {st, ids}
+        case st.map_keys[ov["image"]] && Maps.get_map(st.user, st.map_keys[ov["image"]]) do
+          %{} = map ->
+            {:ok, map} = Maps.set_gridless(map, true)
+            {st, acc ++ [{map, name, :level, ov["page"]}]}
+
+          nil ->
+            with {:ok, path} <- image_path(st.import, ov["image"]),
+                 {:ok, map} <-
+                   Maps.create_map_from_upload(
+                     st.user,
+                     path,
+                     "#{String.slice(name, 0, 120)}.png"
+                   ),
+                 {:ok, map} <- Maps.set_gridless(map, true) do
+              {st, acc ++ [{map, name, :alone, ov["page"]}]}
+            else
+              _ -> {st, acc}
+            end
         end
       end)
+
+    overview_ids = Enum.map(overviews, fn {map, _, _, _} -> map.id end)
+
+    overview_dungeons(
+      user,
+      campaign,
+      for({map, name, :alone, page} <- overviews, do: {map, name, page})
+    )
 
     {:ok, _} = update_campaign(campaign, %{card_ids: loose_ids, overview_map_ids: overview_ids})
     warnings = Enum.reverse(state.warnings) |> Enum.uniq()
@@ -375,7 +411,11 @@ defmodule AtelierMj.Campaigns do
         "notes" => "Pages #{Enum.join(d["pages"], "–")} du livre."
       })
 
-    {:ok, dungeon} = Dungeons.update_dungeon(dungeon, %{campaign_id: campaign.id})
+    {:ok, dungeon} =
+      Dungeons.update_dungeon(dungeon, %{
+        campaign_id: campaign.id,
+        book_page: List.first(d["pages"] || [])
+      })
 
     st =
       dungeon.levels
@@ -393,6 +433,7 @@ defmodule AtelierMj.Campaigns do
             "text" => ev["text"],
             "level_id" => level.id
           })
+          |> place_imported_event(ev)
         end
 
         st =
@@ -446,6 +487,57 @@ defmodule AtelierMj.Campaigns do
     end)
   end
 
+  # Une carte d'ensemble qui n'est le plan d'aucun niveau devient un donjon à elle
+  # seule (un niveau, cette carte) : on ne parle que de donjons, et le mode
+  # interactif est le même partout.
+  defp overview_dungeons(user, campaign, maps) do
+    for {map, name, page} <- maps do
+      name = String.slice(name, 0, 120)
+
+      {:ok, dungeon} =
+        Dungeons.create_dungeon(user, %{
+          "name" => name,
+          "levels" => 1,
+          "notes" => "Carte d'ensemble du livre."
+        })
+
+      {:ok, dungeon} =
+        Dungeons.update_dungeon(dungeon, %{campaign_id: campaign.id, book_page: page})
+
+      {:ok, level} = Dungeons.rename_level(hd(dungeon.levels), name)
+      Dungeons.set_map(user, level, map.id)
+      dungeon
+    end
+  end
+
+  # Numéros lus sur les plans (les grandes images), pour rattacher les points
+  # d'intérêt au bon plan et les y poser.
+  defp with_markers(images) do
+    images
+    |> Task.async_stream(
+      fn img ->
+        if (Map.get(img, :role) || "map") == "map" and is_binary(Map.get(img, :path)) and
+             (Map.get(img, :width) || 0) * (Map.get(img, :height) || 0) >= 400_000,
+           do: Map.put(img, :markers, AtelierMj.Markers.detect(img.path)),
+           else: img
+      end,
+      max_concurrency: System.schedulers_online(),
+      timeout: 120_000,
+      on_timeout: :kill_task
+    )
+    |> Enum.zip(images)
+    |> Enum.map(fn
+      {{:ok, img}, _} -> img
+      {_, img} -> img
+    end)
+  end
+
+  defp place_imported_event({:ok, event}, %{"x" => x, "y" => y})
+       when is_number(x) and is_number(y),
+       do: Dungeons.place_event(event, x, y)
+
+  defp place_imported_event(result, _ev), do: result
+
   defp put_map(st, level, info, d) do
     with key when is_binary(key) <- info["map"],
          {:ok, path} <- image_path(st.import, key),
@@ -456,7 +548,7 @@ defmodule AtelierMj.Campaigns do
              "#{Dungeons.label(d["name"], info["name"])}.png"
            ) do
       Dungeons.set_map(st.user, level, map.id)
-      st
+      put_in(st.map_keys[key], map.id)
     else
       nil -> st
       _ -> warn(st, "Plan illisible pour « #{Dungeons.label(d["name"], info["name"])} ».")
