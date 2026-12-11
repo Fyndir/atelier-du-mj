@@ -140,6 +140,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
     dungeons =
       build.(by_name)
       |> drop_borrowed_levels()
+      |> add_islands(lines, levels, statblocks, items, images, by_name)
       |> Enum.with_index(1)
       |> Enum.map(fn {d, i} -> Map.put(d, "id", "d#{i}") end)
 
@@ -210,6 +211,104 @@ defmodule AtelierMj.Campaigns.Analyzer do
         "items" => for(it <- items, it["id"] not in used_items, do: it["id"])
       }
     }
+  end
+
+  # --- Îles du périple -----------------------------------------------------------------
+
+  # Île décrite sous « POINTS D'INTÉRÊT » avec des lieux numérotés sans lettre
+  # (« 1. LES QUAIS », « 2. LE VILLAGE ») et sa carte d'ensemble à côté : l'île
+  # des Exilés, l'île du Scorpion. Trop peu de lieux et pas de code de zone pour
+  # les donjons ordinaires ; la section (du grand titre de l'île au suivant) et
+  # la carte toute proche suffisent à les reconnaître.
+  @poi_heading ~r/^POINTS D.INT[ÉE]R[ÊE]TS?$/u
+  @numbered_place ~r/^(\d{1,2})\.\s+(\p{Lu}[^\p{Ll}]{2,80})$/u
+
+  defp add_islands(dungeons, lines, levels, statblocks, items, images, by_name) do
+    # Lignes indexées (`{ligne, index}`), comme partout dans l'analyse.
+    arr = lines |> Enum.map(&elem(&1, 0)) |> List.to_tuple()
+    n = tuple_size(arr)
+    big? = fn l -> l.h >= 38 end
+
+    known =
+      for d <- dungeons, l <- d["levels"], loc <- l["locations"] || [], into: MapSet.new() do
+        loc |> String.replace(~r/^\S+\.\s*/u, "") |> normalize_name()
+      end
+
+    names = MapSet.new(dungeons, &normalize_name(&1["name"]))
+
+    taken =
+      MapSet.new(
+        for(d <- dungeons, l <- d["levels"], l["map"], do: l["map"]) ++
+          for(x <- statblocks ++ items, x["image"], do: x["image"])
+      )
+
+    lines
+    |> Enum.filter(fn {l, _} -> l.text =~ @poi_heading end)
+    |> Enum.reduce({[], taken}, fn {poi, p}, {acc, taken} ->
+      start = Enum.find(p..max(p - 400, 0)//-1, &(&1 != p and big?.(elem(arr, &1))))
+      stop = Enum.find((p + 1)..(n - 1)//1, n, &big?.(elem(arr, &1))) - 1
+
+      title = start && elem(arr, start)
+
+      locs =
+        for i <- (p + 1)..stop//1,
+            l = elem(arr, i),
+            [_, code, name] <- [Regex.run(@numbered_place, l.text)] do
+          %{index: i, page: l.page, code: code, name: clean_location_name(name)}
+        end
+
+      name = title && display_name(String.trim(title.text), Map.get(by_name, :caps, %{}))
+      codes = MapSet.new(locs, & &1.code)
+
+      with true <- title != nil and title.text =~ ~r/^[^\p{Ll}]{5,60}$/u,
+           true <- MapSet.member?(codes, "1") and MapSet.member?(codes, "2"),
+           true <- normalize_name(name) not in names,
+           true <- not Enum.all?(locs, &(normalize_name(&1.name) in known)),
+           %{"key" => key} <-
+             island_map(images, taken, title.page, poi.page, elem(arr, stop).page) do
+        s = %{name: name, from: start, to: stop, locations: locs, map: key}
+
+        level = %{
+          "name" => name,
+          "map" => key,
+          "locations" => Enum.map(locs, &"#{&1.code}. #{&1.name}"),
+          "creatures" => creatures(lines, s, statblocks, by_name),
+          "items" => level_items(lines, s, by_name),
+          :section => s,
+          "events" => location_events(lines, levels, locs, stop)
+        }
+
+        dungeon = %{
+          "name" => name,
+          "pages" => [title.page, elem(arr, stop).page],
+          "levels" =>
+            [level]
+            |> add_domain_characters(name, lines, statblocks)
+            |> place_characters(lines, statblocks, by_name),
+          "items" => for(it <- items, it["index"] >= start and it["index"] <= stop, do: it["id"]),
+          "statblocks" =>
+            for(sb <- statblocks, sb["index"] >= start and sb["index"] <= stop, do: sb["id"])
+        }
+
+        {[dungeon | acc], MapSet.put(taken, key)}
+      else
+        _ -> {acc, taken}
+      end
+    end)
+    |> then(fn {islands, _} -> dungeons ++ Enum.reverse(islands) end)
+  end
+
+  # Carte de l'île : plan ou grande image pleine page (l'OCR range parfois la
+  # carte parmi les illustrations), libre, entre deux pages avant le titre et la
+  # fin de la section (deux pages après) ; la plus proche des points d'intérêt.
+  defp island_map(images, taken, from_page, poi_page, to_page) do
+    images
+    |> Enum.filter(fn img ->
+      img["key"] not in taken and img["page"] >= from_page - 2 and img["page"] <= to_page + 2 and
+        (img["role"] == "map" or
+           (img["role"] == "art" and min(img["width"], img["height"]) >= 800))
+    end)
+    |> Enum.min_by(&abs(&1["page"] - poi_page), fn -> nil end)
   end
 
   # --- Titres ------------------------------------------------------------------------

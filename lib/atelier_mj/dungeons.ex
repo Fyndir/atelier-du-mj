@@ -122,6 +122,18 @@ defmodule AtelierMj.Dungeons do
     )
   end
 
+  @doc "Niveaux qui ont ces maps pour plan (`%{map_id => level}`) : le mode interactif d'une carte."
+  def levels_for_maps(user, map_ids) do
+    from(l in Level,
+      join: d in Dungeon,
+      on: d.id == l.dungeon_id,
+      where: l.map_id in ^map_ids and d.user_id == ^user.id,
+      order_by: [asc: l.id]
+    )
+    |> Repo.all()
+    |> Enum.reduce(%{}, fn l, acc -> Map.put_new(acc, l.map_id, l) end)
+  end
+
   def rename_level(level, name), do: level |> Level.changeset(%{name: name}) |> Repo.update()
 
   def delete_level(user, %Level{} = level) do

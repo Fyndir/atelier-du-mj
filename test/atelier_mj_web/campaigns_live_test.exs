@@ -63,5 +63,18 @@ defmodule AtelierMjWeb.CampaignsLiveTest do
 
     {:ok, view, _html} = live(conn, ~p"/campaigns/#{campaign.id}")
     assert has_element?(view, "#overview-#{map.id} a[href=\"/maps/#{map.id}\"]")
+    refute has_element?(view, "#play-overview-#{map.id}")
+
+    # Plan d'un niveau : mode interactif depuis la carte d'ensemble.
+    {:ok, d} =
+      AtelierMj.Dungeons.create_dungeon(user, %{"name" => "Cartes d'ensemble", "levels" => 1})
+
+    AtelierMj.Dungeons.set_map(user, hd(d.levels), map.id)
+    {:ok, view, _html} = live(conn, ~p"/campaigns/#{campaign.id}")
+
+    assert has_element?(
+             view,
+             "#play-overview-#{map.id}[href=\"/dungeons/#{d.id}/play?level=#{hd(d.levels).id}\"]"
+           )
   end
 end

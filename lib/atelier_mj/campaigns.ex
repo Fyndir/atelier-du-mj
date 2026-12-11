@@ -277,6 +277,9 @@ defmodule AtelierMj.Campaigns do
       warnings: [],
       statblocks: statblocks,
       tables: a["tables"] || [],
+      # Plans déjà créés, par image du livre : une carte d'ensemble qui sert aussi
+      # de plan à un niveau (Thyléa, les îles) n'est pas dupliquée.
+      map_keys: %{},
       # Usage privé : illustrations des fiches AideDD (case cochée à l'import).
       aidedd_images: opts["aidedd_images"] in [true, "true"]
     }
@@ -324,19 +327,36 @@ defmodule AtelierMj.Campaigns do
       end
 
     # Cartes d'ensemble (continent, îles, cité) : maps sans grille de la campagne.
-    {state, overview_ids} =
-      Enum.reduce(a["overviews"] || [], {state, []}, fn ov, {st, ids} ->
+    # Celle qui sert de plan à un niveau est ce plan (son mode interactif a les
+    # points d'intérêt) ; les autres deviennent les niveaux d'un donjon « Cartes
+    # d'ensemble », pour y jouer aussi (jetons sur la carte).
+    {state, overviews} =
+      Enum.reduce(a["overviews"] || [], {state, []}, fn ov, {st, acc} ->
         name = ov["name"] || "Carte d'ensemble (p. #{book_page(st, ov)})"
 
-        with {:ok, path} <- image_path(st.import, ov["image"]),
-             {:ok, map} <-
-               Maps.create_map_from_upload(st.user, path, "#{String.slice(name, 0, 120)}.png"),
-             {:ok, map} <- Maps.set_gridless(map, true) do
-          {st, ids ++ [map.id]}
-        else
-          _ -> {st, ids}
+        case st.map_keys[ov["image"]] && Maps.get_map(st.user, st.map_keys[ov["image"]]) do
+          %{} = map ->
+            {:ok, map} = Maps.set_gridless(map, true)
+            {st, acc ++ [{map, name, :level}]}
+
+          nil ->
+            with {:ok, path} <- image_path(st.import, ov["image"]),
+                 {:ok, map} <-
+                   Maps.create_map_from_upload(
+                     st.user,
+                     path,
+                     "#{String.slice(name, 0, 120)}.png"
+                   ),
+                 {:ok, map} <- Maps.set_gridless(map, true) do
+              {st, acc ++ [{map, name, :alone}]}
+            else
+              _ -> {st, acc}
+            end
         end
       end)
+
+    overview_ids = Enum.map(overviews, fn {map, _, _} -> map.id end)
+    overview_dungeon(user, campaign, for({map, name, :alone} <- overviews, do: {map, name}))
 
     {:ok, _} = update_campaign(campaign, %{card_ids: loose_ids, overview_map_ids: overview_ids})
     warnings = Enum.reverse(state.warnings) |> Enum.uniq()
@@ -446,6 +466,28 @@ defmodule AtelierMj.Campaigns do
     end)
   end
 
+  # Donjon « Cartes d'ensemble » : un niveau par carte qui n'est le plan d'aucun
+  # niveau, pour le mode interactif.
+  defp overview_dungeon(_user, _campaign, []), do: nil
+
+  defp overview_dungeon(user, campaign, maps) do
+    {:ok, dungeon} =
+      Dungeons.create_dungeon(user, %{
+        "name" => "Cartes d'ensemble",
+        "levels" => length(maps),
+        "notes" => "Vues d'ensemble du livre (continent, îles, cités)."
+      })
+
+    {:ok, dungeon} = Dungeons.update_dungeon(dungeon, %{campaign_id: campaign.id})
+
+    for {level, {map, name}} <- Enum.zip(dungeon.levels, maps) do
+      {:ok, level} = Dungeons.rename_level(level, String.slice(name, 0, 120))
+      Dungeons.set_map(user, level, map.id)
+    end
+
+    dungeon
+  end
+
   defp put_map(st, level, info, d) do
     with key when is_binary(key) <- info["map"],
          {:ok, path} <- image_path(st.import, key),
@@ -456,7 +498,7 @@ defmodule AtelierMj.Campaigns do
              "#{Dungeons.label(d["name"], info["name"])}.png"
            ) do
       Dungeons.set_map(st.user, level, map.id)
-      st
+      put_in(st.map_keys[key], map.id)
     else
       nil -> st
       _ -> warn(st, "Plan illisible pour « #{Dungeons.label(d["name"], info["name"])} ».")

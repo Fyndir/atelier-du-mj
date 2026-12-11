@@ -71,7 +71,10 @@ defmodule AtelierMjWeb.CardLive.Show do
         do: params["format"],
         else: CardComponents.default_format()
 
-    {:noreply, assign(socket, format: format)}
+    socket = assign(socket, format: format)
+    # Depuis la page « Cadrages » (?framing=1) : l'outil de recadrage ouvert.
+    socket = if params["framing"], do: assign(socket, framing: true), else: socket
+    {:noreply, socket}
   end
 
   def handle_params(_params, _uri, socket), do: {:noreply, socket}
@@ -92,6 +95,11 @@ defmodule AtelierMjWeb.CardLive.Show do
 
   def handle_event("toggle_framing", _params, socket),
     do: {:noreply, assign(socket, framing: !socket.assigns.framing)}
+
+  def handle_event("auto_focus", _params, socket) do
+    {:ok, card} = Cards.auto_focus(socket.assigns.card)
+    {:noreply, assign(socket, card: card)}
+  end
 
   def handle_event("focus_image", %{"x" => x, "y" => y} = params, socket) do
     zoom = if is_number(params["zoom"]), do: params["zoom"]
@@ -320,6 +328,7 @@ defmodule AtelierMjWeb.CardLive.Show do
                 phx-hook="FocusPicker"
                 data-event="focus_image"
                 data-mode="point"
+                data-ratio="0.71"
                 data-id={@card.id}
                 data-crop={Jason.encode!(@card.image_focus)}
               >
@@ -328,6 +337,9 @@ defmodule AtelierMjWeb.CardLive.Show do
                     src={AtelierMjWeb.ImageURL.card_image_src(@card)}
                     alt={"Illustration entière de #{@card.name}"}
                   />
+                  <span class="framer-box framer-card" data-window hidden>
+                    <span class="framer-safe"></span>
+                  </span>
                   <span class="framer-dot" data-mark hidden></span>
                 </div>
                 <label class="framer-zoom">
@@ -347,6 +359,9 @@ defmodule AtelierMjWeb.CardLive.Show do
                 Cliquez sur l'image entière pour choisir le point au centre du dos ; le curseur zoome
                 sur ce point.
               </p>
+              <button type="button" class="btn btn-small" phx-click="auto_focus" id="auto-focus">
+                Cadrage automatique
+              </button>
             </div>
           </figure>
         </div>

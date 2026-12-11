@@ -68,6 +68,7 @@ defmodule AtelierMjWeb.Router do
       live "/sheets/:id", SheetLive.Show, :show
       live "/cards", CardLive.Index, :index
       live "/cards/:id", CardLive.Show, :show
+      live "/framing", FramingLive.Index, :index
       live "/campaigns", CampaignLive.Index, :index
       live "/campaigns/:id", CampaignLive.Show, :show
       live "/imports/:id", CampaignLive.Import, :show

@@ -9,6 +9,7 @@
     <.link navigate={~p"/tokens"}>Jetons</.link>
     <.link navigate={~p"/sheets"}>Planches</.link>
     <.link navigate={~p"/cards"}>Cartes D&D</.link>
+    <.link navigate={~p"/framing"}>Cadrages</.link>
     <.link :if={@current_user.admin} navigate={~p"/admin/users"}>Utilisateurs</.link>
   </nav>
   <div :if={assigns[:current_user]} class="user-menu">

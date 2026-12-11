@@ -195,6 +195,31 @@ defmodule AtelierMj.Tokens.Framing do
   end
 
   @doc """
+  Cadrage automatique d'une illustration au dos d'une carte (portrait, rapport
+  largeur / hauteur `ratio`) : le point gardé au centre (le sujet, la tête d'une
+  silhouette debout) et un zoom modéré quand le sujet est petit sur un fond uni.
+  Même forme que le cadrage à la main (`%{"x", "y", "zoom"}`) ; nil si illisible.
+  """
+  def card_focus(path, iw, ih, ratio \\ 0.7) do
+    case crop(path) do
+      %{"x" => x, "y" => y, "w" => w, "h" => h} when iw > 0 and ih > 0 ->
+        # Part de l'image visible dans le cadre (« cover »).
+        vw = min(1.0, ih * ratio / iw)
+        vh = min(1.0, iw / (ih * ratio))
+        zoom = min(vw / (w * 1.05), vh / (h * 1.05)) |> clamp(1.0, 1.6)
+
+        %{
+          "x" => Float.round(x + w / 2, 4),
+          "y" => Float.round(y + h / 2, 4),
+          "zoom" => Float.round(zoom * 1.0, 2)
+        }
+
+      _ ->
+        nil
+    end
+  end
+
+  @doc """
   Cadrage choisi à la main : un carré centré sur (`cx`, `cy`), fractions de
   l'image, dont le côté vaut `zoom` fois le petit côté de l'image (0,2 à 1).
   `iw` × `ih` : taille de l'image en pixels. Le carré reste dans l'image.
