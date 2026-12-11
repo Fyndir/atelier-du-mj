@@ -198,7 +198,7 @@ defmodule AtelierMjWeb.DungeonLive.Show do
   end
 
   def handle_event("new_card", %{"kind" => kind, "role" => role}, socket)
-      when kind in ~w(monster npc item) do
+      when kind in ~w(monster npc minor_npc item) do
     with_level(socket, fn level ->
       {:ok, card} =
         Cards.create_card(socket.assigns.current_user, %{

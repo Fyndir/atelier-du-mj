@@ -75,7 +75,7 @@ defmodule AtelierMjWeb.CardLive.Index do
   end
 
   def handle_event("new", %{"kind" => kind}, socket)
-      when kind in ~w(monster npc spell item table) do
+      when kind in ~w(monster npc minor_npc spell item table) do
     {:ok, card} =
       Cards.create_card(socket.assigns.current_user, %{
         kind: kind,

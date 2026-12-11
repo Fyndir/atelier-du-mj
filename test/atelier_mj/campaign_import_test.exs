@@ -168,7 +168,8 @@ defmodule AtelierMj.CampaignImportTest do
 
     osric = Enum.find(npcs, &(&1.name == "Osric"))
     squelette = Enum.find(npcs, &(&1.name == "Squelette"))
-    assert osric.kind == "npc"
+    # PNJ nommé qui reprend un profil de monstre : « PNJ mineur ».
+    assert osric.kind == "minor_npc"
     assert osric.data["meta"] =~ ~r/^Squelette — /
     assert osric.data["ac"] == squelette.data["ac"]
     # Même image que le monstre : dos uniforme pour ne pas les confondre.

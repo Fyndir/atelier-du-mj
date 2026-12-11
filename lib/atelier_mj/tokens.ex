@@ -126,6 +126,7 @@ defmodule AtelierMj.Tokens do
   @kind_colors %{
     "monster" => "#7a200d",
     "npc" => "#2f5d3a",
+    "minor_npc" => "#4f7a45",
     "spell" => "#1f4b7a",
     "item" => "#5b3d8a",
     "table" => "#6b5a2e"

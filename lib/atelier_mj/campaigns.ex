@@ -725,7 +725,7 @@ defmodule AtelierMj.Campaigns do
 
         {:ok, card} =
           Cards.create_card(st.user, %{
-            kind: "npc",
+            kind: "minor_npc",
             name: String.slice(named, 0, 160),
             # Même image que le monstre : dos uniforme pour les distinguer.
             plain_back: true,
