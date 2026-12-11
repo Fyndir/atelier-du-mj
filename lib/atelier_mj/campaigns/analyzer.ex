@@ -44,7 +44,10 @@ defmodule AtelierMj.Campaigns.Analyzer do
   @location ~r/^([A-Z]{0,2}\d{1,3})[.,]?\s+(\p{Lu}.{1,80})$/u
   # Même chose lue par OCR : « ES. L'AGORA » (5 lu S), « TI. ENTRÉE » (1 lu I),
   # « ZA. L'ABATTOIR » (4 lu A), « SG. L'ASCENSEUR » (6 lu G).
-  @ocr_location ~r/^([A-Z]{1,2})([\dSOIlGBA]{0,3})\.\s+(\p{Lu}[^\p{Ll}]{1,80})$/u
+  # Titre de lieu mal lu : « Eli. » (E11), « Bi. » (B1), « "P10. » (guillemet
+  # parasite) ; sans point (« K8 LE TERRIER DES LOUPS ») si le numéro est un chiffre.
+  @ocr_location ~r/^[\s"'«“*•-]*([A-Z]{1,2})([\dSOIlGBAi]{0,3})\.\s+(\p{Lu}[^\p{Ll}]{1,80})$/u
+  @ocr_location_bare ~r/^[\s"'«“*•-]*([A-Z]{1,2})(\d{1,3})\s+(\p{Lu}[^\p{Ll}]{2,80})$/u
   @stat_titles ~w(Traits Actions Réactions) ++
                  ["Actions bonus", "Actions légendaires", "Actions de repaire"]
 
@@ -934,14 +937,28 @@ defmodule AtelierMj.Campaigns.Analyzer do
   # la description) compte.
   defp drop_legend_entries(locations, lines) do
     arr = List.to_tuple(lines)
-    h = fn loc -> elem(elem(arr, loc.index), 0).h end
+    line = fn loc -> elem(elem(arr, loc.index), 0) end
+    h = &line.(&1).h
+
+    # Deux titres en capitales pour un même code : deux lieux, dont un code mal
+    # lu (« AI. JARDINS SUSPENDUS » et « A1. TEMPLE DE L'ÉPÉE », réparé en A11
+    # ensuite). Une légende de plan est en minuscules (« A2. Palais de la reine »).
+    title? = fn loc, max_h -> h.(loc) >= 0.85 * max_h and not (line.(loc).text =~ ~r/\p{Ll}/u) end
 
     keep =
       locations
       |> Enum.group_by(& &1.code)
-      |> Map.new(fn {_, locs} ->
-        {Enum.max_by(locs, h).index, Enum.min_by(locs, & &1.index).index}
+      |> Enum.flat_map(fn {_, locs} ->
+        main = Enum.max_by(locs, h)
+        max_h = h.(main)
+        seen = Enum.min_by(locs, & &1.index).index
+
+        titles =
+          if title?.(main, max_h), do: Enum.filter(locs, &title?.(&1, max_h)), else: [main]
+
+        Enum.map(titles, &{&1.index, seen})
       end)
+      |> Map.new()
 
     # :seen : première mention du code (tableau des habitants), pour situer le
     # début du donjon et son titre.
@@ -1573,11 +1590,13 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
   defp location(%Line{text: text}, level) do
     cond do
-      level in [2, 3] and Regex.match?(@location, text) ->
+      # « ZG6. » : une lettre est un chiffre mal lu, voir plus bas.
+      level in [2, 3] and Regex.match?(@location, text) and
+          not Regex.match?(~r/^[A-HJ-UWYZ][SOIGAB]\d/, text) ->
         [_, code, name] = Regex.run(@location, text)
         {code, name}
 
-      m = Regex.run(@ocr_location, text) ->
+      m = Regex.run(@ocr_location, text) || Regex.run(@ocr_location_bare, text) ->
         [_, prefix, digits, name] = m
 
         # « ZA. » (Z4), « FS. » (F5), « ZG6. » (Z6) : la deuxième lettre est un chiffre mal lu,
@@ -1592,7 +1611,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
           digits
           |> String.replace("S", "5")
           |> String.replace("O", "0")
-          |> String.replace(~r/[Il]/, "1")
+          |> String.replace(~r/[Ili]/, "1")
           # « SG. L'ASCENSEUR » : S6 ; « Y6G. CASERNE », « ZG6. » : le 6 lu deux fois.
           |> String.replace(~r/6G|G6/, "6")
           |> String.replace("G", "6")

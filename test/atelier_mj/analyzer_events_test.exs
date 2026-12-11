@@ -338,4 +338,60 @@ defmodule AtelierMj.AnalyzerEventsTest do
     # « une seule armure » : un objet, pas une armure animée.
     refute by["Armure animée"]
   end
+
+  test "deux titres de lieu lus avec le même code : deux lieux (« AI. » pour A1)" do
+    book = [
+      {1, 30, "LA CITÉ DE VORN"},
+      {1, 10, "Une cité au bord du fleuve, gardée par ses soldats."},
+      {1, 10, "A1. Jardins"},
+      {1, 10, "A2. Palais"},
+      {2, 25, "AI. JARDINS SUSPENDUS"},
+      {2, 10, "Des oliviers centenaires poussent sur les terrasses."},
+      {2, 25, "A2. LE PALAIS DE LA REINE"},
+      {2, 10, "La reine reçoit ses invités dans la grande salle."},
+      {2, 25, "A10. L'AUTEL DES VENTS"},
+      {2, 10, "Les carillons sonnent sans arrêt sur l'autel."},
+      {3, 25, "A1. TEMPLE DE L'ÉPÉE"},
+      {3, 10, "Les moines s'entraînent dans la cour du temple."},
+      {3, 25, "A12. LE MARCHÉ"},
+      {3, 10, "Les marchands vantent leurs olives à grands cris."}
+    ]
+
+    [d] = Analyzer.analyze(lines(book), [], creature_names: @names)["dungeons"]
+    events = Enum.flat_map(d["levels"], & &1["events"])
+
+    assert Enum.map(events, &{&1["code"], &1["name"]}) == [
+             {"A1", "Jardins suspendus"},
+             {"A2", "Le palais de la reine"},
+             {"A10", "L'autel des vents"},
+             {"A11", "Temple de l'épée"},
+             {"A12", "Le marché"}
+           ]
+  end
+
+  test "titres de lieu mal lus : « Bi. », guillemet parasite, sans point, « Eli. »" do
+    book = [
+      {1, 30, "LA PRISON DE VORN"},
+      {1, 10, "Une prison taillée dans un bloc de basalte noir."},
+      {2, 25, "Bi. ENTRÉE"},
+      {2, 10, "Un couloir étroit mène à la première salle."},
+      {2, 25, "B2. HALL D'ENTRÉE"},
+      {2, 10, "Des colonnes de basalte soutiennent la voûte."},
+      {2, 25, "\"B3. CHAMBRE DES VERS"},
+      {2, 10, "Le sol grouille de vers blancs et luisants."},
+      {2, 22, "B4 LE TERRIER DES LOUPS"},
+      {2, 10, "Des ossements jonchent le sol de la tanière."},
+      {3, 25, "B10. LA GRANDE SALLE"},
+      {3, 10, "Une salle immense, ouverte sur le ciel nocturne."},
+      {3, 25, "Bli. LE ROCHER"},
+      {3, 10, "Un rocher se dresse au milieu de la salle."},
+      {3, 25, "B12. LA SORTIE"},
+      {3, 10, "Une porte de bronze donne sur la mer."}
+    ]
+
+    [d] = Analyzer.analyze(lines(book), [], creature_names: @names)["dungeons"]
+    codes = for l <- d["levels"], e <- l["events"], do: e["code"]
+
+    assert codes == ~w(B1 B2 B3 B4 B10 B11 B12)
+  end
 end

@@ -16,7 +16,7 @@ defmodule AtelierMj.Campaigns do
 
   alias AtelierMj.{Cards, Dungeons, Maps, Repo, Storage, Tokens}
   alias AtelierMj.Cards.{AideDD, Parser}
-  alias AtelierMj.Campaigns.{Analyzer, Campaign, Ocr, PdfExtractor, PdfImport}
+  alias AtelierMj.Campaigns.{Analyzer, Campaign, Ocr, OcrCache, PdfExtractor, PdfImport}
   alias AtelierMj.Dungeons.Dungeon
 
   # --- Campagnes ----------------------------------------------------------------------
@@ -209,20 +209,33 @@ defmodule AtelierMj.Campaigns do
         })
 
         {:ok, lines, images, offset} =
-          Ocr.run(pdf, 1..pages, dir, fn done, total ->
-            if rem(done, 5) == 0 or done == total do
-              progress(import, %{
-                progress: 10 + round(done / total * 78),
-                message: "Lecture des pages (OCR) : #{done}/#{total}…"
-              })
-            end
-          end)
+          case OcrCache.fetch(pdf, dir) do
+            {:ok, _, _, _} = cached ->
+              progress(import, %{progress: 85, message: "OCR du livre déjà lu : réutilisé."})
+              cached
+
+            :miss ->
+              {:ok, lines, images, offset} = read_pages(import, pdf, pages, dir)
+              OcrCache.store(pdf, lines, images, offset)
+              {:ok, lines, images, offset}
+          end
 
         {:ok, lines, images, "ocr", offset}
       else
         {:error, :ocr_missing}
       end
     end
+  end
+
+  defp read_pages(import, pdf, pages, dir) do
+    Ocr.run(pdf, 1..pages, dir, fn done, total ->
+      if rem(done, 5) == 0 or done == total do
+        progress(import, %{
+          progress: 10 + round(done / total * 78),
+          message: "Lecture des pages (OCR) : #{done}/#{total}…"
+        })
+      end
+    end)
   end
 
   defp fail(import, reason) do
