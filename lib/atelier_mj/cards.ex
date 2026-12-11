@@ -40,11 +40,41 @@ defmodule AtelierMj.Cards do
   def create_card(user, attrs) do
     with {:ok, card} <- %Card{user_id: user.id} |> Card.changeset(attrs) |> Repo.insert() do
       Logger.info("Carte créée « #{card.name} » (#{card.kind})", event: :card_created)
+      ensure_token(card)
       {:ok, card}
     end
   end
 
-  def update_card(card, attrs), do: card |> Card.changeset(attrs) |> Repo.update()
+  @doc """
+  Jeton par défaut d'un PNJ ou d'un monstre : créé avec sa carte (illustration
+  de la carte, sinon disque à ses initiales). Sans effet pour les autres types
+  ou si la carte a déjà son jeton.
+  """
+  def ensure_token(%Card{} = card) do
+    if Card.stat_block?(card.kind),
+      do: AtelierMj.Tokens.create_token_from_card(%{id: card.user_id}, card),
+      else: {:ok, nil}
+  end
+
+  @doc "Crée le jeton des PNJ et monstres de l'utilisateur qui n'en ont pas."
+  def ensure_tokens(user) do
+    from(c in Card,
+      where: c.user_id == ^user.id and c.kind in ["monster", "npc", "minor_npc"],
+      left_join: t in AtelierMj.Tokens.Token,
+      on: t.card_id == c.id,
+      where: is_nil(t.id)
+    )
+    |> Repo.all()
+    |> Enum.count(&match?({:ok, %{}}, ensure_token(&1)))
+  end
+
+  def update_card(card, attrs) do
+    with {:ok, updated} <- card |> Card.changeset(attrs) |> Repo.update() do
+      # Passée en PNJ ou monstre : son jeton.
+      if updated.kind != card.kind, do: ensure_token(updated)
+      {:ok, updated}
+    end
+  end
 
   @doc "Rattache des tableaux de référence à une carte (sans doublon)."
   def link_tables(%Card{} = card, ids) do
@@ -81,6 +111,7 @@ defmodule AtelierMj.Cards do
            |> Repo.update() do
       if card.image_path, do: Storage.delete(card.image_path)
       Logger.info("Illustration ajoutée à « #{card.name} »", event: :card_image_set)
+      AtelierMj.Tokens.refresh_from_card(updated)
       auto_focus(updated)
     end
   end

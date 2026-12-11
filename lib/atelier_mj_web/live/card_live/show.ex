@@ -45,6 +45,7 @@ defmodule AtelierMjWeb.CardLive.Show do
            format: CardComponents.default_format(),
            tables: Cards.tables_of(socket.assigns.current_user, card),
            profiles: profiles(socket.assigns.current_user, card),
+           token: AtelierMj.Tokens.token_for_card(card),
            errors: []
          )
          |> assign(
@@ -89,7 +90,8 @@ defmodule AtelierMjWeb.CardLive.Show do
            card: card,
            page_title: card.name,
            errors: [],
-           profiles: profiles(socket.assigns.current_user, card)
+           profiles: profiles(socket.assigns.current_user, card),
+           token: AtelierMj.Tokens.token_for_card(card)
          )}
 
       {:error, cs} ->
@@ -287,6 +289,9 @@ defmodule AtelierMjWeb.CardLive.Show do
       <:subtitle>{Card.kind_label(@card.kind)}</:subtitle>
       <:actions>
         <.link navigate={~p"/cards"} class="btn">← Cartes</.link>
+        <a :if={@token} href={~p"/tokens" <> "#token-#{@token.id}"} class="btn" id="card-token-link">
+          Voir le jeton
+        </a>
         <a
           href={~p"/print/cards?#{[ids: @card.id, format: @format]}"}
           target="_blank"

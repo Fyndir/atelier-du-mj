@@ -57,6 +57,36 @@ defmodule AtelierMj.Tokens do
     set_crop(token, crop)
   end
 
+  @doc "Jeton par défaut d'une carte (nil si elle n'en a pas)."
+  def token_for_card(%{user_id: uid, id: id}), do: Repo.get_by(Token, user_id: uid, card_id: id)
+
+  @doc """
+  La carte reçoit une illustration : son jeton générique (initiales) la prend,
+  cadré sur le sujet. Un jeton déjà illustré ou modifié reste tel quel.
+  """
+  def refresh_from_card(card) do
+    with %Token{content_type: "image/svg+xml"} = token <- token_for_card(card),
+         path when is_binary(path) <- card.image_path,
+         {:ok, rel} <- Storage.copy(path, card.user_id, :tokens) do
+      crop =
+        with {:ok, abs} <- Storage.absolute_path(rel), do: Framing.crop(abs), else: (_ -> nil)
+
+      {:ok, updated} =
+        token
+        |> Ecto.Changeset.change(
+          image_path: rel,
+          content_type: card.image_content_type,
+          crop: crop
+        )
+        |> Repo.update()
+
+      Storage.delete(token.image_path)
+      {:ok, updated}
+    else
+      _ -> :ok
+    end
+  end
+
   @doc """
   Jeton d'une fiche de PNJ / monstre : son illustration si elle existe, sinon un
   jeton générique (initiales). Taille d'après la catégorie de taille de la fiche
