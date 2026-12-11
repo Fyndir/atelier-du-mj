@@ -1573,7 +1573,9 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
   defp location(%Line{text: text}, level) do
     cond do
-      level in [2, 3] and Regex.match?(@location, text) ->
+      # « ZG6. » : une lettre est un chiffre mal lu, voir plus bas.
+      level in [2, 3] and Regex.match?(@location, text) and
+          not Regex.match?(~r/^[A-HJ-UWYZ][SOIGAB]\d/, text) ->
         [_, code, name] = Regex.run(@location, text)
         {code, name}
 
