@@ -154,6 +154,24 @@ defmodule AtelierMj.Campaigns.Analyzer do
           into: MapSet.new(),
           do: l["map"]
 
+    # Donjon dont un plan porte le nom en titre (« LES MINES DE MITHRAL (NIVEAU
+    # INFÉRIEUR) ») : tous ses plans sont des plans de donjon, même un premier plan
+    # dont l'OCR n'a pas lu le titre ni l'échelle (le niveau supérieur des mines).
+    titles = Map.new(images, &{&1["key"], &1["title"]})
+
+    plan_maps =
+      for d <- dungeons,
+          maps = for(l <- d["levels"], l["map"], do: l["map"]),
+          short = d["name"] |> String.split(",") |> hd() |> normalize_name(),
+          short != "",
+          Enum.any?(maps, fn m ->
+            t = titles[m]
+            is_binary(t) and String.contains?(normalize_name(t), short)
+          end),
+          m <- maps,
+          into: MapSet.new(),
+          do: m
+
     used_items =
       dungeons
       |> Enum.flat_map(fn d ->
@@ -176,6 +194,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
           img <- images,
           img["role"] == "map",
           img["key"] not in later_maps,
+          img["key"] not in plan_maps,
           img["overview"] == true or
             (img["key"] not in used_maps and img["overview"] != false),
           do: %{
