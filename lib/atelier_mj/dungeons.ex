@@ -9,7 +9,7 @@ defmodule AtelierMj.Dungeons do
   require Logger
 
   alias AtelierMj.{Cards, Maps, Repo, Storage, Tokens}
-  alias AtelierMj.Dungeons.{Dungeon, Event, Level, Piece}
+  alias AtelierMj.Dungeons.{Dungeon, Event, EventCreature, Level, Piece}
 
   @max_levels 20
 
@@ -340,11 +340,176 @@ defmodule AtelierMj.Dungeons do
         _ -> attrs
       end
 
-    event |> Event.changeset(attrs) |> Repo.update()
+    with {:ok, updated} <- event |> Event.changeset(attrs) |> moved_level(event) |> Repo.update() do
+      # Ses créatures changent d'étage avec lui.
+      if updated.level_id != event.level_id do
+        user = owner(event)
+
+        for c <- list_event_creatures(updated) do
+          shift_creature(user, event.level_id, c.card, -c.count)
+          shift_creature(user, updated.level_id, c.card, c.count)
+        end
+      end
+
+      {:ok, updated}
+    end
+  end
+
+  # --- Créatures des points d'intérêt -------------------------------------------------
+
+  @doc "Créatures des points d'intérêt du donjon, par point : `%{event_id => [créature]}`."
+  def creatures_by_event(%Dungeon{id: id}) do
+    Repo.all(
+      from c in EventCreature,
+        join: e in assoc(c, :event),
+        join: card in assoc(c, :card),
+        where: e.dungeon_id == ^id,
+        order_by: [card.name, c.id],
+        preload: [card: card]
+    )
+    |> Enum.group_by(& &1.event_id)
+  end
+
+  @doc "Créatures d'un point d'intérêt, avec leur carte."
+  def list_event_creatures(%Event{id: id}) do
+    Repo.all(
+      from c in EventCreature,
+        join: card in assoc(c, :card),
+        where: c.event_id == ^id,
+        order_by: [card.name, c.id],
+        preload: [card: card]
+    )
+  end
+
+  @doc """
+  Fixe le nombre d'une créature à un point d'intérêt (0 la retire). L'étage du
+  point suit : carte de la créature et jetons sur sa planche.
+  """
+  def set_event_creature(user, %Event{} = event, card_id, count) when is_integer(count) do
+    case Cards.get_card(user, card_id) do
+      nil ->
+        {:error, :not_found}
+
+      card ->
+        link_creature(event, card, count, sync: true)
+        {:ok, list_event_creatures(event)}
+    end
+  end
+
+  @doc false
+  # `sync: false` (import) : la planche de l'étage est déjà à jour.
+  def link_creature(%Event{} = event, card, count, opts \\ []) do
+    current = Repo.get_by(EventCreature, event_id: event.id, card_id: card.id)
+    old = (current && current.count) || 0
+    count = max(count, 0)
+
+    cond do
+      count == 0 and current != nil -> Repo.delete!(current)
+      count == 0 -> :ok
+      current != nil -> current |> Ecto.Changeset.change(count: count) |> Repo.update!()
+      true -> Repo.insert!(%EventCreature{event_id: event.id, card_id: card.id, count: count})
+    end
+
+    if Keyword.get(opts, :sync, true),
+      do: shift_creature(owner(event), event.level_id, card, count - old)
+
+    :ok
+  end
+
+  @doc false
+  # Apport (delta > 0) ou départ de créatures d'un étage : jetons sur sa planche,
+  # et sa carte, retirée quand plus aucune n'y reste.
+  def shift_creature(_user, nil, _card, _delta), do: :ok
+  def shift_creature(_user, _level_id, _card, 0), do: :ok
+
+  def shift_creature(user, level_id, card, delta) do
+    level = Repo.get!(Level, level_id)
+
+    token =
+      if delta > 0,
+        do: elem(Tokens.create_token_from_card(user, card), 1),
+        else: Repo.get_by(AtelierMj.Tokens.Token, user_id: user.id, card_id: card.id)
+
+    left =
+      case token do
+        %AtelierMj.Tokens.Token{} ->
+          sheet = level_sheet(user, level)
+          current = Enum.find(sheet.items, &(&1.token_id == token.id))
+          left = max(((current && current.quantity) || 0) + delta, 0)
+          Tokens.set_quantity(sheet, token.id, left)
+          left
+
+        _ ->
+          0
+      end
+
+    level = Repo.get!(Level, level_id)
+
+    cond do
+      delta > 0 ->
+        add_card(user, level, card.id, :npc)
+
+      left == 0 and not creature_on_level?(level_id, card.id) ->
+        remove_card(user, level, card.id, :npc)
+
+      true ->
+        {:ok, level}
+    end
+  end
+
+  defp creature_on_level?(level_id, card_id) do
+    Repo.exists?(
+      from c in EventCreature,
+        join: e in assoc(c, :event),
+        where: e.level_id == ^level_id and c.card_id == ^card_id
+    )
+  end
+
+  defp owner(%Event{dungeon_id: id}) do
+    Repo.one!(
+      from u in AtelierMj.Accounts.User,
+        join: d in Dungeon,
+        on: d.user_id == u.id,
+        where: d.id == ^id
+    )
+  end
+
+  # Changement d'étage : la position sur l'ancien plan n'a plus de sens, et le
+  # déclencheur (« Marqueur 7 du plan « Gouffre » ») nomme le nouveau plan.
+  defp moved_level(changeset, event) do
+    case Ecto.Changeset.fetch_change(changeset, :level_id) do
+      {:ok, level_id} ->
+        name = level_id && Repo.one(from l in Level, where: l.id == ^level_id, select: l.name)
+        trigger = Ecto.Changeset.get_field(changeset, :trigger)
+
+        trigger =
+          if name && is_binary(trigger),
+            do: Regex.replace(~r/(du plan « ).+?( »)/u, trigger, "\\g{1}#{name}\\g{2}"),
+            else: trigger
+
+        changeset
+        |> Ecto.Changeset.put_change(:x, nil)
+        |> Ecto.Changeset.put_change(:y, nil)
+        |> Ecto.Changeset.put_change(:trigger, trigger)
+        |> tap(fn _ ->
+          Logger.info("Point d'intérêt « #{event.title} » déplacé d'étage", event: :event_moved)
+        end)
+
+      :error ->
+        changeset
+    end
   end
 
   @doc "Supprime un point d'intérêt ; les suivants sont renumérotés."
   def delete_event(%Event{} = event) do
+    # Ses créatures quittent l'étage avec lui.
+    user = owner(event)
+
+    for c <- list_event_creatures(event) do
+      Repo.delete!(c)
+      shift_creature(user, event.level_id, c.card, -c.count)
+    end
+
     Repo.transaction(fn ->
       Repo.delete!(event)
 

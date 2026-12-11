@@ -131,4 +131,32 @@ defmodule AtelierMjWeb.DungeonPlayLiveTest do
     {:ok, view, _} = live(conn, ~p"/dungeons/#{d.id}")
     assert has_element?(view, "#play-dungeon[href='/dungeons/#{d.id}/play']")
   end
+
+  test "point d'intérêt changé d'étage depuis sa fiche", %{conn: conn, user: user} do
+    {:ok, d} = Dungeons.create_dungeon(user, %{"name" => "Temple", "levels" => "2"})
+    [haut, bas] = d.levels
+
+    {:ok, o7} =
+      Dungeons.add_event(d, %{
+        "title" => "O7. Grotte de l'oracle",
+        "trigger" => "Marqueur 7 du plan « #{haut.name} »",
+        "level_id" => haut.id
+      })
+
+    {:ok, o7} = Dungeons.place_event(o7, 0.3, 0.4)
+
+    {:ok, view, _html} = live(conn, ~p"/dungeons/#{d.id}/play?level=#{haut.id}")
+    view |> element("#poi-#{o7.id} button") |> render_click()
+    assert has_element?(view, ~s(#poi-level option[value="#{haut.id}"][selected]))
+
+    html = view |> form("#poi-level-form", level_id: bas.id) |> render_change()
+    assert html =~ "déplacé vers"
+    refute has_element?(view, "#poi-#{o7.id}")
+
+    # Sur le nouvel étage : à replacer sur le plan, déclencheur mis à jour.
+    moved = Dungeons.get_event(d, o7.id)
+    assert moved.level_id == bas.id
+    assert is_nil(moved.x) and is_nil(moved.y)
+    assert moved.trigger == "Marqueur 7 du plan « #{bas.name} »"
+  end
 end

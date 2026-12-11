@@ -215,4 +215,50 @@ defmodule AtelierMjWeb.DungeonsLiveTest do
     # Au dos de la carte d'un point d'intérêt du niveau : le nom de sa map.
     assert html =~ ~r/class="dc-back-map">\s*#{level.name}\s*</
   end
+
+  test "créatures d'un point d'intérêt : ajout, nombre, changement d'étage", %{
+    conn: conn,
+    user: user
+  } do
+    {:ok, d} = Dungeons.create_dungeon(user, %{"name" => "Temple", "levels" => "2"})
+    [haut, bas] = d.levels
+
+    {:ok, tapis} =
+      Cards.create_card(user, %{kind: "monster", name: "Tapis étrangleur", data: %{}})
+
+    {:ok, o7} = Dungeons.add_event(d, %{"title" => "O7. Grotte", "level_id" => haut.id})
+
+    {:ok, view, _html} = live(conn, ~p"/dungeons/#{d.id}")
+
+    view
+    |> form("#event-creature-add-#{o7.id}", %{card_id: tapis.id})
+    |> render_change()
+
+    assert [%{count: 1} = c] = Dungeons.list_event_creatures(o7)
+    assert view |> element("#event-creatures-#{o7.id}") |> render() =~ "Tapis étrangleur"
+
+    view |> form("#event-creature-#{c.id}", %{count: "2"}) |> render_change()
+    assert [%{count: 2}] = Dungeons.list_event_creatures(o7)
+
+    names = fn level ->
+      Enum.map(
+        Dungeons.level_cards(user, Dungeons.get_level(user, d.id, level.id), :npc),
+        & &1.name
+      )
+    end
+
+    assert names.(haut) == ["Tapis étrangleur"]
+
+    # Le point change d'étage : le tapis le suit.
+    view |> form("#event-#{o7.id}", event: %{level_id: bas.id}) |> render_change()
+    assert names.(haut) == []
+    assert names.(bas) == ["Tapis étrangleur"]
+
+    view
+    |> element(~s(#event-creatures-#{o7.id} button[aria-label="Retirer Tapis étrangleur"]))
+    |> render_click()
+
+    assert Dungeons.list_event_creatures(o7) == []
+    assert names.(bas) == []
+  end
 end

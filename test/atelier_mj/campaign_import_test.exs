@@ -194,4 +194,67 @@ defmodule AtelierMj.CampaignImportTest do
     assert Cards.AideDD.slugify("Nuée de rats") == "nuee-de-rats"
     assert Cards.AideDD.slugify("Bec de hache géant") == "bec-de-hache-geant"
   end
+
+  test "créatures rattachées à leurs lieux : sur l'étage du lieu, qu'elles suivent" do
+    user = user_fixture()
+    {:ok, import} = Campaigns.create_import(user, @pdf, "campagne-test.pdf")
+    import = Campaigns.get_import(user, import.id)
+
+    # Les gobelours du rez-de-chaussée sont au grenier (« T9. Grenier »), un
+    # lieu de l'étage.
+    analysis =
+      import.analysis
+      |> update_in(["dungeons", Access.at(1), "levels", Access.at(0), "creatures"], fn cs ->
+        Enum.map(cs, fn
+          %{"name" => "gobelours des brumes"} = c ->
+            Map.merge(c, %{
+              "location" => "T9. Grenier",
+              "locations" => [%{"location" => "T9. Grenier", "count" => 2}]
+            })
+
+          c ->
+            c
+        end)
+      end)
+      |> update_in(["dungeons", Access.at(1), "levels", Access.at(1)], fn l ->
+        Map.put(l, "events", [
+          %{"code" => "T9", "name" => "Grenier", "marker" => "9", "text" => "Deux gobelours."}
+        ])
+      end)
+
+    import = import |> Ecto.Changeset.change(analysis: analysis) |> AtelierMj.Repo.update!()
+    {:ok, _} = Campaigns.generate(user, import, %{"name" => "Brumes", "dungeons" => ["d2"]})
+
+    import = Campaigns.get_import(user, import.id)
+    campaign = Campaigns.get_campaign(user, import.campaign_id)
+    tower = Dungeons.get_dungeon(user, hd(campaign.dungeons).id)
+    [ground, upper] = tower.levels
+    grenier = Enum.find(Dungeons.list_events(tower), &(&1.title == "T9. Grenier"))
+    assert grenier.level_id == upper.id
+
+    assert [%{count: 2, card: %{name: "Gobelours des brumes"}}] =
+             Dungeons.list_event_creatures(grenier)
+
+    names = fn level -> Enum.map(Dungeons.level_cards(user, level, :npc), & &1.name) end
+
+    tokens = fn level ->
+      sheet = Dungeons.level_sheet(user, level)
+
+      for i <- sheet.items,
+          i.quantity > 0,
+          do: {Tokens.get_token(user, i.token_id).name, i.quantity}
+    end
+
+    assert "Gobelours des brumes" in names.(upper)
+    refute "Gobelours des brumes" in names.(ground)
+    assert {"Gobelours des brumes", 2} in tokens.(upper)
+
+    # Le lieu redescend : ses gobelours avec lui.
+    {:ok, _} = Dungeons.update_event(grenier, %{"level_id" => ground.id})
+    [ground, upper] = Dungeons.get_dungeon(user, tower.id).levels
+    assert "Gobelours des brumes" in names.(ground)
+    refute "Gobelours des brumes" in names.(upper)
+    assert {"Gobelours des brumes", 2} in tokens.(ground)
+    refute Enum.any?(tokens.(upper), &(elem(&1, 0) == "Gobelours des brumes"))
+  end
 end

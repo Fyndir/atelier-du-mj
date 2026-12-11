@@ -73,6 +73,7 @@ defmodule AtelierMjWeb.DungeonLive.Play do
       level: level,
       all_events: all_events,
       events: events,
+      event_creatures: Dungeons.creatures_by_event(dungeon),
       monsters: if(level, do: Dungeons.level_cards(user, level, :npc), else: []),
       items: if(level, do: Dungeons.level_cards(user, level, :item), else: []),
       pieces: if(level, do: Dungeons.list_pieces(level), else: []),
@@ -121,6 +122,21 @@ defmodule AtelierMjWeb.DungeonLive.Play do
 
       event ->
         {:noreply, assign(socket, selected: event, placing: nil)}
+    end
+  end
+
+  # Point d'intérêt rangé au mauvais étage : déplacé, il quitte ce plan.
+  def handle_event("move_event", %{"event_id" => id, "level_id" => lid}, socket) do
+    with %{} = event <- Enum.find(socket.assigns.all_events, &(&1.id == to_int(id))),
+         %{} = level <- Enum.find(socket.assigns.dungeon.levels, &(&1.id == to_int(lid))),
+         true <- level.id != event.level_id,
+         {:ok, _} <- Dungeons.update_event(event, %{"level_id" => level.id}) do
+      {:noreply,
+       socket
+       |> load_level(level_id(socket))
+       |> put_flash(:info, "« #{event.title} » déplacé vers « #{level.name} ».")}
+    else
+      _ -> {:noreply, socket}
     end
   end
 
@@ -193,7 +209,7 @@ defmodule AtelierMjWeb.DungeonLive.Play do
 
       event ->
         n =
-          for {card, count} <- Links.monsters(event.text, monsters), reduce: 0 do
+          for {card, count} <- event_monsters(socket, event, monsters), reduce: 0 do
             acc ->
               {:ok, k} = Dungeons.spawn_pieces(user, level, card.id, count, event)
               acc + k
@@ -255,6 +271,14 @@ defmodule AtelierMjWeb.DungeonLive.Play do
   def handle_event("clear_pieces", _params, socket) do
     Dungeons.clear_pieces(socket.assigns.level)
     {:noreply, reload_pieces(socket)}
+  end
+
+  # Créatures rattachées au point d'intérêt, sinon celles que cite son texte.
+  defp event_monsters(socket, event, monsters) do
+    case socket.assigns.event_creatures[event.id] do
+      [_ | _] = creatures -> Enum.map(creatures, &{&1.card, &1.count})
+      _ -> Links.monsters(event.text, monsters)
+    end
   end
 
   defp replace_event(socket, event) do
@@ -460,7 +484,9 @@ defmodule AtelierMjWeb.DungeonLive.Play do
       monsters={@monsters}
       items={@items}
       all_events={@all_events}
+      creatures={@event_creatures[@selected.id] || []}
       has_map={@level.map != nil}
+      levels={@dungeon.levels}
     />
     """
   end
@@ -468,7 +494,12 @@ defmodule AtelierMjWeb.DungeonLive.Play do
   defp poi_modal(assigns) do
     assigns =
       assign(assigns,
-        found_monsters: Links.monsters(assigns.event.text, assigns.monsters),
+        # Créatures rattachées au point, sinon celles que cite son texte.
+        found_monsters:
+          if(assigns.creatures != [],
+            do: Enum.map(assigns.creatures, &{&1.card, &1.count}),
+            else: Links.monsters(assigns.event.text, assigns.monsters)
+          ),
         found_items: Links.items(assigns.event.text, assigns.items),
         refs: Links.refs(assigns.event.text, assigns.all_events, assigns.event)
       )
@@ -489,6 +520,21 @@ defmodule AtelierMjWeb.DungeonLive.Play do
           </button>
         </header>
         <p :if={@event.trigger} class="hint">{@event.trigger}</p>
+
+        <form
+          :if={length(@levels) > 1}
+          id="poi-level-form"
+          class="inline-form"
+          phx-change="move_event"
+        >
+          <input type="hidden" name="event_id" value={@event.id} />
+          <label for="poi-level" class="small">Étage</label>
+          <select name="level_id" id="poi-level">
+            <option :for={l <- @levels} value={l.id} selected={@event.level_id == l.id}>
+              {l.name}
+            </option>
+          </select>
+        </form>
 
         <div class="play-modal-text" id="poi-text">
           <p :for={para <- paragraphs(@event.text)}>
