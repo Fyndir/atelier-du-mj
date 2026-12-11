@@ -934,14 +934,28 @@ defmodule AtelierMj.Campaigns.Analyzer do
   # la description) compte.
   defp drop_legend_entries(locations, lines) do
     arr = List.to_tuple(lines)
-    h = fn loc -> elem(elem(arr, loc.index), 0).h end
+    line = fn loc -> elem(elem(arr, loc.index), 0) end
+    h = &line.(&1).h
+
+    # Deux titres en capitales pour un même code : deux lieux, dont un code mal
+    # lu (« AI. JARDINS SUSPENDUS » et « A1. TEMPLE DE L'ÉPÉE », réparé en A11
+    # ensuite). Une légende de plan est en minuscules (« A2. Palais de la reine »).
+    title? = fn loc, max_h -> h.(loc) >= 0.85 * max_h and not (line.(loc).text =~ ~r/\p{Ll}/u) end
 
     keep =
       locations
       |> Enum.group_by(& &1.code)
-      |> Map.new(fn {_, locs} ->
-        {Enum.max_by(locs, h).index, Enum.min_by(locs, & &1.index).index}
+      |> Enum.flat_map(fn {_, locs} ->
+        main = Enum.max_by(locs, h)
+        max_h = h.(main)
+        seen = Enum.min_by(locs, & &1.index).index
+
+        titles =
+          if title?.(main, max_h), do: Enum.filter(locs, &title?.(&1, max_h)), else: [main]
+
+        Enum.map(titles, &{&1.index, seen})
       end)
+      |> Map.new()
 
     # :seen : première mention du code (tableau des habitants), pour situer le
     # début du donjon et son titre.

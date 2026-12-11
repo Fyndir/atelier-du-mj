@@ -338,4 +338,34 @@ defmodule AtelierMj.AnalyzerEventsTest do
     # « une seule armure » : un objet, pas une armure animée.
     refute by["Armure animée"]
   end
+
+  test "deux titres de lieu lus avec le même code : deux lieux (« AI. » pour A1)" do
+    book = [
+      {1, 30, "LA CITÉ DE VORN"},
+      {1, 10, "Une cité au bord du fleuve, gardée par ses soldats."},
+      {1, 10, "A1. Jardins"},
+      {1, 10, "A2. Palais"},
+      {2, 25, "AI. JARDINS SUSPENDUS"},
+      {2, 10, "Des oliviers centenaires poussent sur les terrasses."},
+      {2, 25, "A2. LE PALAIS DE LA REINE"},
+      {2, 10, "La reine reçoit ses invités dans la grande salle."},
+      {2, 25, "A10. L'AUTEL DES VENTS"},
+      {2, 10, "Les carillons sonnent sans arrêt sur l'autel."},
+      {3, 25, "A1. TEMPLE DE L'ÉPÉE"},
+      {3, 10, "Les moines s'entraînent dans la cour du temple."},
+      {3, 25, "A12. LE MARCHÉ"},
+      {3, 10, "Les marchands vantent leurs olives à grands cris."}
+    ]
+
+    [d] = Analyzer.analyze(lines(book), [], creature_names: @names)["dungeons"]
+    events = Enum.flat_map(d["levels"], & &1["events"])
+
+    assert Enum.map(events, &{&1["code"], &1["name"]}) == [
+             {"A1", "Jardins suspendus"},
+             {"A2", "Le palais de la reine"},
+             {"A10", "L'autel des vents"},
+             {"A11", "Temple de l'épée"},
+             {"A12", "Le marché"}
+           ]
+  end
 end
