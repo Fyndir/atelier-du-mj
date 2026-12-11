@@ -142,6 +142,8 @@ defmodule AtelierMj.Campaigns do
       with true <- PdfExtractor.available?() || {:error, :poppler_missing},
            {:ok, pages} <- PdfExtractor.page_count(pdf),
            {:ok, lines, images, mode, offset} <- extract(import, pdf, pages, dir),
+           _ = progress(import, %{progress: 88, message: "Lecture des numéros sur les plans…"}),
+           images = with_markers(images),
            # Couverture (page 1) : image de la boîte quand la campagne est commandée.
            _ = PdfExtractor.render_cover(pdf, Path.join(dir, "cover.png")),
            import =
@@ -328,8 +330,8 @@ defmodule AtelierMj.Campaigns do
 
     # Cartes d'ensemble (continent, îles, cité) : maps sans grille de la campagne.
     # Celle qui sert de plan à un niveau est ce plan (son mode interactif a les
-    # points d'intérêt) ; les autres deviennent les niveaux d'un donjon « Cartes
-    # d'ensemble », pour y jouer aussi (jetons sur la carte).
+    # points d'intérêt) ; chacune des autres devient un donjon d'un niveau, pour y
+    # jouer aussi (jetons sur la carte).
     {state, overviews} =
       Enum.reduce(a["overviews"] || [], {state, []}, fn ov, {st, acc} ->
         name = ov["name"] || "Carte d'ensemble (p. #{book_page(st, ov)})"
@@ -356,7 +358,7 @@ defmodule AtelierMj.Campaigns do
       end)
 
     overview_ids = Enum.map(overviews, fn {map, _, _} -> map.id end)
-    overview_dungeon(user, campaign, for({map, name, :alone} <- overviews, do: {map, name}))
+    overview_dungeons(user, campaign, for({map, name, :alone} <- overviews, do: {map, name}))
 
     {:ok, _} = update_campaign(campaign, %{card_ids: loose_ids, overview_map_ids: overview_ids})
     warnings = Enum.reverse(state.warnings) |> Enum.uniq()
@@ -413,6 +415,7 @@ defmodule AtelierMj.Campaigns do
             "text" => ev["text"],
             "level_id" => level.id
           })
+          |> place_imported_event(ev)
         end
 
         st =
@@ -466,27 +469,54 @@ defmodule AtelierMj.Campaigns do
     end)
   end
 
-  # Donjon « Cartes d'ensemble » : un niveau par carte qui n'est le plan d'aucun
-  # niveau, pour le mode interactif.
-  defp overview_dungeon(_user, _campaign, []), do: nil
+  # Une carte d'ensemble qui n'est le plan d'aucun niveau devient un donjon à elle
+  # seule (un niveau, cette carte) : on ne parle que de donjons, et le mode
+  # interactif est le même partout.
+  defp overview_dungeons(user, campaign, maps) do
+    for {map, name} <- maps do
+      name = String.slice(name, 0, 120)
 
-  defp overview_dungeon(user, campaign, maps) do
-    {:ok, dungeon} =
-      Dungeons.create_dungeon(user, %{
-        "name" => "Cartes d'ensemble",
-        "levels" => length(maps),
-        "notes" => "Vues d'ensemble du livre (continent, îles, cités)."
-      })
+      {:ok, dungeon} =
+        Dungeons.create_dungeon(user, %{
+          "name" => name,
+          "levels" => 1,
+          "notes" => "Carte d'ensemble du livre."
+        })
 
-    {:ok, dungeon} = Dungeons.update_dungeon(dungeon, %{campaign_id: campaign.id})
-
-    for {level, {map, name}} <- Enum.zip(dungeon.levels, maps) do
-      {:ok, level} = Dungeons.rename_level(level, String.slice(name, 0, 120))
+      {:ok, dungeon} = Dungeons.update_dungeon(dungeon, %{campaign_id: campaign.id})
+      {:ok, level} = Dungeons.rename_level(hd(dungeon.levels), name)
       Dungeons.set_map(user, level, map.id)
+      dungeon
     end
-
-    dungeon
   end
+
+  # Numéros lus sur les plans (les grandes images), pour rattacher les points
+  # d'intérêt au bon plan et les y poser.
+  defp with_markers(images) do
+    images
+    |> Task.async_stream(
+      fn img ->
+        if (Map.get(img, :role) || "map") == "map" and is_binary(Map.get(img, :path)) and
+             (Map.get(img, :width) || 0) * (Map.get(img, :height) || 0) >= 400_000,
+           do: Map.put(img, :markers, AtelierMj.Markers.detect(img.path)),
+           else: img
+      end,
+      max_concurrency: System.schedulers_online(),
+      timeout: 120_000,
+      on_timeout: :kill_task
+    )
+    |> Enum.zip(images)
+    |> Enum.map(fn
+      {{:ok, img}, _} -> img
+      {_, img} -> img
+    end)
+  end
+
+  defp place_imported_event({:ok, event}, %{"x" => x, "y" => y})
+       when is_number(x) and is_number(y),
+       do: Dungeons.place_event(event, x, y)
+
+  defp place_imported_event(result, _ev), do: result
 
   defp put_map(st, level, info, d) do
     with key when is_binary(key) <- info["map"],

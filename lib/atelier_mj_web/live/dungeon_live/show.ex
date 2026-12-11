@@ -659,7 +659,7 @@ defmodule AtelierMjWeb.DungeonLive.Show do
       <p :if={@events == []} class="muted">Aucun point d'intérêt.</p>
       <form :for={e <- @events} id={"event-#{e.id}"} class="event-row" phx-change="save_event">
         <input type="hidden" name="event_id" value={e.id} />
-        <span class="event-number">{e.number}</span>
+        <span class="event-number">{AtelierMj.Dungeons.Links.code(e) || e.number}</span>
         <div class="event-fields">
           <div class="field-row">
             <input

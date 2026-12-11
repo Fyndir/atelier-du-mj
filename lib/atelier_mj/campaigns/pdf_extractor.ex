@@ -17,7 +17,19 @@ defmodule AtelierMj.Campaigns.PdfExtractor do
   defmodule Image do
     @moduledoc false
     @derive Jason.Encoder
-    defstruct [:key, :page, :width, :height, :path, :role, :zone, :title, :subtitle, :overview]
+    defstruct [
+      :key,
+      :page,
+      :width,
+      :height,
+      :path,
+      :role,
+      :zone,
+      :title,
+      :subtitle,
+      :overview,
+      markers: []
+    ]
   end
 
   @doc "Vérifie que les outils Poppler sont installés."

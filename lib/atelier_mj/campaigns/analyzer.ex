@@ -20,6 +20,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
   alias AtelierMj.Campaigns.PdfExtractor.Line
 
   @map_min_pixels 400_000
+  @appendix_chapter ~r/^(Monstres|Archétypes|Annexe|Appendice|Bestiaire|Objets magiques|Personnages)\b/iu
 
   @numbers %{
     "un" => 1,
@@ -82,7 +83,9 @@ defmodule AtelierMj.Campaigns.Analyzer do
           "title" => Map.get(img, :title),
           "subtitle" => Map.get(img, :subtitle),
           # Carte d'ensemble selon l'OCR (nil : pas d'OCR, on ne sait pas).
-          "overview" => Map.get(img, :overview)
+          "overview" => Map.get(img, :overview),
+          # Numéros lus sur le plan : [%{"n", "x", "y"}].
+          "markers" => Map.get(img, :markers) || []
         }
       end)
       |> stray_pictures_as_art()
@@ -141,6 +144,8 @@ defmodule AtelierMj.Campaigns.Analyzer do
       build.(by_name)
       |> drop_borrowed_levels()
       |> add_islands(lines, levels, statblocks, items, images, by_name)
+      |> fill_missing_maps(images, statblocks, items)
+      |> place_by_markers(images)
       |> Enum.with_index(1)
       |> Enum.map(fn {d, i} -> Map.put(d, "id", "d#{i}") end)
 
@@ -159,6 +164,9 @@ defmodule AtelierMj.Campaigns.Analyzer do
     # INFÉRIEUR) ») : tous ses plans sont des plans de donjon, même un premier plan
     # dont l'OCR n'a pas lu le titre ni l'échelle (le niveau supérieur des mines).
     titles = Map.new(images, &{&1["key"], &1["title"]})
+
+    # Illustration d'une fiche (le héros centaure) : jamais une carte d'ensemble.
+    art_used = for(x <- statblocks ++ items, x["image"], into: MapSet.new(), do: x["image"])
 
     plan_maps =
       for d <- dungeons,
@@ -196,6 +204,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
           img["role"] == "map",
           img["key"] not in later_maps,
           img["key"] not in plan_maps,
+          img["key"] not in art_used,
           img["overview"] == true or
             (img["key"] not in used_maps and img["overview"] != false),
           do: %{
@@ -205,7 +214,10 @@ defmodule AtelierMj.Campaigns.Analyzer do
               (img["title"] && display_name(img["title"], caps)) ||
                 overview_name(img, dungeons, opts[:outline] || [], opts[:page_offset] || 0)
           }
-        ),
+        )
+        # Annexes (bestiaire, archétypes) : peintures dont la citation gravée en
+        # capitales passe pour des noms de lieux, jamais des cartes.
+        |> Enum.reject(&((&1["name"] || "") =~ @appendix_chapter)),
       "loose" => %{
         "statblocks" => for(sb <- statblocks, sb["id"] not in used_sb, do: sb["id"]),
         "items" => for(it <- items, it["id"] not in used_items, do: it["id"])
@@ -309,6 +321,123 @@ defmodule AtelierMj.Campaigns.Analyzer do
            (img["role"] == "art" and min(img["width"], img["height"]) >= 800))
     end)
     |> Enum.min_by(&abs(&1["page"] - poi_page), fn -> nil end)
+  end
+
+  # Niveau sans plan alors qu'une image pleine page, libre, est dans les pages du
+  # donjon : c'est son plan, que l'OCR a pris pour une illustration faute d'en
+  # lire la légende (la cité de Mytros, « Zone M », sans un mot lu sur la page).
+  defp fill_missing_maps(dungeons, images, statblocks, items) do
+    taken =
+      MapSet.new(
+        for(d <- dungeons, l <- d["levels"], l["map"], do: l["map"]) ++
+          for(x <- statblocks ++ items, x["image"], do: x["image"])
+      )
+
+    {dungeons, _} =
+      Enum.map_reduce(dungeons, taken, fn d, taken ->
+        [from, to] = d["pages"]
+
+        {levels, taken} =
+          Enum.map_reduce(d["levels"], taken, fn level, taken ->
+            first = level_first_page(level, from)
+
+            pick =
+              level["map"] == nil &&
+                images
+                |> Enum.filter(fn img ->
+                  img["key"] not in taken and img["page"] >= from - 1 and img["page"] <= to + 1 and
+                    img["overview"] != true and img["role"] in ["map", "art"] and full_page?(img)
+                end)
+                |> Enum.min_by(&abs(&1["page"] - first), fn -> nil end)
+
+            case pick do
+              %{"key" => key} -> {Map.put(level, "map", key), MapSet.put(taken, key)}
+              _ -> {level, taken}
+            end
+          end)
+
+        {Map.put(d, "levels", levels), taken}
+      end)
+
+    dungeons
+  end
+
+  defp full_page?(img), do: img["width"] >= 1000 and img["height"] >= 1350
+
+  defp level_first_page(level, default) do
+    case level[:section] do
+      %{locations: [loc | _]} -> loc.page
+      _ -> default
+    end
+  end
+
+  @doc """
+  Points d'intérêt rangés d'après les numéros lus sur les plans : chacun va au
+  niveau dont le plan porte son numéro (le premier s'il est sur deux plans,
+  comme un escalier), ou dont le plan encadre son numéro (5 entre 4 et 6) ; il
+  y prend la position du marqueur. Sans numéro lu, rien ne change.
+  """
+  def place_by_markers(dungeons, images) do
+    marks = Map.new(images, &{&1["key"], &1["markers"] || []})
+    Enum.map(dungeons, &place_dungeon_events(&1, marks))
+  end
+
+  defp place_dungeon_events(d, marks) do
+    levels = d["levels"]
+    level_marks = Enum.map(levels, &Map.get(marks, &1["map"], []))
+
+    if Enum.all?(level_marks, &(&1 == [])) do
+      d
+    else
+      numbers = Enum.map(level_marks, fn ms -> MapSet.new(ms, & &1["n"]) end)
+
+      events =
+        levels
+        |> Enum.with_index()
+        |> Enum.flat_map(fn {l, i} -> Enum.map(l["events"] || [], &{&1, i}) end)
+
+      multi = multi_map?(level_marks) and unique_markers?(events)
+
+      placed =
+        Enum.map(events, fn {ev, home} ->
+          n = marker_number(ev)
+          target = n && marker_level(numbers, n)
+          i = if multi, do: target || home, else: home
+          mark = n && Enum.find(Enum.at(level_marks, i), &(&1["n"] == n))
+          ev = if mark, do: Map.merge(ev, %{"x" => mark["x"], "y" => mark["y"]}), else: ev
+          {ev, i}
+        end)
+
+      levels =
+        for {l, i} <- Enum.with_index(levels) do
+          evs = for {ev, ^i} <- placed, do: ev
+          Map.put(l, "events", Enum.sort_by(evs, &(marker_number(&1) || 999)))
+        end
+
+      Map.put(d, "levels", levels)
+    end
+  end
+
+  defp multi_map?(level_marks), do: Enum.count(level_marks, &(&1 != [])) >= 2
+
+  # Chaque niveau repart à 1 : les numéros ne disent pas le plan.
+  defp unique_markers?(events) do
+    ns = for {ev, _} <- events, n = marker_number(ev), do: n
+    length(ns) == length(Enum.uniq(ns))
+  end
+
+  defp marker_number(ev) do
+    case Integer.parse(ev["marker"] || "") do
+      {n, ""} -> n
+      _ -> nil
+    end
+  end
+
+  defp marker_level(numbers, n) do
+    Enum.find_index(numbers, &MapSet.member?(&1, n)) ||
+      Enum.find_index(numbers, fn set ->
+        Enum.any?(set, &(&1 < n)) and Enum.any?(set, &(&1 > n))
+      end)
   end
 
   # --- Titres ------------------------------------------------------------------------
@@ -2800,23 +2929,55 @@ defmodule AtelierMj.Campaigns.Analyzer do
     locs = Enum.sort_by(locations, & &1.index)
     next_index = locs |> Enum.drop(1) |> Enum.map(& &1.index) |> Kernel.++([to + 1])
 
-    for {loc, stop} <- Enum.zip(locs, next_index) do
-      own = levels[loc.index] || 3
+    events =
+      for {loc, stop} <- Enum.zip(locs, next_index) do
+        own = levels[loc.index] || 3
 
-      body =
-        (loc.index + 1)..min(stop - 1, tuple_size(arr) - 1)//1
-        |> Enum.map(&elem(arr, &1))
-        |> drop_map_legends()
-        |> Enum.take_while(fn {l, i} ->
-          levels[i] == nil or levels[i] >= own or not heading_line?(l.text)
-        end)
+        body =
+          (loc.index + 1)..min(stop - 1, tuple_size(arr) - 1)//1
+          |> Enum.map(&elem(arr, &1))
+          |> drop_map_legends()
+          |> Enum.take_while(fn {l, i} ->
+            levels[i] == nil or levels[i] >= own or not heading_line?(l.text)
+          end)
 
-      %{
-        "code" => loc.code,
-        "name" => loc.name,
-        "marker" => String.replace(loc.code, ~r/^\D+/, ""),
-        "text" => body |> event_paragraphs(levels) |> String.slice(0, @event_max)
-      }
+        %{
+          "code" => loc.code,
+          "name" => loc.name,
+          "marker" => String.replace(loc.code, ~r/^\D+/, ""),
+          "text" => body |> event_paragraphs(levels) |> String.slice(0, @event_max)
+        }
+      end
+
+    repair_codes(events)
+  end
+
+  @doc """
+  Code mal lu au milieu d'une suite : « A10, A1, A12 » → A11 (l'OCR perd un
+  chiffre ; « A3 » entre A12 et A14 → A13). Le reste est laissé tel quel.
+  """
+  def repair_codes(events) do
+    parsed = Enum.map(events, &split_code(&1["code"]))
+    prevs = [nil | Enum.drop(parsed, -1)]
+    nexts = Enum.drop(parsed, 1) ++ [nil]
+
+    for {ev, {cur, {prev, next}}} <- Enum.zip(events, Enum.zip(parsed, Enum.zip(prevs, nexts))) do
+      with {p, n} <- cur,
+           {^p, k} <- prev,
+           {^p, m} <- next,
+           true <- m == k + 2 and n != k + 1,
+           true <- String.contains?(Integer.to_string(k + 1), Integer.to_string(n)) do
+        %{ev | "code" => "#{p}#{k + 1}", "marker" => Integer.to_string(k + 1)}
+      else
+        _ -> ev
+      end
+    end
+  end
+
+  defp split_code(code) do
+    case Regex.run(~r/^(\D*)(\d+)$/u, code || "") do
+      [_, p, n] -> {p, String.to_integer(n)}
+      _ -> nil
     end
   end
 

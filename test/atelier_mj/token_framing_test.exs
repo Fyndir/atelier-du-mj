@@ -30,6 +30,28 @@ defmodule AtelierMj.TokenFramingTest do
     assert_in_delta (crop["y"] + crop["h"] / 2) * 60, 37.5, 8
   end
 
+  test "visage : carré sur la tête, avec les épaules" do
+    # Portrait 450 × 570, visage de x 65 à 185, y 76 à 240.
+    face = %{"x" => 65 / 450, "y" => 76 / 570, "w" => 120 / 450, "h" => 164 / 570, "score" => 0.9}
+    crop = Framing.face_square([face, %{face | "score" => 0.3, "x" => 0.6}], 450, 570)
+
+    side = crop["w"] * 450
+    assert_in_delta crop["h"] * 570, side, 0.5
+    assert side > 164 * 2 and side <= 450
+    # Le visage est dans le carré, dans sa moitié haute.
+    assert crop["x"] * 450 <= 65 and (crop["x"] + crop["w"]) * 450 >= 185
+    assert crop["y"] * 570 <= 76
+    assert 76 + 164 / 2 - crop["y"] * 570 < side * 0.55
+  end
+
+  test "visage peu sûr : pas de cadrage sur lui" do
+    assert Framing.face_square(
+             [%{"x" => 0.1, "y" => 0.1, "w" => 0.2, "h" => 0.2, "score" => 0.4}],
+             100,
+             100
+           ) == nil
+  end
+
   test "image unie : pas de cadrage" do
     assert Framing.subject_crop(40, 40, :binary.copy(<<200>>, 1600)) == nil
   end

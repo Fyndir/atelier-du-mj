@@ -46,4 +46,18 @@ defmodule AtelierMjWeb.FramingLiveTest do
     assert html =~ "auto-focus"
     assert html =~ ~s(data-ratio="0.71")
   end
+
+  test "petites images : agrandies par IA d'un clic", %{conn: conn, user: user} do
+    {:ok, card} = Cards.create_card(user, %{kind: "monster", name: "Harpie", data: %{}})
+    {:ok, card} = Cards.set_image(card, tmp_png(TestPNG.grid(200, 260, 200)))
+
+    {:ok, view, html} = live(conn, ~p"/framing")
+    assert html =~ "petite image"
+    view |> element("#upscale-small") |> render_click()
+
+    card = Cards.get_card(user, card.id)
+    assert AtelierMj.SmallImages.short_side(card.image_path) == 800
+    assert render(view) =~ "image(s) agrandie(s)"
+    refute has_element?(view, "#upscale-small")
+  end
 end

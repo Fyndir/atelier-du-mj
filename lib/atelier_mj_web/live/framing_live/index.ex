@@ -5,12 +5,19 @@ defmodule AtelierMjWeb.FramingLive.Index do
   """
   use AtelierMjWeb, :live_view
 
-  alias AtelierMj.{Cards, Tokens}
+  alias AtelierMj.{Cards, SmallImages, Tokens}
   alias AtelierMjWeb.ImageURL
 
   @impl true
   def mount(_params, _session, socket) do
-    {:ok, socket |> assign(page_title: "Cadrages") |> load()}
+    if connected?(socket),
+      do:
+        Phoenix.PubSub.subscribe(
+          AtelierMj.PubSub,
+          SmallImages.topic(socket.assigns.current_user.id)
+        )
+
+    {:ok, socket |> assign(page_title: "Cadrages", upscaling: nil) |> load()}
   end
 
   defp load(socket) do
@@ -20,7 +27,14 @@ defmodule AtelierMjWeb.FramingLive.Index do
       user |> Tokens.list_tokens() |> Enum.filter(&(&1.content_type != "image/svg+xml"))
 
     cards = user |> Cards.list_cards() |> Enum.filter(& &1.image_path)
-    assign(socket, tokens: tokens, cards: cards)
+
+    small =
+      MapSet.new(
+        for(t <- tokens, SmallImages.small_token?(t), do: {:token, t.id}) ++
+          for(c <- cards, SmallImages.small_card?(c), do: {:card, c.id})
+      )
+
+    assign(socket, tokens: tokens, cards: cards, small: small)
   end
 
   @impl true
@@ -38,6 +52,20 @@ defmodule AtelierMjWeb.FramingLive.Index do
     {:noreply, load(socket)}
   end
 
+  def handle_event("upscale_small", _params, socket) do
+    case SmallImages.upscale_all(socket.assigns.current_user) do
+      {:ok, 0} ->
+        {:noreply, put_flash(socket, :info, "Aucune petite image à agrandir.")}
+
+      {:ok, n} ->
+        {:noreply, assign(socket, upscaling: {0, n})}
+
+      {:error, :unavailable} ->
+        {:noreply,
+         put_flash(socket, :error, "Agrandissement par IA indisponible sur ce serveur.")}
+    end
+  end
+
   def handle_event("auto_all", _params, socket) do
     Enum.each(socket.assigns.tokens, &Tokens.auto_crop/1)
     Enum.each(socket.assigns.cards, &Cards.auto_focus/1)
@@ -46,6 +74,18 @@ defmodule AtelierMjWeb.FramingLive.Index do
      socket
      |> load()
      |> put_flash(:info, "Cadrage automatique refait pour tous les jetons et dos de cartes.")}
+  end
+
+  @impl true
+  def handle_info({:small_images, :progress, done, total}, socket),
+    do: {:noreply, socket |> assign(upscaling: {done, total}) |> load()}
+
+  def handle_info({:small_images, :done, n}, socket) do
+    {:noreply,
+     socket
+     |> assign(upscaling: nil)
+     |> load()
+     |> put_flash(:info, "#{n} image(s) agrandie(s) par IA.")}
   end
 
   @impl true
@@ -63,6 +103,17 @@ defmodule AtelierMjWeb.FramingLive.Index do
       >
         Cadrage automatique pour tout
       </.button>
+      <.button
+        :if={MapSet.size(@small) > 0 and @upscaling == nil}
+        phx-click="upscale_small"
+        id="upscale-small"
+        data-confirm="Agrandir par IA (×4) les #{MapSet.size(@small)} petite(s) image(s) ? Cela prend quelques secondes par image ; les originaux sont remplacés."
+      >
+        Agrandir les petites images ({MapSet.size(@small)})
+      </.button>
+      <p :if={@upscaling} class="hint" id="upscale-progress">
+        Agrandissement par IA : {elem(@upscaling, 0)} / {elem(@upscaling, 1)}…
+      </p>
     </header>
 
     <section class="framing-section" id="framing-tokens">
@@ -75,6 +126,13 @@ defmodule AtelierMjWeb.FramingLive.Index do
           </div>
           <figcaption>
             <span class="framing-name">{t.name}</span>
+            <span
+              :if={MapSet.member?(@small, {:token, t.id})}
+              class="framing-small"
+              title="Image trop petite pour une impression nette"
+            >
+              petite image
+            </span>
             <span class="framing-actions">
               <button type="button" class="btn btn-small" phx-click="auto_token" phx-value-id={t.id}>
                 Auto
@@ -101,6 +159,13 @@ defmodule AtelierMjWeb.FramingLive.Index do
           </div>
           <figcaption>
             <span class="framing-name">{c.name}</span>
+            <span
+              :if={MapSet.member?(@small, {:card, c.id})}
+              class="framing-small"
+              title="Image trop petite pour une impression nette"
+            >
+              petite image
+            </span>
             <span class="framing-actions">
               <button type="button" class="btn btn-small" phx-click="auto_card" phx-value-id={c.id}>
                 Auto
