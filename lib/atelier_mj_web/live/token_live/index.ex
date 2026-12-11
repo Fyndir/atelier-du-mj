@@ -299,6 +299,14 @@ defmodule AtelierMjWeb.TokenLive.Index do
           </figure>
         </div>
         <div class="verso-row">
+          <.link
+            :if={t.card_id}
+            navigate={~p"/cards/#{t.card_id}"}
+            class="btn btn-small"
+            id={"token-card-#{t.id}"}
+          >
+            Voir la carte
+          </.link>
           <button
             :if={t.content_type != "image/svg+xml"}
             type="button"

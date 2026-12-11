@@ -390,4 +390,42 @@ defmodule AtelierMjWeb.CardsLiveTest do
     {:ok, view, _html} = live(conn, ~p"/cards/#{soldat.id}")
     refute has_element?(view, "#card-notes")
   end
+
+  test "jeton par défaut des PNJ et monstres, lié à la carte dans les deux sens", %{
+    conn: conn,
+    user: user
+  } do
+    {:ok, ogre} = Cards.create_card(user, %{kind: "monster", name: "Ogre", data: %{}})
+    {:ok, objet} = Cards.create_card(user, %{kind: "item", name: "Corde", data: %{}})
+
+    # Jeton à ses initiales tant que la carte n'a pas d'illustration.
+    token = AtelierMj.Tokens.token_for_card(ogre)
+    assert token.content_type == "image/svg+xml"
+    refute AtelierMj.Tokens.token_for_card(objet)
+
+    {:ok, view, _html} = live(conn, ~p"/cards/#{ogre.id}")
+    assert view |> element("#card-token-link") |> render() =~ "/tokens#token-#{token.id}"
+
+    # L'illustration de la carte passe sur le jeton.
+    art =
+      file_input(view, "#art-form", :art, [
+        %{name: "ogre.png", content: AtelierMj.TestPNG.solid(40, 60, 90), type: "image/png"}
+      ])
+
+    render_upload(art, "ogre.png")
+    token = AtelierMj.Tokens.token_for_card(ogre)
+    assert token.content_type == "image/png"
+
+    {:ok, view, _html} = live(conn, ~p"/tokens")
+
+    assert {:error, {:live_redirect, %{to: to}}} =
+             view |> element("#token-card-#{token.id}") |> render_click()
+
+    assert to == ~p"/cards/#{ogre.id}"
+
+    # Carte passée en PNJ : son jeton ; et ceux qui manquent sont créés.
+    {:ok, objet} = Cards.update_card(objet, %{kind: "npc"})
+    assert AtelierMj.Tokens.token_for_card(objet)
+    assert Cards.ensure_tokens(user) == 0
+  end
 end

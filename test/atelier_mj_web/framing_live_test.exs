@@ -34,7 +34,8 @@ defmodule AtelierMjWeb.FramingLiveTest do
     token_fixture(user, %{name: "Gobelin"})
 
     {:ok, view, html} = live(conn, ~p"/framing")
-    assert html =~ "Jetons (1)"
+    # Le jeton du Gobelin et celui de la carte (créé avec elle).
+    assert html =~ "Jetons (2)"
     assert html =~ "Dos de cartes (1)"
     assert html =~ "Gygan"
 
