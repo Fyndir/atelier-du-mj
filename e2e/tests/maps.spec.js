@@ -50,11 +50,13 @@ test.describe("Cartes → tuiles", () => {
     await expect(sheets.first()).toBeVisible();
     expect(await sheets.count()).toBeGreaterThan(1);
 
-    // Page A4 (8,27 in) et tuile de 7 cases = 7 pouces.
+    // Page A4 (8,27 in) ; en pleine page (par défaut), la tuile couvre toute la
+    // feuille, sans marge, et la suivante reprend où elle s'arrête.
     const sheetBox = await sheets.first().boundingBox();
     expect(Math.abs((sheetBox?.width ?? 0) - 8.268 * PX_PER_IN)).toBeLessThan(2);
     const tileBox = await print.locator(".tile").first().boundingBox();
-    expect(Math.abs((tileBox?.width ?? 0) - 7 * PX_PER_IN)).toBeLessThan(2);
+    expect(Math.abs((tileBox?.width ?? 0) - 8.268 * PX_PER_IN)).toBeLessThan(2);
+    expect(Math.abs(tileBox?.x - (sheetBox?.x ?? 0))).toBeLessThan(1);
     await shot(print, "05-impression-tuiles");
   });
 
