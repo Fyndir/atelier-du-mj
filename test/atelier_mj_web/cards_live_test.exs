@@ -279,4 +279,65 @@ defmodule AtelierMjWeb.CardsLiveTest do
     assert has_element?(back, ~s(#card-filter option[value="item"][selected]))
     assert has_element?(back, ~s(#card-format option[value="tarot"][selected]))
   end
+
+  test "PNJ mineur : choix du profil hérité, règle de variante non imprimée", %{
+    conn: conn,
+    user: user
+  } do
+    {:ok, soldat} =
+      Cards.create_card(user, %{
+        kind: "monster",
+        name: "Soldat",
+        data: %{"meta" => "Humanoïde de taille M", "ac" => "16", "hp" => "22"}
+      })
+
+    {:ok, cerbere} =
+      Cards.create_card(user, %{
+        kind: "monster",
+        name: "Jeune cerbère",
+        data: %{
+          "meta" => "Créature monstrueuse",
+          "ac" => "18",
+          "hp" => "126",
+          "variant_rule" => "Jeune cerbère. Une seule tête."
+        }
+      })
+
+    {:ok, braeca} =
+      Cards.create_card(user, %{kind: "minor_npc", name: "Braeca", plain_back: true, data: %{}})
+
+    {:ok, braeca} = Cards.set_base(braeca, soldat)
+    assert braeca.base_card_id == soldat.id
+    assert braeca.data["meta"] == "Soldat — Humanoïde de taille M"
+    assert braeca.data["ac"] == "16"
+
+    {:ok, view, html} = live(conn, ~p"/cards/#{braeca.id}")
+    assert html =~ "Profil hérité"
+    assert has_element?(view, ~s(#card_base option[value="#{soldat.id}"][selected]))
+    refute has_element?(view, "#card-variant-rule")
+
+    # Erreur de profil rectifiée à la main.
+    view |> form("#card-base-form", base_id: cerbere.id) |> render_change()
+    braeca = Cards.get_card(user, braeca.id)
+    assert braeca.base_card_id == cerbere.id
+    assert braeca.name == "Braeca"
+    assert braeca.data["ac"] == "18"
+    assert braeca.data["meta"] =~ ~r/^Jeune cerbère — /
+
+    # Variante : la règle est montrée à l'édition, pas sur la carte.
+    assert view |> element("#card-variant-rule") |> render() =~ "Une seule tête."
+    refute view |> element("#card-preview-wrap") |> render() =~ "Une seule tête."
+    html = conn |> get(~p"/print/cards?ids=#{braeca.id}") |> html_response(200)
+    refute html =~ "Une seule tête."
+
+    # Elle survit à l'édition des autres champs.
+    view |> form("#card-form", card: %{name: "Braeca la brave"}) |> render_change()
+
+    assert Cards.get_card(user, braeca.id).data["variant_rule"] ==
+             "Jeune cerbère. Une seule tête."
+
+    # Pas de choix de profil pour un monstre.
+    {:ok, view, _html} = live(conn, ~p"/cards/#{soldat.id}")
+    refute has_element?(view, "#card-base")
+  end
 end

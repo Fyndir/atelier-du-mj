@@ -721,25 +721,19 @@ defmodule AtelierMj.Campaigns do
         {st, card}
 
       true ->
-        meta = base.data["meta"]
-
         {:ok, card} =
           Cards.create_card(st.user, %{
             kind: "minor_npc",
             name: String.slice(named, 0, 160),
             # Même image que le monstre : dos uniforme pour les distinguer.
             plain_back: true,
-            data:
-              Map.put(base.data, "meta", if(meta, do: "#{base.name} — #{meta}", else: base.name)),
-            source_url: base.source_url
+            data: %{}
           })
 
+        # Statistiques et illustration du monstre : son profil.
         card =
-          with path when is_binary(path) <- base.image_path,
-               {:ok, abs} <- Storage.absolute_path(path),
-               {:ok, card} <- Cards.set_image(card, abs, %{credit: base.image_credit}) do
-            card
-          else
+          case Cards.set_base(card, base) do
+            {:ok, card} -> card
             _ -> card
           end
 
@@ -760,7 +754,9 @@ defmodule AtelierMj.Campaigns do
             kind: kind,
             name: String.slice(card_name(parsed.name, sb), 0, 160),
             data:
-              Map.put(parsed.data, "source", present(parsed.data["source"], st.import.filename))
+              parsed.data
+              |> Map.put("source", present(parsed.data["source"], st.import.filename))
+              |> Map.put("variant_rule", sb["variant_rule"])
           })
 
         card =

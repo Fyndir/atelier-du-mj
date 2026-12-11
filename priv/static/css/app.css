@@ -371,3 +371,11 @@ h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
   background: #f6e3c4;
   color: #7a4a10;
 }
+
+/* Fiche de carte : profil hérité d'un PNJ mineur, règle de variante (non imprimée) */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+#card-base h3 { margin: 0 0 .4rem; }
+#card-base select { width: 100%; margin-top: .5rem; }
+.variant-rule { border-left: 4px solid var(--accent, #8a5a1f); background: rgba(138, 90, 31, .08); border-radius: 8px; padding: .6rem .8rem; margin: .8rem 0; }
+.variant-rule h4 { margin: 0 0 .2rem; }
+.variant-rule textarea { width: 100%; margin-top: .4rem; font: inherit; }

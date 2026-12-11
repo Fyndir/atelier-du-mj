@@ -206,7 +206,9 @@ defmodule AtelierMj.AnalyzerStatblocksTest do
     assert young["meta"] =~ "de Grande taille"
     assert young["ac"] =~ "16"
     young_sections = Map.new(young["sections"], &{&1["title"], &1["text"]})
-    assert young_sections["Traits"] =~ "Variante. Les cerbères"
+    # Le texte de l'encadré reste à part : règle de variante, non imprimée.
+    refute young_sections["Traits"] =~ "Variante."
+    assert sbs["Jeune cerbère"]["variant_rule"] =~ ~r/^Jeune cerbère\. Les cerbères/
     assert young_sections["Actions"] =~ "Morsure"
     assert young_sections["Actions légendaires"] =~ "Attaque."
     refute young_sections["Actions légendaires"] =~ "Aboiement"

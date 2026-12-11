@@ -16,6 +16,16 @@ defmodule AtelierMj.Cards do
 
   def get_card(user, id), do: Repo.get_by(Card, id: id, user_id: user.id)
 
+  @doc "Fiches de monstre proposées comme profil d'un PNJ mineur : `{nom, id}`."
+  def list_profiles(user) do
+    Repo.all(
+      from c in Card,
+        where: c.user_id == ^user.id and c.kind == "monster",
+        order_by: [c.name, c.id],
+        select: {c.name, c.id}
+    )
+  end
+
   def get_cards(user, ids) do
     cards = Repo.all(from c in Card, where: c.user_id == ^user.id and c.id in ^ids)
     by_id = Map.new(cards, &{&1.id, &1})
@@ -141,6 +151,40 @@ defmodule AtelierMj.Cards do
            |> Repo.update() do
       Storage.delete(card.image_path)
       {:ok, updated}
+    end
+  end
+
+  @doc """
+  Profil d'un PNJ mineur : il reprend les statistiques de la fiche `base`
+  (sa ligne de description commence par le nom du monstre) et, s'il a le dos
+  uniforme (illustration héritée), son illustration.
+  """
+  def set_base(%Card{kind: "minor_npc"} = card, %Card{user_id: uid} = base)
+      when uid == card.user_id and base.id != card.id do
+    meta = base.data["meta"]
+    meta = if is_binary(meta) and meta != "", do: "#{base.name} — #{meta}", else: base.name
+
+    with {:ok, updated} <-
+           card
+           |> Ecto.Changeset.change(
+             base_card_id: base.id,
+             data: Map.put(base.data, "meta", meta),
+             source_url: base.source_url
+           )
+           |> Repo.update() do
+      Logger.info("Profil de « #{card.name} » : #{base.name}", event: :card_base_set)
+      if updated.plain_back, do: inherit_image(updated, base), else: {:ok, updated}
+    end
+  end
+
+  def set_base(_card, _base), do: {:error, :invalid_base}
+
+  defp inherit_image(card, %Card{image_path: nil}), do: remove_image(card)
+
+  defp inherit_image(card, base) do
+    case Storage.absolute_path(base.image_path) do
+      {:ok, abs} -> set_image(card, abs, %{credit: base.image_credit})
+      _ -> {:ok, card}
     end
   end
 
