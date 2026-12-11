@@ -1,7 +1,7 @@
 defmodule AtelierMjWeb.OrderComponent do
   @moduledoc """
   Bouton « Commander la boîte » d'une campagne ou d'un donjon : contenu prévu,
-  identifiants The Game Crafter, avancement puis lien vers le panier.
+  identifiants The Game Crafter, avancement puis lien vers le jeu chez l'imprimeur.
   La vue parente s'abonne aux mises à jour (`subscribe/2`) et les relaie avec
   `send_update/2`.
   """
@@ -116,7 +116,7 @@ defmodule AtelierMjWeb.OrderComponent do
           class="btn btn-primary"
           id={"#{@id}-cart"}
         >
-          Ouvrir le panier The Game Crafter
+          Ouvrir le jeu chez The Game Crafter (bouton « Buy »)
         </a>
         <ul :if={@order.warnings != []} class="warnings">
           <li :for={w <- @order.warnings}>{w}</li>
@@ -136,8 +136,8 @@ defmodule AtelierMjWeb.OrderComponent do
       <div :if={@open} class="order-panel" id={"#{@id}-panel"}>
         <p>
           Le jeu est créé dans <strong>votre compte The Game Crafter</strong>
-          puis mis dans votre panier :
-          vous vérifiez les épreuves et payez sur leur site. Rien n'est payé ici.
+          : vous l'ouvrez, vérifiez les épreuves, le mettez au panier (« Buy »)
+          et payez sur leur site. Rien n'est payé ici.
         </p>
         <h3>Contenu de la boîte</h3>
         <ul class="order-contents">
@@ -215,7 +215,7 @@ defmodule AtelierMjWeb.OrderComponent do
             />
             <small class="muted">Utilisé pour cette commande seulement, jamais enregistré.</small>
           </div>
-          <button type="submit" class="btn btn-primary">Créer le jeu et le mettre au panier</button>
+          <button type="submit" class="btn btn-primary">Créer le jeu chez The Game Crafter</button>
         </form>
       </div>
     </section>

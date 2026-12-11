@@ -146,6 +146,38 @@ defmodule AtelierMj.CampaignImportTest do
     assert user |> Cards.list_cards() |> Enum.count(&(&1.name == "Gobelours des brumes")) == 1
   end
 
+  test "créature nommée : un PNJ à son nom, avec les statistiques de la créature" do
+    user = user_fixture()
+    {:ok, import} = Campaigns.create_import(user, @pdf, "campagne-test.pdf")
+    import = Campaigns.get_import(user, import.id)
+
+    # « Osric (squelette NM) » : un des squelettes de la crypte porte un nom.
+    analysis =
+      update_in(import.analysis, ["dungeons", Access.at(0), "levels", Access.at(0)], fn l ->
+        osric = %{"name" => "Squelette", "count" => 1, "named" => "Osric", "location" => nil}
+        Map.update!(l, "creatures", &(&1 ++ [osric]))
+      end)
+
+    import = import |> Ecto.Changeset.change(analysis: analysis) |> AtelierMj.Repo.update!()
+    {:ok, _} = Campaigns.generate(user, import, %{"name" => "Brumes", "dungeons" => ["d1"]})
+
+    import = Campaigns.get_import(user, import.id)
+    campaign = Campaigns.get_campaign(user, import.campaign_id)
+    [level] = Dungeons.get_dungeon(user, hd(campaign.dungeons).id).levels
+    npcs = Dungeons.level_cards(user, level, :npc)
+
+    osric = Enum.find(npcs, &(&1.name == "Osric"))
+    squelette = Enum.find(npcs, &(&1.name == "Squelette"))
+    assert osric.kind == "npc"
+    assert osric.data["meta"] =~ ~r/^Squelette — /
+    assert osric.data["ac"] == squelette.data["ac"]
+
+    sheet = Tokens.get_sheet(user, level.sheet_id)
+    quantities = for i <- sheet.items, do: {Tokens.get_token(user, i.token_id).name, i.quantity}
+    assert {"Osric", 1} in quantities
+    assert {"Squelette", 4} in quantities
+  end
+
   test "un fichier qui n'est pas un PDF est refusé" do
     user = user_fixture()
     path = Path.join(System.tmp_dir!(), "faux-#{System.unique_integer([:positive])}.pdf")

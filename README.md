@@ -100,8 +100,9 @@ d'achat) ou, à défaut, un dessus générique au nom de la campagne :
 - **feutres effaçables** (pièces du catalogue TGC), en option.
 
 Chaque pièce est rendue à 300 ppp, au pixel près (page d'export imprimée en PDF par
-Chromium sans interface, puis `pdftoppm`). Le jeu est créé dans **votre compte TGC**
-et mis dans un **panier** : vous vérifiez les épreuves et **payez sur leur site**.
+Chromium sans interface, puis `pdftoppm`). Le jeu est créé dans **votre compte TGC** ;
+l'application donne le lien de son **éditeur**, où vous vérifiez les épreuves,
+le mettez au panier (« Buy », au prix coûtant) et **payez sur leur site**.
 L'identifiant et le mot de passe TGC sont demandés à chaque commande et **jamais
 enregistrés**.
 

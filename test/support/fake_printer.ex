@@ -101,6 +101,12 @@ defmodule AtelierMj.FakePrinter do
   end
 
   @impl true
+  def update(_s, path, params) do
+    record({:update, path, Map.new(params)})
+    {:ok, %{}}
+  end
+
+  @impl true
   def upload(_s, folder, path, name) do
     record({:upload, folder, Path.basename(path), name})
     {:ok, %{"id" => "file-#{System.unique_integer([:positive])}"}}
@@ -110,21 +116,10 @@ defmodule AtelierMj.FakePrinter do
   def find_part(_s, _search), do: {:ok, %{"id" => "PART-MARKER"}}
 
   @impl true
-  def game(_s, id), do: {:ok, %{"id" => id, "sku_id" => "SKU-" <> id}}
-
-  @impl true
   def delete_game(_s, id),
     do:
       (
         record({:delete_game, id})
         :ok
-      )
-
-  @impl true
-  def cart_with(_s, sku),
-    do:
-      (
-        record({:cart, sku})
-        {:ok, "https://www.thegamecrafter.com/cart/C1"}
       )
 end

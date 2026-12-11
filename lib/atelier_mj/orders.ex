@@ -18,7 +18,8 @@ defmodule AtelierMj.Orders do
      - les **jetons** de 1 po en jetons prédécoupés, en quantité ;
      - la **boîte** avec la couverture du livre (ou un dessus générique) ;
      - des **feutres effaçables** (pièces du catalogue TGC) ;
-  4. met le jeu dans un panier : l'utilisateur vérifie et paie sur TGC.
+  4. donne le lien de l'éditeur du jeu chez TGC : l'utilisateur vérifie les
+     épreuves, le met au panier (« Buy ») et paie sur leur site.
 
   Le vernis UV, qui rend les pièces effaçables, s'active sur la page du jeu
   chez TGC (« Surfacing ») : leur API ne l'expose pas.
@@ -416,8 +417,9 @@ defmodule AtelierMj.Orders do
           |> step(75, "Jetons…", &add_tokens(&1, contents))
           |> step(88, "Feutres effaçables…", &add_markers(&1))
 
-        {:ok, game} = p.game(s, game["id"])
-        {:ok, cart_url} = p.cart_with(s, game["sku_id"])
+        # Panier créé par l'API : TGC le laisse vide. On ouvre l'éditeur du jeu,
+        # où « Buy » le met dans le panier du compte (au prix coûtant).
+        cart_url = "https://www.thegamecrafter.com/make/games/#{game["id"]}"
         st = replace_previous(st)
 
         warnings =
@@ -432,7 +434,7 @@ defmodule AtelierMj.Orders do
           cart_url: cart_url,
           warnings: warnings,
           message:
-            "Jeu prêt dans votre panier The Game Crafter : vérifiez les épreuves puis payez sur leur site."
+            "Jeu prêt dans votre compte The Game Crafter : ouvrez-le, vérifiez les épreuves puis cliquez sur « Buy » pour le mettre au panier."
         })
 
         Logger.info("Commande de boîte prête (jeu #{game["id"]})", event: :print_order_ready)
@@ -520,6 +522,15 @@ defmodule AtelierMj.Orders do
   defp create!(st, path, params) do
     case st.p.create(st.s, path, params) do
       {:ok, %{"id" => id}} -> id
+      {:error, reason} -> throw({:create, reason})
+    end
+  end
+
+  # Le parent (deck, lot de jetons, plateau en plusieurs pièces) reprend le dos
+  # de son premier élément ; sans cette validation, TGC le signale « not proofed ».
+  defp proof_back!(st, create_api, id) do
+    case st.p.update(st.s, "#{create_api}/#{id}", has_proofed_back: 1) do
+      {:ok, _} -> :ok
       {:error, reason} -> throw({:create, reason})
     end
   end
@@ -640,6 +651,8 @@ defmodule AtelierMj.Orders do
           has_proofed_back: 1
         ])
       end)
+
+      proof_back!(st, prod["create_api"], set_id)
     else
       pngs
       |> Enum.with_index(1)
@@ -718,6 +731,8 @@ defmodule AtelierMj.Orders do
           )
         end)
 
+        proof_back!(st, "/deck", deck)
+
         st
       end
     end)
@@ -773,6 +788,8 @@ defmodule AtelierMj.Orders do
             has_proofed_back: 1
           ])
         end)
+
+        proof_back!(st, prod["create_api"], set_id)
 
         st
       end)
