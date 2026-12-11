@@ -7,6 +7,8 @@ defmodule AtelierMj.Dungeons.Dungeon do
     field :notes, :string
     # Page du livre (PDF) où il commence : ordre de la campagne.
     field :book_page, :integer
+    # Image choisie à la main : dessus de la boîte commandée pour ce donjon.
+    field :cover_path, :string
 
     belongs_to :user, AtelierMj.Accounts.User
     belongs_to :campaign, AtelierMj.Campaigns.Campaign
@@ -14,6 +16,8 @@ defmodule AtelierMj.Dungeons.Dungeon do
 
     timestamps(type: :utc_datetime)
   end
+
+  def cover_changeset(dungeon, path), do: change(dungeon, cover_path: path)
 
   def changeset(dungeon, attrs) do
     dungeon

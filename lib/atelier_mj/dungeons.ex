@@ -8,7 +8,7 @@ defmodule AtelierMj.Dungeons do
   import Ecto.Query
   require Logger
 
-  alias AtelierMj.{Cards, Maps, Repo, Tokens}
+  alias AtelierMj.{Cards, Maps, Repo, Storage, Tokens}
   alias AtelierMj.Dungeons.{Dungeon, Event, Level, Piece}
 
   @max_levels 20
@@ -90,10 +90,36 @@ defmodule AtelierMj.Dungeons do
   def delete_dungeon(user, %Dungeon{} = dungeon) do
     dungeon = Repo.preload(dungeon, :levels)
 
-    Repo.transaction(fn ->
-      for level <- dungeon.levels, do: delete_level_sheet(user, level)
-      Repo.delete!(dungeon)
-    end)
+    result =
+      Repo.transaction(fn ->
+        for level <- dungeon.levels, do: delete_level_sheet(user, level)
+        Repo.delete!(dungeon)
+      end)
+
+    if dungeon.cover_path, do: Storage.delete(dungeon.cover_path)
+    result
+  end
+
+  @doc """
+  Image du donjon choisie à la main (fichier envoyé) : dessus de la boîte
+  commandée pour ce donjon. Remplace la précédente.
+  """
+  def set_cover(%Dungeon{} = dungeon, tmp_path) do
+    with {:ok, rel, _info} <- Storage.store_image(tmp_path, dungeon.user_id, :covers),
+         {:ok, updated} <- dungeon |> Dungeon.cover_changeset(rel) |> Repo.update() do
+      if dungeon.cover_path, do: Storage.delete(dungeon.cover_path)
+      {:ok, updated}
+    end
+  end
+
+  @doc "Retire l'image du donjon (la boîte reprend la couverture du livre)."
+  def remove_cover(%Dungeon{cover_path: nil} = dungeon), do: {:ok, dungeon}
+
+  def remove_cover(%Dungeon{} = dungeon) do
+    with {:ok, updated} <- dungeon |> Dungeon.cover_changeset(nil) |> Repo.update() do
+      Storage.delete(dungeon.cover_path)
+      {:ok, updated}
+    end
   end
 
   # --- Étages ----------------------------------------------------------------------

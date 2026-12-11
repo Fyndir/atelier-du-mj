@@ -33,6 +33,17 @@ defmodule AtelierMjWeb.FileController do
     end
   end
 
+  @doc "Image choisie pour un donjon (dessus de sa boîte)."
+  def dungeon_cover(conn, %{"id" => id}) do
+    case AtelierMj.Dungeons.get_dungeon(conn.assigns.current_user, id) do
+      %{cover_path: rel} when is_binary(rel) ->
+        serve(conn, %{image_path: rel, content_type: MIME.from_path(rel)})
+
+      _ ->
+        serve(conn, nil)
+    end
+  end
+
   def import_image(conn, %{"id" => id, "key" => key}) do
     with %{} = import <- Campaigns.get_import(conn.assigns.current_user, id),
          {:ok, path} <- Campaigns.image_path(import, key),
