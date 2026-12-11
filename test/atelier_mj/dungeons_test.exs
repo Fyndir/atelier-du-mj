@@ -129,4 +129,22 @@ defmodule AtelierMj.DungeonsTest do
     assert Enum.map(Dungeons.list_events(d), &{&1.number, &1.title}) ==
              [{1, "Éboulement"}, {2, "Le gardien s'éveille"}]
   end
+
+  test "points d'intérêt numérotés dans l'ordre de leurs codes", %{user: user} do
+    {:ok, d} = Dungeons.create_dungeon(user, %{"name" => "Temple", "levels" => "2"})
+
+    for t <- ["O1. Gouffre", "O2. Portique", "O8. Chambre", "O6. Porte", "O7. Grotte"],
+        do: Dungeons.add_event(d, %{"title" => t})
+
+    :ok = Dungeons.renumber_events_by_code(d)
+
+    assert Enum.map(Dungeons.list_events(d), &{&1.number, &1.title}) ==
+             [
+               {1, "O1. Gouffre"},
+               {2, "O2. Portique"},
+               {3, "O6. Porte"},
+               {4, "O7. Grotte"},
+               {5, "O8. Chambre"}
+             ]
+  end
 end

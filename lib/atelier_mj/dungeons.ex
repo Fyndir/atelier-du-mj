@@ -303,6 +303,34 @@ defmodule AtelierMj.Dungeons do
     %Event{dungeon_id: dungeon.id} |> Event.changeset(attrs) |> Repo.insert()
   end
 
+  @doc """
+  Numérote les points d'intérêt dans l'ordre de leurs codes (« O1. … », « O2. … »),
+  quel que soit leur niveau. Sans code partout (ou en double), rien ne change.
+  """
+  def renumber_events_by_code(%Dungeon{} = dungeon) do
+    events = Repo.all(from e in Event, where: e.dungeon_id == ^dungeon.id, order_by: e.number)
+
+    codes =
+      Enum.map(events, fn e ->
+        case Regex.run(~r/^\p{L}{0,3}(\d+)\./u, e.title || "") do
+          [_, n] -> String.to_integer(n)
+          _ -> nil
+        end
+      end)
+
+    if events != [] and nil not in codes and length(Enum.uniq(codes)) == length(codes) do
+      events
+      |> Enum.zip(codes)
+      |> Enum.sort_by(&elem(&1, 1))
+      |> Enum.with_index(1)
+      |> Enum.each(fn {{e, _}, n} ->
+        if e.number != n, do: e |> Ecto.Changeset.change(number: n) |> Repo.update!()
+      end)
+    end
+
+    :ok
+  end
+
   def update_event(%Event{} = event, attrs) do
     attrs = Map.drop(Map.new(attrs, fn {k, v} -> {to_string(k), v} end), ["number"])
 

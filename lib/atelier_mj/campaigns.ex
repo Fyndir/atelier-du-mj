@@ -475,6 +475,10 @@ defmodule AtelierMj.Campaigns do
         end)
       end)
 
+    # Points d'intérêt numérotés comme leurs codes (O7 avant O8, même rangé
+    # sur un autre plan).
+    Dungeons.renumber_events_by_code(dungeon)
+
     # Objets du chapitre : sur le premier niveau.
     first = Dungeons.get_level(st.user, dungeon.id, hd(dungeon.levels).id)
 

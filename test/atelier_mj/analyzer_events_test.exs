@@ -308,6 +308,41 @@ defmodule AtelierMj.AnalyzerEventsTest do
     assert Enum.map(d2["levels"], &length(&1["events"])) == [2, 2]
   end
 
+  test "faux numéros lus sur un plan : les lieux restent, les créatures suivent" do
+    m = fn ns ->
+      for {n, i} <- Enum.with_index(ns), do: %{"n" => n, "x" => 0.05 * (i + 1), "y" => 0.5}
+    end
+
+    # Gouffre lu avec de faux 5, 7, 8 ; la grotte porte 6, 7, 8.
+    images = [
+      %{"key" => "a", "markers" => m.([1, 2, 3, 4, 5, 7, 8, 11, 15])},
+      %{"key" => "b", "markers" => m.([2, 3, 4, 5, 6])},
+      %{"key" => "c", "markers" => m.([6, 7, 8])}
+    ]
+
+    tapis = %{
+      "name" => "Tapis étrangleur",
+      "count" => 1,
+      "location" => "O7. Lieu",
+      "locations" => [%{"location" => "O7. Lieu", "count" => 1}]
+    }
+
+    mimique = %{tapis | "name" => "Mimique", "location" => "O6. Lieu", "locations" => []}
+
+    levels = [
+      %{"map" => "a", "events" => Enum.map(~w(O1 O2 O3 O4), &ev/1), "creatures" => []},
+      %{"map" => "b", "events" => Enum.map(~w(O5 O6 O7), &ev/1), "creatures" => [mimique, tapis]},
+      %{"map" => "c", "events" => [ev("O8")], "creatures" => []}
+    ]
+
+    [d] = Analyzer.place_by_markers([%{"levels" => levels}], images)
+    codes = for l <- d["levels"], do: Enum.map(l["events"], & &1["code"])
+    assert codes == [~w(O1 O2 O3 O4), ~w(O5 O6), ~w(O7 O8)]
+
+    names = for l <- d["levels"], do: Enum.map(l["creatures"], & &1["name"])
+    assert names == [[], ["Mimique"], ["Tapis étrangleur"]]
+  end
+
   test "lieu dont le point est lu comme une virgule : « Y9, HALL »" do
     book =
       Enum.map(@temple, fn
