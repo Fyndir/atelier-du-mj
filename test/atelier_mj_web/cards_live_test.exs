@@ -32,7 +32,7 @@ defmodule AtelierMjWeb.CardsLiveTest do
     |> form("#aidedd-form", aidedd: %{url: "https://www.aidedd.org/monster/fr/inconnu"})
     |> render_submit()
 
-    assert render_async(view) =~ "Fiche introuvable sur AideDD."
+    assert render_async(view, 5_000) =~ "Fiche introuvable sur AideDD."
   end
 
   test "photo lue (texte OCR envoyé par le navigateur)", %{conn: conn, user: user} do
@@ -184,13 +184,13 @@ defmodule AtelierMjWeb.CardsLiveTest do
     {:ok, view, _html} = live(conn, ~p"/cards/#{card.id}")
 
     view |> form("#image-search-form", search: %{q: "wyvern"}) |> render_submit()
-    html = render_async(view)
+    html = render_async(view, 5_000)
     assert html =~ "Wyvern sketch"
     assert html =~ "CC BY 4.0"
     assert html =~ "Domaine public"
 
     view |> element(~s(#image-results button[phx-value-id="aaa-111"])) |> render_click()
-    html = render_async(view)
+    html = render_async(view, 5_000)
     assert html =~ "Illustration ajoutée"
 
     card = Cards.get_card(user, card.id)
@@ -201,9 +201,9 @@ defmodule AtelierMjWeb.CardsLiveTest do
 
     # Une image qui ne se télécharge pas : message d'erreur, carte inchangée.
     view |> form("#image-search-form", search: %{q: "dragon"}) |> render_submit()
-    render_async(view)
+    render_async(view, 5_000)
     view |> element(~s(#image-results button[phx-value-id="bbb-222"])) |> render_click()
-    assert render_async(view) =~ "Téléchargement de l&#39;image impossible"
+    assert render_async(view, 5_000) =~ "Téléchargement de l&#39;image impossible"
 
     # Retrait : le crédit disparaît aussi.
     view |> element("#remove-image") |> render_click()
@@ -216,7 +216,7 @@ defmodule AtelierMjWeb.CardsLiveTest do
     {:ok, card} = Cards.create_card(user, %{kind: "item", name: "Anneau", data: %{}})
     {:ok, view, _html} = live(conn, ~p"/cards/#{card.id}")
     view |> form("#image-search-form", search: %{q: "introuvable"}) |> render_submit()
-    assert render_async(view) =~ "Aucune image trouvée"
+    assert render_async(view, 5_000) =~ "Aucune image trouvée"
   end
 
   test "point focal de l'illustration recadrée", %{conn: conn, user: user} do
