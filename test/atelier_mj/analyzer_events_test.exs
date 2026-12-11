@@ -276,4 +276,42 @@ defmodule AtelierMj.AnalyzerEventsTest do
     assert [%{"name" => "Héros minotaure", "location" => "X21. Tanière de Graxis"}] =
              l2["creatures"]
   end
+
+  test "titre gravé sur une carte, lu en morceaux, complété par le livre" do
+    book = [
+      {1, 25, "LES TERRES"},
+      {1, 10, "Thyléa est un continent. Les terres centrales de Thyléa."},
+      {1, 10, "Le jour de l'apocalypse viendra sur Thyléa."}
+    ]
+
+    w = fn text, x, y, h -> %{"text" => text, "x" => x, "y" => y, "h" => h} end
+
+    images = [
+      %{
+        key: "img-001-001",
+        page: 1,
+        width: 1200,
+        height: 1500,
+        role: "map",
+        overview: true,
+        title_words: [
+          w.("L’Apoc", 440, 1223, 99),
+          w.("LYPSE", 690, 1238, 113),
+          w.("LES", 100, 200, 30)
+        ]
+      },
+      %{
+        key: "img-001-002",
+        page: 1,
+        width: 1200,
+        height: 1500,
+        role: "map",
+        overview: true,
+        title_words: [w.("HYLE", 475, 1223, 137)]
+      }
+    ]
+
+    names = Analyzer.analyze(lines(book), images)["overviews"] |> Enum.map(& &1["name"])
+    assert names == ["L'apocalypse", "Thyléa"]
+  end
 end

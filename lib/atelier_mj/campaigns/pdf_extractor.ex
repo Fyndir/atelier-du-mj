@@ -28,7 +28,8 @@ defmodule AtelierMj.Campaigns.PdfExtractor do
       :title,
       :subtitle,
       :overview,
-      markers: []
+      markers: [],
+      title_words: []
     ]
   end
 

@@ -518,7 +518,10 @@ defmodule AtelierMj.Campaigns do
       fn img ->
         if (Map.get(img, :role) || "map") == "map" and is_binary(Map.get(img, :path)) and
              (Map.get(img, :width) || 0) * (Map.get(img, :height) || 0) >= 400_000,
-           do: Map.put(img, :markers, AtelierMj.Markers.detect(img.path)),
+           do:
+             img
+             |> Map.put(:markers, AtelierMj.Markers.detect(img.path))
+             |> put_title_words(),
            else: img
       end,
       max_concurrency: System.schedulers_online(),
@@ -537,6 +540,13 @@ defmodule AtelierMj.Campaigns do
        do: Dungeons.place_event(event, x, y)
 
   defp place_imported_event(result, _ev), do: result
+
+  # Carte d'ensemble possible : les grands mots de son titre.
+  defp put_title_words(img) do
+    if Map.get(img, :overview) != false,
+      do: Map.put(img, :title_words, AtelierMj.MapTitle.words(img.path, img.width)),
+      else: img
+  end
 
   defp put_map(st, level, info, d) do
     with key when is_binary(key) <- info["map"],
