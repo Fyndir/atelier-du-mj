@@ -85,7 +85,9 @@ defmodule AtelierMj.Campaigns.Analyzer do
           # Carte d'ensemble selon l'OCR (nil : pas d'OCR, on ne sait pas).
           "overview" => Map.get(img, :overview),
           # Numéros lus sur le plan : [%{"n", "x", "y"}].
-          "markers" => Map.get(img, :markers) || []
+          "markers" => Map.get(img, :markers) || [],
+          # Grands mots lus sur la carte (son titre), en morceaux.
+          "title_words" => Map.get(img, :title_words) || []
         }
       end)
       |> stray_pictures_as_art()
@@ -153,6 +155,10 @@ defmodule AtelierMj.Campaigns.Analyzer do
     used_sb = dungeons |> Enum.flat_map(&statblock_refs/1) |> MapSet.new()
     used_maps = for d <- dungeons, l <- d["levels"], l["map"], into: MapSet.new(), do: l["map"]
 
+    # Vocabulaire du livre, pour compléter les titres gravés lus en morceaux.
+    vocab =
+      if Enum.any?(images, &(&1["title_words"] != [])), do: word_vocab(lines), else: %{}
+
     # Plans des niveaux après le premier plan du donjon : jamais des cartes d'ensemble (le
     # rez-de-chaussée de Praxys, sombre, sans légende lisible).
     later_maps =
@@ -213,6 +219,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
             "page" => img["page"],
             "name" =>
               (img["title"] && display_name(img["title"], caps)) ||
+                engraved_title(img["title_words"], vocab) ||
                 overview_name(img, dungeons, opts[:outline] || [], opts[:page_offset] || 0)
           }
         )
@@ -486,6 +493,103 @@ defmodule AtelierMj.Campaigns.Analyzer do
   end
 
   def named_to_lair(d), do: d
+
+  # Mots du livre : forme normalisée (minuscules, sans accents) → {fréquence,
+  # forme la plus courante}.
+  defp word_vocab(lines) do
+    lines
+    |> Enum.flat_map(fn {l, _} -> Regex.scan(~r/\p{L}{3,}/u, l.text) end)
+    |> Enum.map(fn [w] -> w end)
+    |> Enum.reject(&(String.upcase(&1) == &1))
+    |> Enum.frequencies()
+    |> Enum.group_by(fn {form, _} -> plain(form) end)
+    |> Map.new(fn {key, forms} ->
+      {best, _} = Enum.max_by(forms, &elem(&1, 1))
+      {key, {forms |> Enum.map(&elem(&1, 1)) |> Enum.sum(), best}}
+    end)
+  end
+
+  defp plain(word) do
+    word
+    |> String.normalize(:nfd)
+    |> String.replace(~r/\p{Mn}/u, "")
+    |> String.downcase()
+  end
+
+  @doc """
+  Titre gravé sur une carte, d'après ses grands mots lus en morceaux :
+  chacun est complété par le mot du livre qui le contient (« HYLE » →
+  Thyléa, « L’Apoc » et « LYPSE » → L'Apocalypse), dans l'ordre de lecture.
+  Nil sans mot reconnu.
+  """
+  def engraved_title([], _vocab), do: nil
+
+  def engraved_title(words, vocab) when is_list(words) do
+    # Le titre : les plus grands mots (les petits sont des noms de lieux).
+    top = words |> Enum.map(& &1["h"]) |> Enum.max()
+    words = Enum.filter(words, &(&1["h"] >= top / 2))
+    rows = words |> Enum.sort_by(&{&1["y"], &1["x"]}) |> group_rows()
+
+    parts =
+      rows
+      |> Enum.flat_map(fn row -> Enum.sort_by(row, & &1["x"]) end)
+      |> Enum.flat_map(&complete_word(&1["text"], vocab))
+      |> Enum.dedup()
+
+    if Enum.any?(parts, &(String.length(&1) >= 4)) do
+      parts |> Enum.join(" ") |> String.replace("' ", "'") |> upcase_first()
+    end
+  end
+
+  def engraved_title(_, _), do: nil
+
+  # Mots d'une même ligne : leurs hauts à moins d'une demi-hauteur.
+  defp group_rows(words) do
+    Enum.reduce(words, [], fn %{"y" => wy} = w, rows ->
+      case rows do
+        [[%{"y" => ly, "h" => lh} | _] = row | rest] when abs(wy - ly) < lh / 2 ->
+          [[w | row] | rest]
+
+        _ ->
+          [[w] | rows]
+      end
+    end)
+    |> Enum.reverse()
+  end
+
+  defp complete_word(text, vocab) do
+    {article, text} =
+      case Regex.run(~r/^([LlDd])['’](.+)$/u, text) do
+        [_, a, rest] -> {[String.downcase(a) <> "'"], rest}
+        _ -> {[], text}
+      end
+
+    frag = text |> plain() |> String.replace(~r/[^a-z]/, "")
+
+    word =
+      cond do
+        String.length(frag) < 3 ->
+          nil
+
+        Map.has_key?(vocab, frag) ->
+          elem(vocab[frag], 1)
+
+        true ->
+          vocab
+          |> Enum.filter(fn {k, _} ->
+            String.contains?(k, frag) and String.length(k) <= String.length(frag) + 8
+          end)
+          |> Enum.max_by(fn {k, {n, _}} -> {n, -String.length(k)} end, fn -> nil end)
+          |> case do
+            nil -> nil
+            {_, {_, form}} -> form
+          end
+      end
+
+    if word, do: article ++ [word], else: []
+  end
+
+  defp upcase_first(<<c::utf8, rest::binary>>), do: String.upcase(<<c::utf8>>) <> rest
   # --- Titres ------------------------------------------------------------------------
 
   defp body_height(lines) do

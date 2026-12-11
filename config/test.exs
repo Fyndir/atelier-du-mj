@@ -26,6 +26,7 @@ config :atelier_mj,
   upscaler: AtelierMj.FakeUpscaler,
   face_detector: AtelierMj.FakeFaces,
   marker_detector: AtelierMj.FakeMarkers,
+  map_title_reader: AtelierMj.FakeMapTitle,
   tgc_api_key_id: "cle-de-test",
   # Tâches de fond exécutées immédiatement (tests déterministes).
   sync_jobs: true
