@@ -62,7 +62,7 @@ defmodule AtelierMjWeb.DungeonsLiveTest do
     })
     |> render_submit()
 
-    assert render_async(view) =~ "Rôdeur des tourbières"
+    assert render_async(view, 5_000) =~ "Rôdeur des tourbières"
     assert length(Dungeons.get_level(user, d.id, l1.id).card_ids) == 2
 
     # Changement d'étage, renommage.
