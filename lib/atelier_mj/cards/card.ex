@@ -45,6 +45,8 @@ defmodule AtelierMj.Cards.Card do
     field :image_credit, :string
     field :image_source_url, :string
     field :image_focus, :map
+    # Dos générique (type de carte) même avec une illustration.
+    field :plain_back, :boolean, default: false
     # Cartes « tableau de référence » citées par cette carte.
     field :table_ids, {:array, :integer}, default: []
 
@@ -92,7 +94,7 @@ defmodule AtelierMj.Cards.Card do
 
   def changeset(card, attrs) do
     card
-    |> cast(attrs, [:kind, :name, :source_url, :image_fit])
+    |> cast(attrs, [:kind, :name, :source_url, :image_fit, :plain_back])
     |> validate_required([:kind, :name], message: "obligatoire")
     |> validate_inclusion(:kind, @kinds)
     |> validate_length(:name, max: 160)

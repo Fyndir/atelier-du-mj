@@ -138,6 +138,42 @@ defmodule AtelierMj.AnalyzerEventsTest do
              Enum.find(creatures, &(&1["name"] == "Gygan"))
   end
 
+  test "personnage nommé ou titré, restes et doublons du même profil" do
+    book = [
+      {1, 30, "LE FORT DE VORN"},
+      {1, 10, "Une mine envahie par les troglodytes."},
+      {2, 25, "A1. LE CERCLE"},
+      {2, 10,
+       "Le gnome Herkus (druide CB) est tapi ici. Herkus a les caractéristiques d'un druide."},
+      {2, 25, "A2. LE HALL"},
+      {2, 10,
+       "Partout, des squelettes de nains. Parmi les 25 squelettes de nains, l'un porte un anneau."},
+      {2, 10, "Trois squelettes se relèvent."},
+      {2, 25, "A3. LE TRÔNE"},
+      {2, 10, "Les héros rencontrent le roi troglodyte, entouré de quatre troglodytes."}
+    ]
+
+    [d] =
+      Analyzer.analyze(lines(book), [], creature_names: ["Druide", "Squelette", "Troglodyte"])[
+        "dungeons"
+      ]
+
+    creatures = Enum.flat_map(d["levels"], & &1["creatures"])
+
+    # « un druide » au même lieu qu'Herkus (druide) : c'est lui.
+    assert [%{"named" => "Herkus"}] = Enum.filter(creatures, &(&1["name"] =~ ~r/druide/i))
+
+    # Les squelettes de nains sont des restes ; les trois qui se relèvent restent.
+    assert %{"count" => 3} = Enum.find(creatures, &(&1["name"] == "Squelette"))
+
+    # Le roi troglodyte : un PNJ au profil de troglodyte, à part des quatre autres.
+    assert %{"count" => 1, "location" => "A3. Le trône"} =
+             Enum.find(creatures, &(&1["named"] == "Roi troglodyte"))
+
+    assert %{"count" => 4} =
+             Enum.find(creatures, &(&1["name"] == "Troglodyte" and !&1["named"]))
+  end
+
   test "un empyréen cité seul prend la fiche du livre (la plus puissante), pas AideDD" do
     book =
       List.insert_at(

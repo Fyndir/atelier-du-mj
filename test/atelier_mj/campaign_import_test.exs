@@ -171,6 +171,9 @@ defmodule AtelierMj.CampaignImportTest do
     assert osric.kind == "npc"
     assert osric.data["meta"] =~ ~r/^Squelette — /
     assert osric.data["ac"] == squelette.data["ac"]
+    # Même image que le monstre : dos uniforme pour ne pas les confondre.
+    assert osric.plain_back
+    refute squelette.plain_back
 
     sheet = Tokens.get_sheet(user, level.sheet_id)
     quantities = for i <- sheet.items, do: {Tokens.get_token(user, i.token_id).name, i.quantity}

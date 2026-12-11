@@ -538,13 +538,17 @@ defmodule AtelierMj.Campaigns do
            else: img
       end,
       max_concurrency: System.schedulers_online(),
-      timeout: 120_000,
+      timeout: 600_000,
       on_timeout: :kill_task
     )
     |> Enum.zip(images)
     |> Enum.map(fn
-      {{:ok, img}, _} -> img
-      {_, img} -> img
+      {{:ok, img}, _} ->
+        img
+
+      {_, img} ->
+        Logger.warning("Numéros du plan non lus (délai dépassé) : #{Map.get(img, :key)}")
+        img
     end)
   end
 
@@ -719,6 +723,8 @@ defmodule AtelierMj.Campaigns do
           Cards.create_card(st.user, %{
             kind: "npc",
             name: String.slice(named, 0, 160),
+            # Même image que le monstre : dos uniforme pour les distinguer.
+            plain_back: true,
             data:
               Map.put(base.data, "meta", if(meta, do: "#{base.name} — #{meta}", else: base.name)),
             source_url: base.source_url

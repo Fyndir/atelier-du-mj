@@ -415,6 +415,18 @@ defmodule AtelierMjWeb.CardLive.Show do
                 <option value="contain" selected={@card.image_fit == "contain"}>Image entière</option>
               </select>
             </div>
+            <div :if={@card.image_path} class="field field-check">
+              <input type="hidden" name="card[plain_back]" value="false" />
+              <label>
+                <input
+                  type="checkbox"
+                  name="card[plain_back]"
+                  value="true"
+                  checked={@card.plain_back}
+                  id="card_plain_back"
+                /> Dos uniforme (sans l'illustration)
+              </label>
+            </div>
             <div class="field">
               <label for="card_name">Nom</label>
               <input

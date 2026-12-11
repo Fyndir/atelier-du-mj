@@ -159,6 +159,13 @@ defmodule AtelierMjWeb.CardsLiveTest do
     view |> form("#card-form", card: %{image_fit: "contain"}) |> render_change()
     assert view |> element("#card-back-preview img") |> render() =~ "fit-contain"
 
+    # Dos uniforme : l'illustration n'est plus au dos.
+    view |> form("#card-form", card: %{plain_back: "true"}) |> render_change()
+    assert Cards.get_card(user, card.id).plain_back
+    assert view |> element("#card-back-preview") |> render() =~ ~s(data-back-kind="npc")
+    view |> form("#card-form", card: %{plain_back: "false"}) |> render_change()
+    assert view |> element("#card-back-preview") |> render() =~ ~s(data-back-kind="art")
+
     # Impression avec ou sans les dos.
     html = conn |> get(~p"/print/cards?ids=#{card.id}") |> html_response(200)
     assert html =~ ~s(data-backs="true")
