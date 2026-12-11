@@ -106,13 +106,17 @@ defmodule AtelierMjWeb.CardComponents do
   attr :height, :any, default: nil, doc: "hauteur en mm (aperçu)"
 
   @doc """
-  Dos de carte : l'illustration de la carte si elle existe, sinon un dos
-  générique (cadre ornementé et emblème) qui indique le type de carte.
+  Dos de carte : l'illustration de la carte si elle existe (et que le dos
+  uniforme n'est pas demandé), sinon un dos générique (cadre ornementé et
+  emblème) qui indique le type de carte.
   """
   def card_back(assigns) do
     assigns =
       assign(assigns,
-        src: AtelierMjWeb.ImageURL.card_image_src(assigns.card),
+        src:
+          if(!Map.get(assigns.card, :plain_back),
+            do: AtelierMjWeb.ImageURL.card_image_src(assigns.card)
+          ),
         style: if(assigns.width, do: "width: #{assigns.width}mm; height: #{assigns.height}mm;")
       )
 

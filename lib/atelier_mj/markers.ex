@@ -23,7 +23,9 @@ defmodule AtelierMj.Markers do
     def detect(path) do
       with true <- File.exists?(python()),
            exe when is_binary(exe) <- System.find_executable("tesseract"),
-           {out, 0} <- System.cmd(python(), [script(), path]),
+           # Un fil par tesseract : les plans sont lus en parallèle (sinon les
+           # fils se marchent dessus et la lecture dépasse le délai).
+           {out, 0} <- System.cmd(python(), [script(), path], env: [{"OMP_THREAD_LIMIT", "1"}]),
            {:ok, list} when is_list(list) <- Jason.decode(String.trim(out)) do
         for %{"n" => n, "x" => x, "y" => y} <- list, do: %{"n" => n, "x" => x, "y" => y}
       else

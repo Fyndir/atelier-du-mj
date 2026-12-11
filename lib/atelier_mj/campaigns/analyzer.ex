@@ -155,6 +155,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
       |> fill_missing_maps(images, statblocks, items)
       |> place_by_markers(images)
       |> Enum.map(&named_to_lair/1)
+      |> Enum.map(&uniq_named/1)
       |> Enum.with_index(1)
       |> Enum.map(fn {d, i} -> Map.put(d, "id", "d#{i}") end)
 
@@ -452,6 +453,21 @@ defmodule AtelierMj.Campaigns.Analyzer do
       Enum.find_index(numbers, fn set ->
         Enum.any?(set, &(&1 < n)) and Enum.any?(set, &(&1 > n))
       end)
+  end
+
+  # Un personnage cité dans deux passages du même lieu (« le roi troglodyte »
+  # p. 57 et p. 61) : une seule entrée, la première.
+  defp uniq_named(d) do
+    levels =
+      for l <- d["levels"] do
+        Map.update(l, "creatures", [], fn cs ->
+          Enum.uniq_by(cs, fn c ->
+            if c["named"], do: {c["named"], c["location"]}, else: make_ref()
+          end)
+        end)
+      end
+
+    %{d | "levels" => levels}
   end
 
   @doc """
@@ -1825,7 +1841,17 @@ defmodule AtelierMj.Campaigns.Analyzer do
             |> put_named(proper, key)
           end
 
-        cited ++ named
+        # « le roi troglodyte » : un personnage sans nom propre, désigné par son
+        # titre ; il prend le profil de la créature.
+        titled =
+          for {entry, title} <- titled(text, Map.get(by_name, :known, %{})) do
+            %{"name" => entry.name, "count" => 1, "location" => location, "named" => title}
+            |> Map.put("titled", true)
+            |> Map.put("page", page_at.(name_position(text, entry.name)))
+            |> Map.put("statblock", entry.statblock)
+          end
+
+        cited ++ named ++ titled
       end)
 
     # Blocs de stats placés dans la section (ex. : créature unique d'une salle).
@@ -1857,6 +1883,16 @@ defmodule AtelierMj.Campaigns.Analyzer do
           |> Map.merge(%{"count" => 1, "location" => m["location"], "locations" => places})
           |> Map.put("statblock", statblock)
         end
+
+      # Une seule créature anonyme là où une créature nommée du même profil se
+      # trouve : c'est elle (« le gnome Herkus (druide CB) … le druide »).
+      named_places = MapSet.new(individuals, & &1["location"])
+
+      anonymous =
+        Enum.reject(anonymous, fn m ->
+          m["count"] == 1 and m["location"] != nil and m["location"] in named_places and
+            not Enum.any?(anonymous, &(&1["location"] == m["location"] and &1["count"] > 1))
+        end)
 
       # Mentions anonymes hors de tout lieu (introduction) à côté de créatures
       # nommées : ce sont elles (« Théo, un roturier » et « un roturier »).
@@ -1898,9 +1934,16 @@ defmodule AtelierMj.Campaigns.Analyzer do
     with_book =
       for c <- creatures, c["named"] && c["statblock"], into: MapSet.new(), do: c["named"]
 
+    # « le roi loup » là où Karpathos est nommé : c'est lui.
+    named_at =
+      for c <- creatures, c["named"] && !c["titled"], into: MapSet.new(), do: c["location"]
+
     Enum.reject(creatures, fn c ->
-      c["named"] in with_book and is_nil(c["statblock"]) and c["count"] == 1
+      (c["named"] in with_book and is_nil(c["statblock"]) and c["count"] == 1) or
+        (c["titled"] == true and c["location"] in named_at)
     end)
+    |> Enum.uniq_by(fn c -> if c["named"], do: {c["named"], c["location"]}, else: make_ref() end)
+    |> Enum.map(&Map.delete(&1, "titled"))
   end
 
   # Effectif par lieu : le plus grand nombre cité dans le texte du lieu (« quatre
@@ -2315,6 +2358,36 @@ defmodule AtelierMj.Campaigns.Analyzer do
         do: {1, entry, words |> Tuple.to_list() |> Enum.take(len)}
   end
 
+  # Pas « seigneur » : « le Seigneur Dragon » est un héros, pas un dragon.
+  @titles ~w(roi reine chef cheffe prince princesse matriarche patriarche chaman chamane)
+
+  defp titled(_text, known) when map_size(known) == 0, do: []
+
+  defp titled(text, known) do
+    longest = known |> Map.keys() |> Enum.map(&length/1) |> Enum.max()
+
+    for [_, title, rest] <-
+          Regex.scan(
+            ~r/\b(?:[Ll]e|[Ll]a)\s+(#{Enum.join(@titles, "|")})\s+((?:[\p{L}'’-]+\s*){1,4})/u,
+            text
+          ),
+        words = rest |> normalize_name() |> String.split() |> List.to_tuple(),
+        {0, len, entry} <- [known_at(words, 0, known, longest)],
+        # « le chef gobelin » est une créature à part entière.
+        # « le roi » puis « loups corrompus » (ligne suivante) : pas un roi loup.
+        not plural_word?(rest, entry.name),
+        known_at(List.to_tuple([title | Tuple.to_list(words)]), 0, known, longest) == nil,
+        uniq: true do
+      name = words |> Tuple.to_list() |> Enum.take(len) |> Enum.join(" ")
+      {entry, String.capitalize(title) <> " " <> name}
+    end
+  end
+
+  defp plural_word?(rest, name) do
+    [first | _] = String.split(rest)
+    String.match?(first, ~r/[sx]$/u) and not String.match?(name, ~r/[sx]$/u)
+  end
+
   defp scan_known(_text, known) when map_size(known) == 0, do: []
 
   # Phrase par phrase : une statue décrite au début de la phrase ne cache pas
@@ -2360,6 +2433,14 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
   defp compared?(_words, _i), do: false
 
+  # Restes, pas créatures : « 25 squelettes de nains », « un squelette d'elfe ».
+  @remains ~w(squelette cadavre)
+
+  defp remains?(words, from, len) do
+    len == 1 and elem(words, from) in @remains and from + 1 < tuple_size(words) and
+      elem(words, from + 1) in ~w(de d du des)
+  end
+
   defp depicted?(words, i) do
     before = for k <- max(i - 12, 0)..(i - 1)//1, do: elem(words, k)
 
@@ -2390,7 +2471,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
     case match do
       {from, len, _entry} when is_integer(from) ->
-        if depicted?(words, i) or compared?(words, i),
+        if depicted?(words, i) or compared?(words, i) or remains?(words, from, len),
           do: scan_known(words, from + len, known, longest, acc),
           else: found(words, count, match, known, longest, acc)
 
