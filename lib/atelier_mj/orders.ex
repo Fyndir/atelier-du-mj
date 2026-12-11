@@ -660,6 +660,7 @@ defmodule AtelierMj.Orders do
           name: "#{label} #{n}",
           face_id: face,
           back_id: face,
+          back_from: "Component",
           has_proofed_face: 1,
           has_proofed_back: 1
         ])
@@ -736,6 +737,8 @@ defmodule AtelierMj.Orders do
                 name: "#{label} #{n}",
                 face_id: face_id,
                 back_id: back_id,
+                # Sans cela, TGC met à toutes les cartes le dos du deck.
+                back_from: if(back_id, do: "Card"),
                 has_proofed_face: 1,
                 has_proofed_back: 1
               ],
@@ -797,6 +800,8 @@ defmodule AtelierMj.Orders do
             face_id: face_id,
             back_id: back_id,
             quantity: min(q, 99),
+            # Dos propre à chaque jeton, pas celui du lot.
+            back_from: "Component",
             has_proofed_face: 1,
             has_proofed_back: 1
           ])

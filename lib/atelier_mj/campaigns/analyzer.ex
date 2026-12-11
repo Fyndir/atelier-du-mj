@@ -413,11 +413,24 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
       multi = multi_map?(level_marks) and unique_markers?(events)
 
+      # Numéros des lieux que le texte range dans chaque niveau.
+      home_numbers =
+        for i <- 0..(length(levels) - 1),
+            do: for({ev, ^i} <- events, n = marker_number(ev), do: n)
+
       placed =
         Enum.map(events, fn {ev, home} ->
           n = marker_number(ev)
-          target = n && marker_level(numbers, n)
-          i = if multi, do: target || home, else: home
+          home_set = Enum.at(numbers, home)
+
+          # Un lieu ne quitte son niveau que si le plan de ce niveau a des
+          # numéros lus mais pas le sien (un plan mal lu ne vide pas les autres).
+          i =
+            if multi and n != nil and MapSet.size(home_set) > 0 and
+                 not MapSet.member?(home_set, n),
+               do: marker_level(numbers, n, home_numbers) || home,
+               else: home
+
           mark = n && Enum.find(Enum.at(level_marks, i), &(&1["n"] == n))
           ev = if mark, do: Map.merge(ev, %{"x" => mark["x"], "y" => mark["y"]}), else: ev
           {ev, i}
@@ -429,8 +442,44 @@ defmodule AtelierMj.Campaigns.Analyzer do
           Map.put(l, "events", Enum.sort_by(evs, &(marker_number(&1) || 999)))
         end
 
-      Map.put(d, "levels", levels)
+      Map.put(d, "levels", follow_events(levels))
     end
+  end
+
+  # Créatures dont tous les lieux sont passés sur un autre niveau : elles les
+  # suivent (le tapis étrangleur de O7 va avec O7 dans la grotte).
+  defp follow_events(levels) do
+    level_of =
+      for {l, i} <- Enum.with_index(levels), ev <- l["events"] || [], into: %{} do
+        {"#{ev["code"]}. #{ev["name"]}", i}
+      end
+
+    moves =
+      for {l, i} <- Enum.with_index(levels),
+          c <- l["creatures"] || [],
+          targets = creature_levels(c, level_of),
+          [j] <- [targets],
+          j != i,
+          do: {i, j, c}
+
+    Enum.reduce(moves, levels, fn {i, j, c}, levels ->
+      levels
+      |> List.update_at(i, &Map.update!(&1, "creatures", fn cs -> List.delete(cs, c) end))
+      |> List.update_at(j, fn l ->
+        Map.put(l, "creatures", Enum.sort_by((l["creatures"] || []) ++ [c], & &1["name"]))
+      end)
+    end)
+  end
+
+  defp creature_levels(c, level_of) do
+    labels =
+      case c["locations"] do
+        [_ | _] = places -> Enum.map(places, & &1["location"])
+        _ -> String.split(c["location"] || "", " ; ", trim: true)
+      end
+
+    targets = Enum.map(labels, &Map.get(level_of, &1))
+    if labels != [] and nil not in targets, do: Enum.uniq(targets), else: []
   end
 
   defp multi_map?(level_marks), do: Enum.count(level_marks, &(&1 != [])) >= 2
@@ -448,11 +497,30 @@ defmodule AtelierMj.Campaigns.Analyzer do
     end
   end
 
-  defp marker_level(numbers, n) do
-    Enum.find_index(numbers, &MapSet.member?(&1, n)) ||
-      Enum.find_index(numbers, fn set ->
-        Enum.any?(set, &(&1 < n)) and Enum.any?(set, &(&1 > n))
-      end)
+  # Plan qui porte le numéro, sinon qui l'encadre (5 entre 4 et 6). Entre
+  # plusieurs, celui dont les lieux sont les plus proches : un « 7 » mal lu sur
+  # le plan des lieux 1 à 4 perd face au plan du lieu 8.
+  defp marker_level(numbers, n, home_numbers) do
+    indexed = Enum.with_index(numbers)
+
+    candidates =
+      case for({set, i} <- indexed, MapSet.member?(set, n), do: i) do
+        [] ->
+          for {set, i} <- indexed,
+              Enum.any?(set, &(&1 < n)) and Enum.any?(set, &(&1 > n)),
+              do: i
+
+        found ->
+          found
+      end
+
+    Enum.min_by(
+      candidates,
+      fn i ->
+        {home_numbers |> Enum.at(i) |> Enum.map(&abs(&1 - n)) |> Enum.min(fn -> 999 end), i}
+      end,
+      fn -> nil end
+    )
   end
 
   # Un personnage cité dans deux passages du même lieu (« le roi troglodyte »

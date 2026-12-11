@@ -159,6 +159,9 @@ defmodule AtelierMj.OrdersTest do
     assert Enum.count(updates, &String.starts_with?(&1, "/deck/")) == 2
     assert Enum.any?(updates, &String.starts_with?(&1, "/api/twosidedsluggedset/"))
     assert Enum.any?(updates, &String.starts_with?(&1, "/api/twosidedset/"))
+    # Chaque carte et chaque jeton gardent leur propre dos.
+    for {"/card", x} <- creates, x[:back_id], do: assert(x.back_from == "Card")
+    assert Enum.any?(creates, fn {_, x} -> x[:back_from] == "Component" end)
     assert Enum.any?(creates, fn {p, x} -> p == "/gamepart" and x.part_id == "PART-MARKER" end)
   end
 
