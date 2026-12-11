@@ -447,37 +447,38 @@ defmodule AtelierMj.Campaigns.Analyzer do
     |> Enum.reduce(0, fn [a, b], acc -> if a < b, do: acc - a, else: acc + a end)
   end
 
-  # Légende d'un plan sur deux colonnes lue ligne à ligne : « 3. Le Cœur d'Or
-  # 12. Aire du Roc » donne deux lieux. Il faut au moins trois de ces lignes à
-  # la suite (une liste numérotée du texte n'en a pas) ; une ligne d'une seule
-  # entrée juste après (« 9. Thémis ») en fait partie.
+  # Légende d'un plan, lue ligne à ligne (« 3. Le Cœur d'Or 12. Aire du Roc »,
+  # deux colonnes ensemble) ou entrée par entrée (« 1. Yonder », « 10. Folie du
+  # Titan ») : une suite d'au moins cinq entrées courtes sur une même page (une
+  # liste numérotée du texte a des phrases, pas des noms).
   @legend_pair ~r/^(\d{1,2})\.\s+(\p{Lu}.{1,40}?)\s+(\d{1,2})\.\s+(\p{Lu}.{1,40})$/u
   @legend_single ~r/^(\d{1,2})\.\s+(\p{Lu}[^.]{1,40})$/u
+
+  defp legend_entries(text) do
+    case Regex.run(@legend_pair, text) || Regex.run(@legend_single, text) do
+      nil -> []
+      [_ | parts] -> Enum.chunk_every(parts, 2)
+    end
+  end
 
   defp legend_block(ch_lines) do
     ch_lines
     |> Enum.chunk_while(
       [],
       fn {l, i}, acc ->
-        if l.text =~ @legend_pair,
-          do: {:cont, [{l, i} | acc]},
-          else: {:cont, Enum.reverse(acc), []}
+        cond do
+          legend_entries(l.text) == [] -> {:cont, Enum.reverse(acc), []}
+          acc == [] or elem(hd(acc), 0).page == l.page -> {:cont, [{l, i} | acc]}
+          true -> {:cont, Enum.reverse(acc), [{l, i}]}
+        end
       end,
       &{:cont, Enum.reverse(&1), []}
     )
-    |> Enum.filter(&(length(&1) >= 3))
+    |> Enum.filter(fn run ->
+      run |> Enum.flat_map(fn {l, _} -> legend_entries(l.text) end) |> length() >= 5
+    end)
     |> Enum.flat_map(fn run ->
-      {last, li} = List.last(run)
-
-      tail =
-        case Enum.find(ch_lines, fn {_, i} -> i == li + 1 end) do
-          {l, i} -> if l.page == last.page and l.text =~ @legend_single, do: [{l, i}], else: []
-          nil -> []
-        end
-
-      for {l, i} <- run ++ tail,
-          [_ | parts] <- [Regex.run(@legend_pair, l.text) || Regex.run(@legend_single, l.text)],
-          [code, name] <- Enum.chunk_every(parts, 2) do
+      for {l, i} <- run, [code, name] <- legend_entries(l.text) do
         %{index: i, page: l.page, code: code, name: clean_location_name(name)}
       end
     end)
