@@ -77,4 +77,20 @@ defmodule AtelierMjWeb.CampaignsLiveTest do
              "#play-overview-#{map.id}[href=\"/dungeons/#{d.id}/play?level=#{hd(d.levels).id}\"]"
            )
   end
+
+  test "donjons de la campagne dans l'ordre du livre", %{conn: conn, user: user} do
+    {:ok, campaign} = Campaigns.create_campaign(user, %{"name" => "Thyléa"})
+
+    for {name, page} <- [{"Arésie", 255}, {"Thyléa", 10}, {"Oracle", 33}] do
+      {:ok, d} = AtelierMj.Dungeons.create_dungeon(user, %{"name" => name, "levels" => 1})
+      AtelierMj.Dungeons.update_dungeon(d, %{campaign_id: campaign.id, book_page: page})
+    end
+
+    assert Enum.map(Campaigns.get_campaign(user, campaign.id).dungeons, & &1.name) ==
+             ~w(Thyléa Oracle Arésie)
+
+    {:ok, _view, html} = live(conn, ~p"/campaigns/#{campaign.id}")
+    [_, after_thylea] = String.split(html, "Thyléa</a>", parts: 2)
+    assert after_thylea =~ ~r/Oracle.*Arésie/s
+  end
 end

@@ -33,11 +33,12 @@ defmodule AtelierMj.Dungeons do
     Repo.all(
       from d in Dungeon,
         where: d.user_id == ^user.id,
-        # Donjons d'une campagne : dans l'ordre du livre (ordre de création),
+        # Donjons d'une campagne : dans l'ordre du livre (page, puis création),
         # campagne par campagne ; les autres, du plus récent au plus ancien.
         order_by: [
           asc: is_nil(d.campaign_id),
           desc: d.campaign_id,
+          asc_nulls_last: d.book_page,
           asc: fragment("CASE WHEN ? IS NULL THEN NULL ELSE ? END", d.campaign_id, d.id),
           desc: d.updated_at,
           desc: d.id

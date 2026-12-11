@@ -32,8 +32,17 @@ defmodule AtelierMj.Campaigns do
 
   def get_campaign(user, id) do
     case Repo.get_by(Campaign, id: id, user_id: user.id) do
-      nil -> nil
-      c -> Repo.preload(c, dungeons: from(d in Dungeon, order_by: d.id, preload: :levels))
+      nil ->
+        nil
+
+      c ->
+        Repo.preload(c,
+          dungeons:
+            from(d in Dungeon,
+              order_by: [asc_nulls_last: d.book_page, asc: d.id],
+              preload: :levels
+            )
+        )
     end
   end
 
@@ -339,7 +348,7 @@ defmodule AtelierMj.Campaigns do
         case st.map_keys[ov["image"]] && Maps.get_map(st.user, st.map_keys[ov["image"]]) do
           %{} = map ->
             {:ok, map} = Maps.set_gridless(map, true)
-            {st, acc ++ [{map, name, :level}]}
+            {st, acc ++ [{map, name, :level, ov["page"]}]}
 
           nil ->
             with {:ok, path} <- image_path(st.import, ov["image"]),
@@ -350,15 +359,20 @@ defmodule AtelierMj.Campaigns do
                      "#{String.slice(name, 0, 120)}.png"
                    ),
                  {:ok, map} <- Maps.set_gridless(map, true) do
-              {st, acc ++ [{map, name, :alone}]}
+              {st, acc ++ [{map, name, :alone, ov["page"]}]}
             else
               _ -> {st, acc}
             end
         end
       end)
 
-    overview_ids = Enum.map(overviews, fn {map, _, _} -> map.id end)
-    overview_dungeons(user, campaign, for({map, name, :alone} <- overviews, do: {map, name}))
+    overview_ids = Enum.map(overviews, fn {map, _, _, _} -> map.id end)
+
+    overview_dungeons(
+      user,
+      campaign,
+      for({map, name, :alone, page} <- overviews, do: {map, name, page})
+    )
 
     {:ok, _} = update_campaign(campaign, %{card_ids: loose_ids, overview_map_ids: overview_ids})
     warnings = Enum.reverse(state.warnings) |> Enum.uniq()
@@ -397,7 +411,11 @@ defmodule AtelierMj.Campaigns do
         "notes" => "Pages #{Enum.join(d["pages"], "–")} du livre."
       })
 
-    {:ok, dungeon} = Dungeons.update_dungeon(dungeon, %{campaign_id: campaign.id})
+    {:ok, dungeon} =
+      Dungeons.update_dungeon(dungeon, %{
+        campaign_id: campaign.id,
+        book_page: List.first(d["pages"] || [])
+      })
 
     st =
       dungeon.levels
@@ -473,7 +491,7 @@ defmodule AtelierMj.Campaigns do
   # seule (un niveau, cette carte) : on ne parle que de donjons, et le mode
   # interactif est le même partout.
   defp overview_dungeons(user, campaign, maps) do
-    for {map, name} <- maps do
+    for {map, name, page} <- maps do
       name = String.slice(name, 0, 120)
 
       {:ok, dungeon} =
@@ -483,7 +501,9 @@ defmodule AtelierMj.Campaigns do
           "notes" => "Carte d'ensemble du livre."
         })
 
-      {:ok, dungeon} = Dungeons.update_dungeon(dungeon, %{campaign_id: campaign.id})
+      {:ok, dungeon} =
+        Dungeons.update_dungeon(dungeon, %{campaign_id: campaign.id, book_page: page})
+
       {:ok, level} = Dungeons.rename_level(hd(dungeon.levels), name)
       Dungeons.set_map(user, level, map.id)
       dungeon

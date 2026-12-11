@@ -5,6 +5,8 @@ defmodule AtelierMj.Dungeons.Dungeon do
   schema "dungeons" do
     field :name, :string
     field :notes, :string
+    # Page du livre (PDF) où il commence : ordre de la campagne.
+    field :book_page, :integer
 
     belongs_to :user, AtelierMj.Accounts.User
     belongs_to :campaign, AtelierMj.Campaigns.Campaign
@@ -15,7 +17,7 @@ defmodule AtelierMj.Dungeons.Dungeon do
 
   def changeset(dungeon, attrs) do
     dungeon
-    |> cast(attrs, [:name, :notes, :campaign_id])
+    |> cast(attrs, [:name, :notes, :campaign_id, :book_page])
     |> validate_required([:name], message: "obligatoire")
     |> validate_length(:name, max: 120)
     |> validate_length(:notes, max: 5000)

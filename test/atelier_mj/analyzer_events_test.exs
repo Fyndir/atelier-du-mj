@@ -241,4 +241,39 @@ defmodule AtelierMj.AnalyzerEventsTest do
     [d2] = Analyzer.place_by_markers([%{"levels" => same}], images)
     assert Enum.map(d2["levels"], &length(&1["events"])) == [2, 2]
   end
+
+  test "lieu dont le point est lu comme une virgule : « Y9, HALL »" do
+    book =
+      Enum.map(@temple, fn
+        {2, 13, "A2. Le portique"} -> {2, 13, "A2, LE PORTIQUE"}
+        line -> line
+      end)
+
+    [d] = Analyzer.analyze(lines(book), [])["dungeons"]
+    codes = for l <- d["levels"], ev <- l["events"], do: ev["code"]
+    assert "A2" in codes
+  end
+
+  test "créature nommée : dans le lieu qui porte son nom" do
+    graxis = %{
+      "name" => "Héros minotaure",
+      "named" => "Graxis",
+      "count" => 1,
+      "location" => "X15. La tombe",
+      "locations" => []
+    }
+
+    d = %{
+      "levels" => [
+        %{"creatures" => [graxis], "events" => [ev("X15")]},
+        %{"creatures" => [], "events" => [%{ev("X21") | "name" => "Tanière de Graxis"}]}
+      ]
+    }
+
+    [l1, l2] = Analyzer.named_to_lair(d)["levels"]
+    assert l1["creatures"] == []
+
+    assert [%{"name" => "Héros minotaure", "location" => "X21. Tanière de Graxis"}] =
+             l2["creatures"]
+  end
 end

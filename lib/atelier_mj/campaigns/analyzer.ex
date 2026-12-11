@@ -38,7 +38,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
   }
 
   @item_meta ~r/^(Objet merveilleux|Arme|Armure|Anneau|Baguette|Bâton|Potion|Parchemin|Sceptre|Bouclier)\b.*\b(commun|peu commun|courant|peu courant|rare|très rare|légendaire|artefact)\b/iu
-  @location ~r/^([A-Z]{0,2}\d{1,3})\.?\s+(\p{Lu}.{1,80})$/u
+  @location ~r/^([A-Z]{0,2}\d{1,3})[.,]?\s+(\p{Lu}.{1,80})$/u
   # Même chose lue par OCR : « ES. L'AGORA » (5 lu S), « TI. ENTRÉE » (1 lu I),
   # « ZA. L'ABATTOIR » (4 lu A), « SG. L'ASCENSEUR » (6 lu G).
   @ocr_location ~r/^([A-Z]{1,2})([\dSOIlGBA]{0,3})\.\s+(\p{Lu}[^\p{Ll}]{1,80})$/u
@@ -146,6 +146,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
       |> add_islands(lines, levels, statblocks, items, images, by_name)
       |> fill_missing_maps(images, statblocks, items)
       |> place_by_markers(images)
+      |> Enum.map(&named_to_lair/1)
       |> Enum.with_index(1)
       |> Enum.map(fn {d, i} -> Map.put(d, "id", "d#{i}") end)
 
@@ -440,6 +441,51 @@ defmodule AtelierMj.Campaigns.Analyzer do
       end)
   end
 
+  @doc """
+  Créature nommée dont un lieu porte le nom (« Graxis, un minotaure féroce »,
+  « X21. Tanière de Graxis ») : elle est dans ce lieu, même si le texte la
+  cite d'abord ailleurs. Une seule (le personnage) y part, les autres restent.
+  """
+  def named_to_lair(%{"levels" => levels} = d) do
+    lairs =
+      for {l, j} <- Enum.with_index(levels), ev <- l["events"] || [] do
+        {normalize_name(ev["name"] || ""), "#{ev["code"]}. #{ev["name"]}", j}
+      end
+
+    moves =
+      for {l, i} <- Enum.with_index(levels),
+          c <- l["creatures"] || [],
+          is_binary(c["named"]),
+          key = normalize_name(c["named"]),
+          {_, location, j} <- [Enum.find(lairs, fn {n, _, _} -> key in String.split(n) end)],
+          c["location"] != location,
+          do: {i, j, c, location}
+
+    Enum.reduce(moves, d, fn {i, j, c, location}, d ->
+      moved = %{
+        c
+        | "count" => 1,
+          "location" => location,
+          "locations" => [%{"location" => location, "count" => 1}]
+      }
+
+      rest =
+        if c["count"] > 1, do: [%{c | "count" => c["count"] - 1} |> Map.delete("named")], else: []
+
+      levels =
+        d["levels"]
+        |> List.update_at(i, fn l ->
+          %{l | "creatures" => List.delete(l["creatures"], c) ++ rest}
+        end)
+        |> List.update_at(j, fn l ->
+          %{l | "creatures" => Enum.sort_by((l["creatures"] || []) ++ [moved], & &1["name"])}
+        end)
+
+      %{d | "levels" => levels}
+    end)
+  end
+
+  def named_to_lair(d), do: d
   # --- Titres ------------------------------------------------------------------------
 
   defp body_height(lines) do
@@ -1713,9 +1759,25 @@ defmodule AtelierMj.Campaigns.Analyzer do
   # générique. → [{mots normalisés qui précèdent, "Héléka"}].
   @proper_name ~r/((?:[\p{L}'’-]+\s+){1,5})(?:dénommée?s?|nommée?s?|appelée?s?|surnommée?s?)\s+(\p{Lu}[\p{L}'’-]+)/u
 
+  # « Graxis, un minotaure féroce », « Graxis est un héros minotaure » : le nom
+  # d'abord. Chaque début de la description peut être la créature.
+  @proper_name_first ~r/(?<![\p{L}.])(\p{Lu}\p{Ll}[\p{L}'’-]+)(?:,\s+|\s+est\s+)(?:un|une)\s+((?:[\p{L}'’-]+\s*){1,4})/u
+
+  @not_names ~w(ensuite soudain puis alors enfin cependant toutefois parfois sinon pourtant néanmoins heureusement malheureusement chaque lorsque quand mais dans derrière devant ainsi ici aussi seul seule)
+
   defp proper_names(text) do
-    for [_, before, name] <- Regex.scan(@proper_name, text),
-        do: {normalize_name(before), name}
+    before =
+      for [_, before, name] <- Regex.scan(@proper_name, text),
+          do: {normalize_name(before), name}
+
+    first =
+      for [_, name, rest] <- Regex.scan(@proper_name_first, text),
+          String.downcase(name) not in @not_names and not String.ends_with?(name, "ment"),
+          words = String.split(normalize_name(rest)),
+          i <- 1..length(words)//1,
+          do: {Enum.join(Enum.take(words, i), " "), name}
+
+    before ++ first
   end
 
   defp put_named(mention, proper, key) do
