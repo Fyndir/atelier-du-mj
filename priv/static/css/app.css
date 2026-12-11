@@ -387,3 +387,11 @@ h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
 .event-creature { display: inline-flex; align-items: center; gap: .3rem; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: .1rem .3rem .1rem .6rem; }
 .event-creature-count { width: 3.6rem; padding: .15rem .3rem; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
 .event-creature-add select { padding: .25rem .4rem; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+
+/* Fiche de PNJ : ce que le livre dit de lui (non imprimé) */
+.book-notes { border-left: 4px solid var(--line); background: rgba(0, 0, 0, .03); border-radius: 8px; padding: .6rem .8rem; margin: .8rem 0; }
+.book-notes h4 { margin: 0 0 .2rem; }
+.book-note { margin: .5rem 0; }
+.book-note-head { display: flex; align-items: center; gap: .4rem; margin-bottom: .2rem; }
+.book-note-page { width: 4rem; padding: .15rem .3rem; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+.book-note textarea { width: 100%; font: inherit; }

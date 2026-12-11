@@ -136,10 +136,28 @@ defmodule AtelierMj.Cards.Card do
       base
       |> Map.put("abilities", normalize_abilities(raw["abilities"] || raw[:abilities] || %{}))
       |> Map.put("sections", normalize_sections(raw["sections"] || raw[:sections] || []))
+      |> Map.put("notes", normalize_notes(raw["notes"] || raw[:notes] || []))
     else
       base
     end
   end
+
+  # Ce que le livre dit du personnage : `[%{"page", "text"}]`, pour le MJ
+  # (jamais imprimé). Une note se retire par son bouton, même vide.
+  defp normalize_notes(notes) when is_map(notes) do
+    notes
+    |> Enum.sort_by(fn {k, _} -> String.to_integer(to_string(k)) end)
+    |> Enum.map(&elem(&1, 1))
+    |> normalize_notes()
+  end
+
+  defp normalize_notes(notes) when is_list(notes) do
+    for n <- notes, is_map(n) do
+      %{"page" => text(n["page"] || n[:page]), "text" => text(n["text"] || n[:text])}
+    end
+  end
+
+  defp normalize_notes(_), do: []
 
   defp normalize_abilities(abilities) when is_map(abilities) do
     for key <- @abilities, into: %{} do

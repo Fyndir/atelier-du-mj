@@ -205,7 +205,9 @@ defmodule AtelierMj.Campaigns.Analyzer do
     %{
       "title" => title(lines, levels),
       "dungeons" => dungeons,
-      "statblocks" => statblocks,
+      "statblocks" => Enum.map(statblocks, &Map.delete(&1, "line_indexes")),
+      # Ce que le livre dit de chaque PNJ, page par page (pour le MJ).
+      "notes" => character_notes(lines, levels, statblocks, dungeons, caps),
       "items" => items,
       "tables" => tables,
       "images" => images,
@@ -3205,6 +3207,152 @@ defmodule AtelierMj.Campaigns.Analyzer do
     |> then(fn t -> if t =~ ~r/^(?:\p{L}?\d{1,2}|\p{L})$/u, do: "", else: t end)
   end
 
+  # --- Notes sur les personnages ----------------------------------------------------------------
+  #
+  # Ce que le livre dit d'un PNJ, page par page : sa présentation (un paragraphe
+  # qui s'ouvre sur son nom, gardé entier) et les phrases qui le citent. Pour le
+  # MJ, à l'édition de la carte : jamais imprimé.
+
+  @max_notes 20
+  @max_paragraph 1500
+  @sentence_split ~r/(?<=[.!?…»])\s+(?=[«\p{Lu}])/u
+
+  defp character_notes(lines, levels, statblocks, dungeons, caps) do
+    in_blocks =
+      for sb <- statblocks, i <- sb["line_indexes"] || [], into: MapSet.new(), do: i
+
+    paragraphs = note_paragraphs(lines, levels, in_blocks)
+
+    characters =
+      for sb <- statblocks, sb["kind"] == "npc" or sb["character"] not in [nil, []] do
+        case sb["character"] do
+          [_ | _] = words -> {sb["id"], {:words, words}}
+          _ -> {sb["id"], name_matcher(character_core(sb["name"]), caps)}
+        end
+      end
+
+    named =
+      for d <- dungeons,
+          l <- d["levels"],
+          c <- l["creatures"] || [],
+          named = c["named"],
+          is_binary(named) and named != "" do
+        {"named:" <> normalize_name(named), name_matcher(named, caps)}
+      end
+
+    (characters ++ named)
+    |> Enum.uniq_by(&elem(&1, 0))
+    |> Enum.map(fn {key, matcher} -> {key, notes_for(paragraphs, matcher)} end)
+    |> Enum.reject(fn {_, notes} -> notes == [] end)
+    |> Map.new()
+  end
+
+  # Nom propre (« Braeca ») : ses mots ; sinon l'expression entière (« roi
+  # troglodyte »), avec sa majuscule si elle tient en un mot (« Scorpion »,
+  # pas chaque scorpion du livre).
+  defp name_matcher(named, caps) do
+    case proper_words(named, caps) do
+      [] ->
+        case String.split(named, ~r/\s+/u, trim: true) do
+          [one] -> {:capitalized, one |> String.downcase() |> String.capitalize()}
+          _ -> {:phrase, normalize_name(named)}
+        end
+
+      words ->
+        {:words, words}
+    end
+  end
+
+  defp mentions?(sentence, {:words, words}) do
+    norm = " " <> normalize_name(sentence) <> " "
+    Enum.any?(words, &String.contains?(norm, " #{&1} "))
+  end
+
+  defp mentions?(sentence, {:phrase, phrase}),
+    do: String.contains?(" " <> normalize_name(sentence) <> " ", " #{phrase} ")
+
+  defp mentions?(sentence, {:capitalized, word}),
+    do: Regex.match?(~r/(?<![\p{L}])#{Regex.escape(word)}(?![\p{L}])/u, sentence)
+
+  # Paragraphes du texte courant (hors titres et fiches), avec leur page : une
+  # nouvelle page, une autre colonne ou un blanc vertical en commencent un.
+  defp note_paragraphs(lines, levels, skip) do
+    lines
+    |> Enum.reject(fn {l, i} -> i in skip or levels[i] in [1, 2, 3] or l.text == "" end)
+    |> Enum.map(&elem(&1, 0))
+    |> Enum.chunk_while(
+      [],
+      fn l, acc ->
+        case acc do
+          [prev | _] ->
+            if l.page != prev.page or abs(l.x - prev.x) > 80 or
+                 l.y - prev.y > 1.8 * max(prev.h, 1) or l.y < prev.y,
+               do: {:cont, Enum.reverse(acc), [l]},
+               else: {:cont, [l | acc]}
+
+          [] ->
+            {:cont, [l]}
+        end
+      end,
+      fn
+        [] -> {:cont, []}
+        acc -> {:cont, Enum.reverse(acc), []}
+      end
+    )
+    |> Enum.map(fn [first | _] = ls ->
+      text =
+        ls
+        |> Enum.map(& &1.text)
+        |> join_block()
+        |> String.replace(~r/\s*\n\s*/u, " ")
+        |> String.trim()
+
+      {first.page, text}
+    end)
+  end
+
+  defp notes_for(paragraphs, matcher) do
+    paragraphs
+    |> Enum.flat_map(fn {page, text} ->
+      sentences = String.split(text, @sentence_split, trim: true)
+      hits = for {s, i} <- Enum.with_index(sentences), mentions?(s, matcher), do: i
+
+      cond do
+        hits == [] ->
+          []
+
+        # Présentation : le paragraphe s'ouvre sur son nom.
+        hd(hits) == 0 and String.length(text) <= @max_paragraph ->
+          [%{"page" => page, "text" => text}]
+
+        true ->
+          [%{"page" => page, "text" => join_hits(sentences, hits)}]
+      end
+    end)
+    |> Enum.uniq_by(& &1["text"])
+    |> Enum.take(@max_notes)
+  end
+
+  # Phrases qui citent le personnage, « … » entre deux passages disjoints.
+  defp join_hits(sentences, hits) do
+    hits
+    |> Enum.chunk_while(
+      [],
+      fn i, acc ->
+        case acc do
+          [prev | _] when i == prev + 1 -> {:cont, [i | acc]}
+          [] -> {:cont, [i]}
+          _ -> {:cont, Enum.reverse(acc), [i]}
+        end
+      end,
+      fn
+        [] -> {:cont, []}
+        acc -> {:cont, Enum.reverse(acc), []}
+      end
+    )
+    |> Enum.map_join(" … ", fn run -> Enum.map_join(run, " ", &Enum.at(sentences, &1)) end)
+  end
+
   # --- Annexes du livre -----------------------------------------------------------------------
   #
   # « APPENDICE D : DRAMATIS PERSONAE » : fiches des PNJ ; « APPENDICE E : MONSTRES »
@@ -4030,6 +4178,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
         %{
           "id" => "sb#{k + 1}",
           "index" => start,
+          "line_indexes" => indexes,
           "name" => name,
           "kind" => if(meta =~ ~r/Humanoïde/iu, do: "npc", else: "monster"),
           "page" => elem(arr, start).page,

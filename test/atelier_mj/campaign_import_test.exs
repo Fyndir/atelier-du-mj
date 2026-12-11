@@ -58,6 +58,14 @@ defmodule AtelierMj.CampaignImportTest do
            ]
 
     assert a["loose"] == %{"statblocks" => ["sb1"], "items" => ["it1"]}
+
+    # Ce que le livre dit d'Odile, avec sa page (sa fiche n'en fait pas partie).
+    odile = Enum.find(a["statblocks"], &(&1["name"] == "Odile Varenne"))
+    refute Map.has_key?(odile, "line_indexes")
+    assert [%{"page" => page, "text" => text}] = a["notes"][odile["id"]]
+    assert is_integer(page)
+    assert text =~ "La maire du village, Odile Varenne, cherche des aventuriers"
+    refute text =~ "Humanoïde"
   end
 
   test "import complet : analyse puis génération de la campagne" do
@@ -92,6 +100,11 @@ defmodule AtelierMj.CampaignImportTest do
     # Fiches hors donjon : Odile (PNJ) et la Lanterne (objet).
     assert campaign |> then(&Campaigns.campaign_cards(user, &1)) |> Enum.map(&{&1.name, &1.kind}) ==
              [{"Odile Varenne", "npc"}, {"Lanterne des brumes", "item"}]
+
+    odile = Enum.find(Campaigns.campaign_cards(user, campaign), &(&1.name == "Odile Varenne"))
+    assert [%{"page" => page, "text" => text}] = odile.data["notes"]
+    assert page != ""
+    assert text =~ "Odile Varenne, cherche des aventuriers"
 
     [crypt, tower] = Enum.map(campaign.dungeons, &Dungeons.get_dungeon(user, &1.id))
     [crypt_level] = crypt.levels
