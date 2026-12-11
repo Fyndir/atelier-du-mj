@@ -124,6 +124,21 @@ defmodule AtelierMjWeb.DungeonLive.Play do
     end
   end
 
+  # Point d'intérêt rangé au mauvais étage : déplacé, il quitte ce plan.
+  def handle_event("move_event", %{"event_id" => id, "level_id" => lid}, socket) do
+    with %{} = event <- Enum.find(socket.assigns.all_events, &(&1.id == to_int(id))),
+         %{} = level <- Enum.find(socket.assigns.dungeon.levels, &(&1.id == to_int(lid))),
+         true <- level.id != event.level_id,
+         {:ok, _} <- Dungeons.update_event(event, %{"level_id" => level.id}) do
+      {:noreply,
+       socket
+       |> load_level(level_id(socket))
+       |> put_flash(:info, "« #{event.title} » déplacé vers « #{level.name} ».")}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
   def handle_event("close_event", _params, socket), do: {:noreply, assign(socket, selected: nil)}
 
   def handle_event("start_placing", %{"id" => id}, socket) do
@@ -461,6 +476,7 @@ defmodule AtelierMjWeb.DungeonLive.Play do
       items={@items}
       all_events={@all_events}
       has_map={@level.map != nil}
+      levels={@dungeon.levels}
     />
     """
   end
@@ -489,6 +505,21 @@ defmodule AtelierMjWeb.DungeonLive.Play do
           </button>
         </header>
         <p :if={@event.trigger} class="hint">{@event.trigger}</p>
+
+        <form
+          :if={length(@levels) > 1}
+          id="poi-level-form"
+          class="inline-form"
+          phx-change="move_event"
+        >
+          <input type="hidden" name="event_id" value={@event.id} />
+          <label for="poi-level" class="small">Étage</label>
+          <select name="level_id" id="poi-level">
+            <option :for={l <- @levels} value={l.id} selected={@event.level_id == l.id}>
+              {l.name}
+            </option>
+          </select>
+        </form>
 
         <div class="play-modal-text" id="poi-text">
           <p :for={para <- paragraphs(@event.text)}>

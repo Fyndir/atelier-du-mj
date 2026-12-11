@@ -340,7 +340,33 @@ defmodule AtelierMj.Dungeons do
         _ -> attrs
       end
 
-    event |> Event.changeset(attrs) |> Repo.update()
+    event |> Event.changeset(attrs) |> moved_level(event) |> Repo.update()
+  end
+
+  # Changement d'étage : la position sur l'ancien plan n'a plus de sens, et le
+  # déclencheur (« Marqueur 7 du plan « Gouffre » ») nomme le nouveau plan.
+  defp moved_level(changeset, event) do
+    case Ecto.Changeset.fetch_change(changeset, :level_id) do
+      {:ok, level_id} ->
+        name = level_id && Repo.one(from l in Level, where: l.id == ^level_id, select: l.name)
+        trigger = Ecto.Changeset.get_field(changeset, :trigger)
+
+        trigger =
+          if name && is_binary(trigger),
+            do: Regex.replace(~r/(du plan « ).+?( »)/u, trigger, "\\g{1}#{name}\\g{2}"),
+            else: trigger
+
+        changeset
+        |> Ecto.Changeset.put_change(:x, nil)
+        |> Ecto.Changeset.put_change(:y, nil)
+        |> Ecto.Changeset.put_change(:trigger, trigger)
+        |> tap(fn _ ->
+          Logger.info("Point d'intérêt « #{event.title} » déplacé d'étage", event: :event_moved)
+        end)
+
+      :error ->
+        changeset
+    end
   end
 
   @doc "Supprime un point d'intérêt ; les suivants sont renumérotés."
