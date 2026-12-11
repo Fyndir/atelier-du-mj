@@ -27,7 +27,7 @@ defmodule AtelierMjWeb.OrdersLiveTest do
     |> form("#order-box-form", order: %{username: "mj", password: "pw", format: "poker"})
     |> render_submit()
 
-    assert render(view) =~ "Ouvrir le panier The Game Crafter"
+    assert render(view) =~ "Ouvrir le jeu chez The Game Crafter"
 
     # Régénérer : mêmes options, nouveau jeu, l'ancien supprimé chez l'imprimeur.
     html = view |> element("#order-box-regenerate") |> render_click()

@@ -85,7 +85,7 @@ defmodule AtelierMj.OrdersTest do
     assert s.gm_cards == 1
   end
 
-  test "commande complète : jeu, boîte, plan d'une pièce, cartes, jetons, feutres, panier" do
+  test "commande complète : jeu, boîte, plan d'une pièce, cartes, jetons, feutres, lien du jeu" do
     user = user_fixture()
     {d, goblin} = dungeon_with_everything(user)
 
@@ -99,7 +99,7 @@ defmodule AtelierMj.OrdersTest do
 
     order = Orders.get_order(user, order.id)
     assert order.status == "done", order.message
-    assert order.cart_url == "https://www.thegamecrafter.com/cart/C1"
+    assert order.cart_url =~ ~r{^https://www.thegamecrafter.com/make/games/game-}
     assert Enum.any?(order.warnings, &(&1 =~ "UV coating"))
     assert Enum.any?(order.warnings, &(&1 =~ "Ogre"))
 
@@ -133,8 +133,12 @@ defmodule AtelierMj.OrdersTest do
     # Jetons : le gobelin en 4 exemplaires, pas l'ogre (2 po).
     assert [{_, chit}] = Enum.filter(creates, fn {p, _} -> p == "/api/twosidedslugged" end)
     assert chit.name == goblin.name and chit.quantity == 4
+    # Dos des decks et du lot de jetons validés (sinon « not proofed » chez TGC).
+    updates = for {:update, path, %{has_proofed_back: 1}} <- calls, do: path
+    assert Enum.count(updates, &String.starts_with?(&1, "/deck/")) == 2
+    assert Enum.any?(updates, &String.starts_with?(&1, "/api/twosidedsluggedset/"))
+    assert Enum.any?(updates, &String.starts_with?(&1, "/api/twosidedset/"))
     assert Enum.any?(creates, fn {p, x} -> p == "/gamepart" and x.part_id == "PART-MARKER" end)
-    assert {:cart, "SKU-" <> _} = List.last(calls)
   end
 
   test "adresses de création du catalogue : préfixe de l'API pas doublé" do

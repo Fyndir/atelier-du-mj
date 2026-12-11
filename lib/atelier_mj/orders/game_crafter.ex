@@ -3,7 +3,7 @@ defmodule AtelierMj.Orders.GameCrafter do
   Client de l'API de The Game Crafter (https://www.thegamecrafter.com/api).
 
   Utilisé seulement pour créer un jeu dans le compte de l'utilisateur et le
-  mettre dans un panier : le paiement se fait sur leur site. Le mot de passe
+  l'ouvrir dans son éditeur : achat et paiement se font sur leur site. Le mot de passe
   sert à ouvrir la session puis est oublié (jamais enregistré ni journalisé).
   """
 
@@ -40,6 +40,16 @@ defmodule AtelierMj.Orders.GameCrafter do
   def create(s, path, params), do: post(path, [session_id: s.session_id] ++ params)
 
   @impl true
+  def update(s, path, params),
+    do:
+      request(
+        :put,
+        path,
+        "application/x-www-form-urlencoded",
+        URI.encode_query([session_id: s.session_id] ++ params)
+      )
+
+  @impl true
   def upload(s, folder_id, file_path, name) do
     boundary = "----atelier" <> Base.encode16(:crypto.strong_rand_bytes(12))
 
@@ -61,18 +71,6 @@ defmodule AtelierMj.Orders.GameCrafter do
     case get("/part", session_id: s.session_id, search: search) do
       {:ok, res} -> {:ok, res |> items() |> List.first()}
       error -> error
-    end
-  end
-
-  @impl true
-  def game(s, id), do: get("/game/#{id}", session_id: s.session_id)
-
-  @impl true
-  def cart_with(s, sku_id) do
-    with {:ok, %{"id" => cart_id}} <-
-           post("/cart", api_key_id: s.api_key_id, session_id: s.session_id),
-         {:ok, _} <- post("/cart/#{cart_id}/sku/#{sku_id}", quantity: 1, session_id: s.session_id) do
-      {:ok, "https://www.thegamecrafter.com/cart/#{cart_id}"}
     end
   end
 

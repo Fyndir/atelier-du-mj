@@ -1791,27 +1791,34 @@ defmodule AtelierMj.Campaigns.Analyzer do
         refs =
           for [{start, _}, count, name | _] <- Regex.scan(@mention, text, return: :index) do
             {n, singular} = count_and_name(part.(count), part.(name))
-            {n, appositive(binary_part(text, 0, start), by_name) || singular, page_at.(start)}
+
+            {n, appositive(binary_part(text, 0, start), by_name) || singular, page_at.(start),
+             nil}
           end
 
         aligned =
           for [{start, _}, count, name] <- Regex.scan(@alignment_mention, text, return: :index) do
             {n, singular} = plural_group(count_and_name(part.(count), part.(name)), part.(count))
-            {n, singular, page_at.(start)}
+
+            # « Démétria (dryade CM) », « le gnome Herkus (druide CB) » : le nom
+            # propre juste avant la parenthèse est celui de la créature.
+            named = if n == 1 and part.(count) == "", do: name_before(binary_part(text, 0, start))
+            {n, singular, page_at.(start), named}
           end
 
         cited =
-          for {n, singular, page} <- refs ++ aligned do
-            resolve_mention(
-              %{"name" => singular, "count" => n, "location" => location, "page" => page},
-              by_name
-            )
+          for {n, singular, page, named} <- refs ++ aligned do
+            %{"name" => singular, "count" => n, "location" => location, "page" => page}
+            |> resolve_mention(by_name)
+            |> put_if("named", named)
           end
 
         proper = proper_names(text)
 
         named =
-          for {n, entry, key} <- scan_known(text, Map.get(by_name, :known, %{})) do
+          for {n, entry, key} <-
+                scan_known(text, Map.get(by_name, :known, %{})) ++
+                  lead_ins(text, Map.get(by_name, :known, %{})) do
             %{"name" => entry.name, "count" => n, "location" => location}
             |> Map.put("page", page_at.(name_position(text, entry.name)))
             |> Map.put("statblock", entry.statblock)
@@ -1831,30 +1838,58 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
     (mentioned ++ inline)
     |> Enum.group_by(&normalize_name(&1["name"]))
-    |> Enum.map(fn {key, [first | _] = all} ->
+    |> Enum.flat_map(fn {key, all} ->
       statblock = Enum.find_value(all, & &1["statblock"]) || by_name[key]
-      places = places(all)
 
-      count =
-        cond do
-          statblock in characters -> 1
-          places == [] -> all |> Enum.map(& &1["count"]) |> Enum.max()
-          true -> places |> Enum.map(& &1["count"]) |> Enum.sum()
+      # Créatures nommées (« Démétria (dryade CM) », « Graxis, un minotaure ») :
+      # une entrée chacune, là où le texte la nomme, hors du compte des autres
+      # (Démétria « en compagnie de quatre dryades » : Démétria et quatre dryades).
+      {named, anonymous} =
+        if statblock in characters,
+          do: {[], all},
+          else: Enum.split_with(all, &is_binary(&1["named"]))
+
+      individuals =
+        for m <- Enum.uniq_by(named, &normalize_name(&1["named"])) do
+          places = if m["location"], do: [%{"location" => m["location"], "count" => 1}], else: []
+
+          m
+          |> Map.merge(%{"count" => 1, "location" => m["location"], "locations" => places})
+          |> Map.put("statblock", statblock)
         end
 
-      first
-      |> Map.put("count", count)
-      |> Map.put("location", Enum.map_join(places, " ; ", & &1["location"]) |> blank_to_nil())
-      |> Map.put("locations", places)
-      |> Map.put("statblock", statblock)
-      |> put_if("named", Enum.find_value(all, & &1["named"]))
-      |> Map.put(
-        "page",
-        all |> Enum.map(& &1["page"]) |> Enum.reject(&is_nil/1) |> Enum.min(fn -> nil end)
-      )
+      # Mentions anonymes hors de tout lieu (introduction) à côté de créatures
+      # nommées : ce sont elles (« Théo, un roturier » et « un roturier »).
+      cond do
+        anonymous == [] -> individuals
+        individuals != [] and places(anonymous) == [] -> individuals
+        true -> [merge_mentions(anonymous, statblock, characters) | individuals]
+      end
     end)
     |> drop_named_duplicates()
     |> Enum.sort_by(& &1["name"])
+  end
+
+  defp merge_mentions([first | _] = all, statblock, characters) do
+    places = places(all)
+
+    count =
+      cond do
+        statblock in characters -> 1
+        places == [] -> all |> Enum.map(& &1["count"]) |> Enum.max()
+        true -> places |> Enum.map(& &1["count"]) |> Enum.sum()
+      end
+
+    first
+    |> Map.delete("named")
+    |> Map.put("count", count)
+    |> Map.put("location", Enum.map_join(places, " ; ", & &1["location"]) |> blank_to_nil())
+    |> Map.put("locations", places)
+    |> Map.put("statblock", statblock)
+    |> Map.put(
+      "page",
+      all |> Enum.map(& &1["page"]) |> Enum.reject(&is_nil/1) |> Enum.min(fn -> nil end)
+    )
   end
 
   # « Graxis, un minotaure féroce » et Graxis, héros minotaure du livre : un
@@ -1916,6 +1951,35 @@ defmodule AtelierMj.Campaigns.Analyzer do
           do: {Enum.join(Enum.take(words, i), " "), name}
 
     before ++ first
+  end
+
+  # Nom propre qui termine le texte (« … Le gnome Herkus », « la Reine des
+  # Drachmes ») ; sans les mots de début de phrase (« Ensuite », « Le »).
+  @title_name ~r/(?<![\p{L}'’-])((?:\p{Lu}[\p{Ll}'’-]+)(?:\s+(?:(?:du|des|de\s+la|de|d['’]|l['’])\s*)?\p{Lu}[\p{Ll}'’-]+)*)\s*$/u
+
+  defp name_before(text) do
+    with [_, title] <- Regex.run(@title_name, text),
+         name when name != "" <- strip_leading(title),
+         false <- String.ends_with?(name, "ment") do
+      name
+    else
+      _ -> nil
+    end
+  end
+
+  defp strip_leading(title) do
+    case String.split(title, " ", parts: 2) do
+      [first, rest] ->
+        if String.downcase(first) in (@not_names ++
+                                        ~w(le la les une des ces cet cette voici voilà)),
+           do: strip_leading(rest),
+           else: title
+
+      [word] ->
+        if String.downcase(word) in (@not_names ++ ~w(le la les une des ces cet cette voici voilà)),
+          do: "",
+          else: word
+    end
   end
 
   defp put_named(mention, proper, key) do
@@ -2230,6 +2294,25 @@ defmodule AtelierMj.Campaigns.Analyzer do
       [_, a] -> String.to_integer(a)
       _ -> 0
     end
+  end
+
+  # Intertitre qui nomme une créature (« Le gygan fidèle. Le gygan qui sert
+  # Démétria… ») : elle est là, même sans nombre. Une phrase de quelques mots
+  # seulement : « Vous avez tué le sanglier corrompu » reste un rappel.
+  defp lead_ins(_text, known) when map_size(known) == 0, do: []
+
+  defp lead_ins(text, known) do
+    longest = known |> Map.keys() |> Enum.map(&length/1) |> Enum.max()
+
+    for sentence <- String.split(text, ~r/(?<=[.!?])\s+/u),
+        [_, rest] <- [
+          Regex.run(~r/^(?:Le|La|L['’])\s*([^.!?,;:]{2,60})\.$/u, String.trim(sentence))
+        ],
+        words = rest |> normalize_name() |> String.split() |> List.to_tuple(),
+        tuple_size(words) <= 4,
+        {0, len, entry} <- [known_at(words, 0, known, longest)],
+        tuple_size(words) - len <= 2,
+        do: {1, entry, words |> Tuple.to_list() |> Enum.take(len)}
   end
 
   defp scan_known(_text, known) when map_size(known) == 0, do: []

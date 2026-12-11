@@ -108,6 +108,36 @@ defmodule AtelierMj.AnalyzerEventsTest do
              by_name["Guenaude marine"]
   end
 
+  test "créatures nommées « Nom (profil AL) » : une entrée chacune, les autres anonymes" do
+    book = [
+      {1, 30, "LE FORT DE VORN"},
+      {1, 10, "Un temple envahi par la mousse."},
+      {2, 25, "A1. LE CERCLE"},
+      {2, 10, "Le gnome Herkus (druide CB) est tapi derrière une pierre."},
+      {2, 25, "A2. LA CHAMBRE"},
+      {2, 10, "Démétria (dryade CM) est ici en compagnie de quatre dryades (dryade CN)."},
+      {2, 25, "A3. LA SOURCE"},
+      {2, 10, "Le gygan fidèle. Le gygan garde la source."}
+    ]
+
+    [d] =
+      Analyzer.analyze(lines(book), [], creature_names: ["Dryade", "Druide", "Gygan"])["dungeons"]
+
+    creatures = Enum.flat_map(d["levels"], & &1["creatures"])
+
+    assert %{"name" => "druide", "count" => 1, "location" => "A1. Le cercle"} =
+             Enum.find(creatures, &(&1["named"] == "Herkus"))
+
+    assert %{"name" => "dryade", "count" => 1, "location" => "A2. La chambre"} =
+             Enum.find(creatures, &(&1["named"] == "Démétria"))
+
+    assert %{"count" => 4} = Enum.find(creatures, &(&1["name"] == "dryade" and !&1["named"]))
+
+    # Intertitre « Le gygan fidèle. » : il est là, même sans nombre.
+    assert %{"count" => 1, "location" => "A3. La source"} =
+             Enum.find(creatures, &(&1["name"] == "Gygan"))
+  end
+
   test "un empyréen cité seul prend la fiche du livre (la plus puissante), pas AideDD" do
     book =
       List.insert_at(

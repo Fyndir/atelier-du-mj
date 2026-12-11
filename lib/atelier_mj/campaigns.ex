@@ -595,6 +595,8 @@ defmodule AtelierMj.Campaigns do
         end
       end
 
+    {st, card} = named_card(st, card, creature["named"])
+
     if card do
       {:ok, level} = Dungeons.add_card(st.user, level, card.id, :npc)
 
@@ -689,6 +691,53 @@ defmodule AtelierMj.Campaigns do
         {%{st | cache: Map.put(st.cache, {:table, id}, card)}, card}
     end
   end
+
+  # Créature nommée (« Héléka », une guenaude marine) : un PNJ à son nom, avec
+  # les statistiques et l'image de la créature, ou sa fiche de personnage si le
+  # livre en a une. Un seul par nom, même cité dans plusieurs niveaux.
+  defp named_card(st, %Cards.Card{kind: "monster"} = base, named) when is_binary(named) do
+    key = Analyzer.normalize_name(named)
+
+    character =
+      st.statblocks
+      |> Map.values()
+      |> Enum.find(fn sb ->
+        sb["character"] != nil and String.starts_with?(Analyzer.normalize_name(sb["name"]), key)
+      end)
+
+    cond do
+      character != nil ->
+        card_from_statblock(st, character)
+
+      card = st.cache[{:named, key}] ->
+        {st, card}
+
+      true ->
+        meta = base.data["meta"]
+
+        {:ok, card} =
+          Cards.create_card(st.user, %{
+            kind: "npc",
+            name: String.slice(named, 0, 160),
+            data:
+              Map.put(base.data, "meta", if(meta, do: "#{base.name} — #{meta}", else: base.name)),
+            source_url: base.source_url
+          })
+
+        card =
+          with path when is_binary(path) <- base.image_path,
+               {:ok, abs} <- Storage.absolute_path(path),
+               {:ok, card} <- Cards.set_image(card, abs, %{credit: base.image_credit}) do
+            card
+          else
+            _ -> card
+          end
+
+        {%{st | cache: Map.put(st.cache, {:named, key}, card)}, card}
+    end
+  end
+
+  defp named_card(st, card, _named), do: {st, card}
 
   defp card_from_statblock(st, sb) do
     case st.cache[{:sb, sb["id"]}] do
