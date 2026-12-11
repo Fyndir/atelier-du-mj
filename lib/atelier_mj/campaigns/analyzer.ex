@@ -152,6 +152,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
       build.(by_name)
       |> drop_borrowed_levels()
       |> add_islands(lines, levels, statblocks, items, images, by_name)
+      |> add_described_places(lines, levels, statblocks, items, images, by_name)
       |> fill_missing_maps(images, statblocks, items)
       |> place_by_markers(images)
       |> Enum.map(&named_to_lair/1)
@@ -234,7 +235,8 @@ defmodule AtelierMj.Campaigns.Analyzer do
         )
         # Annexes (bestiaire, archétypes) : peintures dont la citation gravée en
         # capitales passe pour des noms de lieux, jamais des cartes.
-        |> Enum.reject(&((&1["name"] || "") =~ @appendix_chapter)),
+        |> Enum.reject(&((&1["name"] || "") =~ @appendix_chapter))
+        |> merge_overviews(place_overviews(lines, dungeons, images, statblocks, items, caps)),
       "loose" => %{
         "statblocks" => for(sb <- statblocks, sb["id"] not in used_sb, do: sb["id"]),
         "items" => for(it <- items, it["id"] not in used_items, do: it["id"])
@@ -325,6 +327,200 @@ defmodule AtelierMj.Campaigns.Analyzer do
       end
     end)
     |> then(fn {islands, _} -> dungeons ++ Enum.reverse(islands) end)
+  end
+
+  # --- Lieux d'une carte décrits sous leur propre titre ----------------------------------
+  #
+  # « 8. Île Indigo » sur la carte du périple, puis « L'ÎLE INDIGO » en grand titre
+  # plus loin : la section qu'ouvre ce titre (jusqu'au grand titre suivant) décrit
+  # le lieu. Sans donjon à son nom, elle en devient un, d'un niveau : la carte de
+  # l'île s'il y en a une, ses lieux numérotés ou à défaut ses sous-titres pour
+  # points d'intérêt, ses créatures.
+
+  defp add_described_places(dungeons, lines, levels, statblocks, items, images, by_name) do
+    arr = lines |> Enum.map(&elem(&1, 0)) |> List.to_tuple()
+    names = MapSet.new(dungeons, &place_core(&1["name"]))
+
+    taken =
+      MapSet.new(
+        for(d <- dungeons, l <- d["levels"], l["map"], do: l["map"]) ++
+          for(x <- statblocks ++ items, x["image"], do: x["image"])
+      )
+
+    sections = described_sections(arr, dungeons, Map.get(by_name, :caps, %{}))
+
+    sections
+    |> Enum.reject(fn s -> s.core in names end)
+    |> Enum.uniq_by(& &1.core)
+    |> Enum.reduce({[], taken}, fn s, {acc, taken} ->
+      map = place_art(images, taken, s, sections)
+      locs = section_places(arr, levels, s.from, s.to, by_name)
+      section = %{name: s.name, from: s.from, to: s.to, locations: locs, map: map}
+
+      level = %{
+        "name" => s.name,
+        "map" => map,
+        "locations" => Enum.map(locs, &"#{&1.code}. #{&1.name}"),
+        "creatures" => creatures(lines, section, statblocks, by_name),
+        "items" => level_items(lines, section, by_name),
+        :section => section,
+        "events" => location_events(lines, levels, locs, s.to)
+      }
+
+      dungeon = %{
+        "name" => s.name,
+        "pages" => [s.page, elem(arr, s.to).page],
+        "levels" =>
+          [level]
+          |> add_domain_characters(s.name, lines, statblocks)
+          |> place_characters(lines, statblocks, by_name),
+        "items" => for(it <- items, it["index"] >= s.from and it["index"] <= s.to, do: it["id"]),
+        "statblocks" =>
+          for(sb <- statblocks, sb["index"] >= s.from and sb["index"] <= s.to, do: sb["id"])
+      }
+
+      {[dungeon | acc], if(map, do: MapSet.put(taken, map), else: taken)}
+    end)
+    |> then(fn {places, _} -> dungeons ++ Enum.reverse(places) end)
+  end
+
+  # Grands titres (« L'ÎLE INDIGO ») qui nomment un lieu numéroté d'une carte
+  # (« 8. Île Indigo ») : la section du livre qu'ils ouvrent.
+  defp described_sections(arr, dungeons, caps) do
+    n = tuple_size(arr)
+    big? = fn l -> l.h >= 38 end
+
+    places =
+      for d <- dungeons,
+          l <- d["levels"],
+          loc <- l["locations"] || [],
+          [_, name] <- [Regex.run(~r/^\d{1,2}\.\s+(.+)$/u, loc)],
+          core = place_core(name),
+          core != "",
+          into: %{},
+          do: {core, name}
+
+    for i <- 0..(n - 1)//1,
+        l = elem(arr, i),
+        big?.(l),
+        Map.has_key?(places, place_core(l.text)) do
+      stop = Enum.find((i + 1)..(n - 1)//1, n, &big?.(elem(arr, &1))) - 1
+      core = place_core(l.text)
+
+      # Titre en deux morceaux (« L'ÎLE DE LA » puis « CHIMÈRE ») ou ponctué
+      # (« TYPHON, ») : le nom du lieu sur la carte.
+      name =
+        if core == normalize_name(l.text),
+          do: places[core],
+          else: display_name(String.trim(l.text), caps)
+
+      %{core: core, name: name, from: i, to: stop, page: l.page, last: elem(arr, stop).page}
+    end
+  end
+
+  # « L'Île Indigo », « Île Indigo » → « indigo » ; « L'Aire du Roc » → « aire roc ».
+  defp place_core(name) do
+    name
+    |> normalize_name()
+    |> String.split()
+    |> Enum.reject(&(&1 in ~w(l le la les ile de du des d)))
+    |> Enum.join(" ")
+  end
+
+  # Lieux de la section : numérotés (« 1. LES QUAIS ») s'il y en a au moins deux,
+  # sinon ses sous-titres (« TRIBU DU REQUIN »), numérotés dans l'ordre.
+  defp section_places(arr, levels, from, to, by_name) do
+    numbered =
+      for i <- (from + 1)..to//1,
+          l = elem(arr, i),
+          [_, code, name] <- [Regex.run(@numbered_place, l.text)] do
+        %{index: i, page: l.page, code: code, name: clean_location_name(name)}
+      end
+
+    if length(numbered) >= 2 do
+      numbered
+    else
+      caps = Map.get(by_name, :caps, %{})
+
+      for i <- (from + 1)..to//1,
+          l = elem(arr, i),
+          levels[i] in [1, 2, 3],
+          l.text =~ ~r/^[^\p{Ll}]{4,60}$/u,
+          not (l.text =~ ~r/^(?:POINTS? D|ÉVÉNEMENT|RENCONTRES?\b|[\d—–-])/u),
+          not (l.text =~ ~r/[:\-–]\s*$/u),
+          # Début d'un titre coupé (« L'ÎLE DE LA » avant « CHIMÈRE »).
+          not (l.text =~ ~r/\b(?:DE LA|DE|DU|DES|LA|LE|L['’])\s*$/u) do
+        {i, l}
+      end
+      |> Enum.with_index(1)
+      |> Enum.map(fn {{i, l}, k} ->
+        %{index: i, page: l.page, code: "#{k}", name: display_name(String.trim(l.text), caps)}
+      end)
+    end
+  end
+
+  # Carte du lieu : grande image libre (souvent rangée parmi les illustrations,
+  # sa légende étant gravée) dans les pages de la section, la plus proche du
+  # titre ; ou une carte pleine page juste avant lui, hors d'une autre section
+  # (l'île de Thémis, face à son titre).
+  defp place_art(images, taken, s, sections) do
+    elsewhere? = fn page ->
+      Enum.any?(sections, &(&1.core != s.core and page >= &1.page and page <= &1.last))
+    end
+
+    images
+    |> Enum.filter(fn img ->
+      img["key"] not in taken and img["role"] in ["map", "art"] and img["width"] >= 1000 and
+        img["height"] >= 500 and
+        ((img["page"] >= s.page and img["page"] <= s.last) or
+           (img["page"] == s.page - 1 and img["height"] >= 1000 and not elsewhere?.(img["page"])))
+    end)
+    |> Enum.min_by(&{abs(&1["page"] - s.page), -&1["width"] * &1["height"]}, fn -> nil end)
+    |> then(&(&1 && &1["key"]))
+  end
+
+  # Cartes d'ensemble des lieux décrits sous leur titre (l'île de Yonder, de
+  # Thémis), même quand le lieu a déjà son donjon : celui-ci a pour plan sa
+  # forteresse, pas l'île.
+  # Carte d'un lieu décrit sous son titre : nommée d'après lui, même si elle
+  # figure déjà parmi les cartes d'ensemble sans nom.
+  defp merge_overviews(overviews, places) do
+    named = Map.new(places, &{&1["image"], &1})
+
+    Enum.map(overviews, fn o ->
+      case {named[o["image"]], o["name"]} do
+        {%{"name" => name}, blank} when blank in [nil, ""] -> %{o | "name" => name}
+        _ -> o
+      end
+    end) ++ Enum.reject(places, fn p -> Enum.any?(overviews, &(&1["image"] == p["image"])) end)
+  end
+
+  defp place_overviews(lines, dungeons, images, statblocks, items, caps) do
+    arr = lines |> Enum.map(&elem(&1, 0)) |> List.to_tuple()
+    art = MapSet.new(for(x <- statblocks ++ items, x["image"], do: x["image"]))
+
+    # Plans des autres donjons : pas la carte de ce lieu.
+    plans =
+      for d <- dungeons, l <- d["levels"], l["map"], do: {l["map"], place_core(d["name"])}
+
+    sections = described_sections(arr, dungeons, caps)
+
+    sections
+    |> Enum.uniq_by(& &1.core)
+    |> Enum.reduce({[], MapSet.new()}, fn s, {acc, used} ->
+      others = for {k, c} <- plans, c != s.core, into: MapSet.new(), do: k
+      taken = art |> MapSet.union(used) |> MapSet.union(others)
+
+      case place_art(images, taken, s, sections) do
+        nil ->
+          {acc, used}
+
+        key ->
+          {[%{"image" => key, "page" => s.page, "name" => s.name} | acc], MapSet.put(used, key)}
+      end
+    end)
+    |> elem(0)
+    |> Enum.reverse()
   end
 
   # Carte de l'île : plan ou grande image pleine page (l'OCR range parfois la
