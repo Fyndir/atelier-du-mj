@@ -87,8 +87,9 @@ PDF et les images extraites restent sur votre serveur (volume `app-data`).
 Sur la page d'une **campagne** ou d'un **donjon**, le bouton **« Commander la boîte
 imprimée »** prépare tout le matériel chez l'imprimeur à la demande
 [The Game Crafter](https://www.thegamecrafter.com) (TGC), dans une **boîte de jeu**
-dont le dessus est la **couverture du livre** importé (sans la bande du filigrane
-d'achat) ou, à défaut, un dessus générique au nom de la campagne :
+dont le dessus est, pour un donjon, l'**image choisie pour lui** (bloc « Image du
+donjon » de sa page), sinon la **couverture du livre** importé (sans la bande du
+filigrane d'achat) ou, à défaut, un dessus générique au nom de la campagne :
 
 - **plans à l'échelle (1 case = 1 po), chacun sur une seule pièce** : l'application
   choisit, dans le catalogue de TGC, le plus petit plateau ou tapis rectangulaire où

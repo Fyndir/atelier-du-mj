@@ -18,6 +18,28 @@ defmodule AtelierMjWeb.DungeonsLiveTest do
     assert length(d.levels) == 2
   end
 
+  test "image du donjon : envoi, affichage, retrait", %{conn: conn, user: user} do
+    {:ok, d} = Dungeons.create_dungeon(user, %{"name" => "Mine", "levels" => "1"})
+    {:ok, view, html} = live(conn, ~p"/dungeons/#{d.id}")
+    assert html =~ "Choisir une image"
+
+    cover =
+      file_input(view, "#dungeon-cover-upload", :dungeon_cover, [
+        %{name: "mine.png", content: AtelierMj.TestPNG.solid(50, 40, 90), type: "image/png"}
+      ])
+
+    assert render_upload(cover, "mine.png") =~ "Image du donjon enregistrée"
+    d = Dungeons.get_dungeon(user, d.id)
+    assert d.cover_path
+    assert has_element?(view, "#dungeon-cover-img")
+    assert conn |> get(~p"/files/dungeons/#{d.id}/cover") |> response(200)
+
+    view |> element("#remove-dungeon-cover") |> render_click()
+    refute Dungeons.get_dungeon(user, d.id).cover_path
+    refute has_element?(view, "#dungeon-cover-img")
+    assert conn |> get(~p"/files/dungeons/#{d.id}/cover") |> response(404)
+  end
+
   test "remplir un étage puis imprimer", %{conn: conn, user: user} do
     {:ok, d} = Dungeons.create_dungeon(user, %{"name" => "Mine", "levels" => "2"})
     [l1, l2] = d.levels

@@ -90,11 +90,11 @@ defmodule AtelierMjWeb.ExportController do
       order ->
         cover =
           case Orders.contents(user, order.subject, order.subject_id) do
-            {:ok, %{cover: rel}} when is_binary(rel) and order.subject == "campaign" ->
-              "/files/campaigns/#{order.subject_id}/cover"
+            {:ok, %{cover: rel, cover_source: {:dungeon, id}}} when is_binary(rel) ->
+              "/files/dungeons/#{id}/cover"
 
-            {:ok, %{cover: rel, dungeons: [%{campaign_id: cid} | _]}} when is_binary(rel) ->
-              "/files/campaigns/#{cid}/cover"
+            {:ok, %{cover: rel, cover_source: {:campaign, id}}} when is_binary(rel) ->
+              "/files/campaigns/#{id}/cover"
 
             _ ->
               nil

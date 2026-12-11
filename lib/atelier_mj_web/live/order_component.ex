@@ -142,7 +142,7 @@ defmodule AtelierMjWeb.OrderComponent do
         <h3>Contenu de la boîte</h3>
         <ul class="order-contents">
           <li>
-            Boîte : {if @summary.cover?, do: "couverture du livre", else: "dessus générique (titre)"}
+            Boîte : {@summary.cover_label}
           </li>
           <li :for={b <- @summary.boards}>{b}</li>
           <li :if={@summary.boards == []}>Aucun plan calibré.</li>

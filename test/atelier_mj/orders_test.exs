@@ -85,6 +85,27 @@ defmodule AtelierMj.OrdersTest do
     assert s.gm_cards == 1
   end
 
+  test "boîte d'un donjon : l'image choisie pour lui, sinon dessus générique" do
+    user = user_fixture()
+    {d, _} = dungeon_with_everything(user)
+    {:ok, c} = Orders.contents(user, "dungeon", d.id)
+    assert Orders.summary(c, "poker").cover_label == "dessus générique (titre)"
+
+    png = Path.join(System.tmp_dir!(), "cover-#{System.unique_integer([:positive])}.png")
+    File.write!(png, AtelierMj.TestPNG.solid(60, 90, 30))
+    {:ok, d} = AtelierMj.Dungeons.set_cover(d, png)
+
+    {:ok, c} = Orders.contents(user, "dungeon", d.id)
+    assert c.cover == d.cover_path
+    assert c.cover_source == {:dungeon, d.id}
+    assert Orders.summary(c, "poker").cover_label == "image choisie pour le donjon"
+
+    {:ok, d} = AtelierMj.Dungeons.remove_cover(d)
+    assert d.cover_path == nil
+    {:ok, c} = Orders.contents(user, "dungeon", d.id)
+    assert c.cover == nil
+  end
+
   test "commande complète : jeu, boîte, plan d'une pièce, cartes, jetons, feutres, lien du jeu" do
     user = user_fixture()
     {d, goblin} = dungeon_with_everything(user)

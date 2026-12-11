@@ -262,6 +262,9 @@ h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
 .order-status.order-done { background: #e4f1e1; }
 .order-status .warnings { margin: 0.5rem 0 0 1.1rem; font-size: 0.9em; }
 .campaign-cover { float: right; max-width: 10rem; margin: 0 0 1rem 1rem; border-radius: 4px; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+.dungeon-cover { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin: .5rem 0 1rem; }
+.dungeon-cover h3, .dungeon-cover .hint { flex-basis: 100%; margin: 0; }
+.dungeon-cover-img { max-width: 10rem; max-height: 10rem; border-radius: 4px; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
 
 /* Recadrage à la main (jetons, illustrations des cartes) */
 .framer-panel { display: flex; flex-direction: column; gap: .4rem; margin: .5rem 0; }

@@ -45,6 +45,13 @@ defmodule AtelierMjWeb.DungeonLive.Show do
            max_file_size: max,
            progress: &handle_upload/3
          )
+         |> allow_upload(:dungeon_cover,
+           accept: @images,
+           max_entries: 1,
+           auto_upload: true,
+           max_file_size: max,
+           progress: &handle_upload/3
+         )
          |> assign_dungeon(dungeon, dungeon.levels |> List.first() |> then(&(&1 && &1.id)))}
     end
   end
@@ -79,6 +86,11 @@ defmodule AtelierMjWeb.DungeonLive.Show do
       {:ok, _} -> {:noreply, reload(socket)}
       {:error, _} -> {:noreply, put_flash(socket, :error, "Nom obligatoire.")}
     end
+  end
+
+  def handle_event("remove_cover", _params, socket) do
+    {:ok, _} = Dungeons.remove_cover(socket.assigns.dungeon)
+    {:noreply, socket |> put_flash(:info, "Image du donjon retirée.") |> reload()}
   end
 
   def handle_event("delete_dungeon", _params, socket) do
@@ -271,6 +283,28 @@ defmodule AtelierMjWeb.DungeonLive.Show do
 
   # --- Envois de fichiers -----------------------------------------------------------------
 
+  defp handle_upload(:dungeon_cover, entry, socket) do
+    if entry.done? do
+      result =
+        consume_uploaded_entry(socket, entry, fn %{path: path} ->
+          {:ok, Dungeons.set_cover(socket.assigns.dungeon, path)}
+        end)
+
+      case result do
+        {:ok, _} ->
+          {:noreply,
+           socket
+           |> put_flash(:info, "Image du donjon enregistrée : elle sera le dessus de sa boîte.")
+           |> reload()}
+
+        _ ->
+          {:noreply, put_flash(socket, :error, "Image refusée.")}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
   defp handle_upload(:level_map, entry, socket) do
     if entry.done? do
       user = socket.assigns.current_user
@@ -462,6 +496,33 @@ defmodule AtelierMjWeb.DungeonLive.Show do
         <textarea name="dungeon[notes]" id="dungeon_notes" rows="2" phx-debounce="800">{@dungeon.notes}</textarea>
       </div>
     </.form>
+
+    <section class="dungeon-cover" id="dungeon-cover">
+      <h3>Image du donjon</h3>
+      <p class="hint">Dessus de la boîte commandée pour ce donjon (sinon, couverture du livre).</p>
+      <img
+        :if={@dungeon.cover_path}
+        src={~p"/files/dungeons/#{@dungeon.id}/cover"}
+        alt={"Image du donjon #{@dungeon.name}"}
+        class="dungeon-cover-img"
+        id="dungeon-cover-img"
+      />
+      <form id="dungeon-cover-upload" phx-change="validate_upload">
+        <label class="dropzone dropzone-small" phx-drop-target={@uploads.dungeon_cover.ref}>
+          <.live_file_input upload={@uploads.dungeon_cover} />
+          <span>{if @dungeon.cover_path, do: "Changer l'image", else: "Choisir une image"}</span>
+        </label>
+      </form>
+      <button
+        :if={@dungeon.cover_path}
+        type="button"
+        class="btn"
+        phx-click="remove_cover"
+        id="remove-dungeon-cover"
+      >
+        Retirer l'image
+      </button>
+    </section>
 
     <nav class="level-tabs" id="level-tabs">
       <button

@@ -151,12 +151,16 @@ defmodule AtelierMj.Orders do
         {:error, :not_found}
 
       d ->
-        cover =
+        # L'image choisie pour le donjon, sinon la couverture du livre.
+        book_cover =
           with cid when is_integer(cid) <- d.campaign_id,
                %{cover_path: path} <- Campaigns.get_campaign(user, cid),
                do: path
 
-        {:ok, gather(user, d.name, [d], [], cover)}
+        cover = d.cover_path || book_cover
+        source = if d.cover_path, do: {:dungeon, d.id}, else: {:campaign, d.campaign_id}
+
+        {:ok, user |> gather(d.name, [d], [], cover) |> Map.put(:cover_source, source)}
     end
   end
 
@@ -169,7 +173,10 @@ defmodule AtelierMj.Orders do
         dungeons =
           c.dungeons |> Enum.map(&Dungeons.get_dungeon(user, &1.id)) |> Enum.reject(&is_nil/1)
 
-        {:ok, gather(user, c.name, dungeons, Campaigns.campaign_cards(user, c), c.cover_path)}
+        {:ok,
+         user
+         |> gather(c.name, dungeons, Campaigns.campaign_cards(user, c), c.cover_path)
+         |> Map.put(:cover_source, {:campaign, c.id})}
     end
   end
 
@@ -342,7 +349,13 @@ defmodule AtelierMj.Orders do
       big_tokens: for(t <- contents.tokens, not one_inch?(t.token), do: t.token.name),
       uncalibrated: contents.uncalibrated,
       format: format,
-      cover?: contents.cover != nil
+      cover?: contents.cover != nil,
+      cover_label:
+        cond do
+          contents.cover == nil -> "dessus générique (titre)"
+          match?({:dungeon, _}, contents[:cover_source]) -> "image choisie pour le donjon"
+          true -> "couverture du livre"
+        end
     }
   end
 
