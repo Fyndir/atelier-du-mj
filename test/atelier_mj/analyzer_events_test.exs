@@ -314,4 +314,28 @@ defmodule AtelierMj.AnalyzerEventsTest do
     names = Analyzer.analyze(lines(book), images)["overviews"] |> Enum.map(& &1["name"])
     assert names == ["L'apocalypse", "Thyléa"]
   end
+
+  test "quantités collectives : couple, deux douzaines, un seul" do
+    book =
+      Enum.map(@temple, fn
+        {2, 10, "Le temple est situé dans un gouffre."} ->
+          {2, 10, "Un couple de sangliers et deux douzaines de mimiques gardent le gouffre."}
+
+        {2, 10, "Une grotte humide où Héléka fait souffrir Versi."} ->
+          {2, 10, "La grotte est gardée par une seule armure, posée là, et un seul sanglier."}
+
+        line ->
+          line
+      end)
+
+    [d] =
+      Analyzer.analyze(lines(book), [], creature_names: ["Armure animée" | @names])["dungeons"]
+
+    by = Map.new(Enum.flat_map(d["levels"], & &1["creatures"]), &{&1["name"], &1})
+
+    assert %{"count" => 3} = by["Sanglier"]
+    assert by["Mimique"]["count"] >= 24
+    # « une seule armure » : un objet, pas une armure animée.
+    refute by["Armure animée"]
+  end
 end

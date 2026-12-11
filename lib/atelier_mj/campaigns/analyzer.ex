@@ -34,7 +34,10 @@ defmodule AtelierMj.Campaigns.Analyzer do
     "huit" => 8,
     "neuf" => 9,
     "dix" => 10,
-    "douze" => 12
+    "douze" => 12,
+    "onze" => 11,
+    "quinze" => 15,
+    "vingt" => 20
   }
 
   @item_meta ~r/^(Objet merveilleux|Arme|Armure|Anneau|Baguette|Bâton|Potion|Parchemin|Sceptre|Bouclier)\b.*\b(commun|peu commun|courant|peu courant|rare|très rare|légendaire|artefact)\b/iu
@@ -2081,7 +2084,10 @@ defmodule AtelierMj.Campaigns.Analyzer do
     "huit" => 8,
     "neuf" => 9,
     "dix" => 10,
-    "douze" => 12
+    "douze" => 12,
+    "onze" => 11,
+    "quinze" => 15,
+    "vingt" => 20
   }
 
   # « deux » et « trois » se lisent « deu » et « troi » une fois normalisés.
@@ -2096,7 +2102,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
         entry = %{name: name, statblock: nil}
 
         case List.last(words) do
-          w when w in ["anime", "animee"] and length(words) > 1 ->
+          w when w in ["anime", "animee"] and length(words) > 2 ->
             [{words, entry}, {Enum.drop(words, -1), entry}]
 
           _ ->
@@ -2171,24 +2177,62 @@ defmodule AtelierMj.Campaigns.Analyzer do
     do: Enum.reverse(acc)
 
   defp scan_known(words, i, known, longest, acc) do
-    w = elem(words, i)
-    count = @counts[w] || (w =~ ~r/^\d{1,2}$/ && String.to_integer(w))
+    {count, start} = count_at(words, i)
 
     match =
       if count do
-        Enum.find_value(min(longest, tuple_size(words) - i - 1)..1//-1, fn len ->
-          key = for k <- (i + 1)..(i + len), do: elem(words, k)
+        Enum.find_value(min(longest, tuple_size(words) - start)..1//-1, fn len ->
+          key = for k <- start..(start + len - 1)//1, do: elem(words, k)
           if entry = known[key], do: {len, entry}
         end)
       end
 
     case match do
       {len, entry} ->
-        key = for k <- (i + 1)..(i + len), do: elem(words, k)
-        scan_known(words, i + len + 1, known, longest, [{count, entry, key} | acc])
+        key = for k <- start..(start + len - 1)//1, do: elem(words, k)
+        scan_known(words, start + len, known, longest, [{count, entry, key} | acc])
 
       nil ->
         scan_known(words, i + 1, known, longest, acc)
+    end
+  end
+
+  # « un couple de salamandres », « une douzaine d'océanides », « un trio de
+  # ménades » : quantités collectives. « un seul héros minotaure » : un.
+  @collectives %{
+    "couple" => 2,
+    "duo" => 2,
+    "paire" => 2,
+    "trio" => 3,
+    "quatuor" => 4,
+    "dizaine" => 10,
+    "douzaine" => 12,
+    "quinzaine" => 15,
+    "vingtaine" => 20,
+    "trentaine" => 30
+  }
+
+  # {nombre, indice du premier mot du nom} pour le mot `i`, ou {nil, _}.
+  defp count_at(words, i) do
+    at = fn k -> if k < tuple_size(words), do: elem(words, k) end
+    w = at.(i)
+
+    {count, start} =
+      cond do
+        n = @counts[w] -> {n, i + 1}
+        w =~ ~r/^\d{1,2}$/ -> {String.to_integer(w), i + 1}
+        true -> {nil, i + 1}
+      end
+
+    cond do
+      count && @collectives[at.(start)] && at.(start + 1) in ["de", "d"] ->
+        {count * @collectives[at.(start)], start + 2}
+
+      count && at.(start) in ["seul", "seule"] ->
+        {count, start + 1}
+
+      true ->
+        {count, start}
     end
   end
 
@@ -3361,10 +3405,28 @@ defmodule AtelierMj.Campaigns.Analyzer do
   end
 
   defp location_texts(lines, section, levels, stops) do
-    opener? = fn l, i -> section_opener?(l, levels[i]) and normalize_name(l.text) in stops end
+    arr = List.to_tuple(lines)
+
+    # Titre du donjon suivant, même coupé sur deux lignes (« LE TEMPLE » /
+    # « MOUSSU ») s'il ouvre un paragraphe ; une légende de plan (« LES MINES DE »
+    # / « MITHRAL ») n'en ouvre pas.
+    opener? = fn l, i ->
+      key = normalize_name(l.text)
+
+      section_opener?(l, levels[i]) and
+        (key in stops or
+           (length(String.split(key)) >= 2 and
+              Enum.any?(stops, &String.starts_with?(&1, key <> " ")) and
+              i + 1 < tuple_size(arr) and
+              String.length(elem(elem(arr, i + 1), 0).text) >= 30))
+    end
+
+    # Ses lieux d'abord : le titre peut être lu après les premiers (légende du
+    # plan du royaume Englouti, après L1 à L5).
+    from = Enum.min([section.from | Enum.map(section.locations, & &1.index)])
 
     section_lines =
-      Enum.slice(lines, section.from..section.to//1)
+      Enum.slice(lines, from..section.to//1)
       |> below_title(levels)
       |> above_first(opener?)
 
