@@ -310,7 +310,8 @@ defmodule AtelierMj.Maps do
   qui fait tenir l'image entière dans la zone imprimable : une seule tuile.
   """
   def for_print(%DungeonMap{gridless: true} = map) do
-    {pw, ph} = Paper.printable_area(map.paper, map.orientation, map.margin_in)
+    margin = if map.full_page, do: 0.0, else: map.margin_in
+    {pw, ph} = Paper.printable_area(map.paper, map.orientation, margin)
     scale = min(pw / map.width_px, ph / map.height_px)
 
     %{map | cell_w_px: 1.0, cell_h_px: 1.0, offset_x: 0.0, offset_y: 0.0, cell_size_in: scale}

@@ -36,7 +36,7 @@ defmodule AtelierMjWeb.MapUpscaleTest do
   test "bouton dans la page de la map", %{conn: conn, user: user} do
     map = map_fixture(user, calibrated: true)
     {:ok, view, html} = live(conn, ~p"/maps/#{map.id}")
-    assert html =~ "Résolution à l&#39;impression : 50 ppp"
+    assert html =~ "50 ppp"
 
     view |> element("#upscale-button") |> render_click()
     html = render(view)

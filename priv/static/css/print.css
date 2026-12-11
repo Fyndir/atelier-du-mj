@@ -106,3 +106,9 @@ html, body { margin: 0; padding: 0; }
 .gm-map { flex: 1 1 auto; min-height: 0; width: 100%; object-fit: contain; }
 .gm-events { flex: none; columns: 2; column-gap: .3in; margin: .15in 0 0; padding: 0; list-style: none; font-size: 10pt; line-height: 1.35; }
 .gm-events li { break-inside: avoid; }
+
+/* Pleine page : pas de cadre (les feuilles se posent bord à bord) et un repère
+   discret dans le coin pour l'ordre d'assemblage. */
+.tile.tile-full { outline: none; }
+.tile-corner { position: absolute; right: 0.3in; bottom: 0.3in; font-size: 6pt;
+  color: #333; background: rgba(255, 255, 255, 0.7); padding: 0 2pt; border-radius: 2pt; }

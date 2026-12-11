@@ -19,6 +19,7 @@ defmodule AtelierMj.Maps.DungeonMap do
     field :paper, :string, default: "a4"
     field :orientation, :string, default: "portrait"
     field :margin_in, :float, default: 0.25
+    field :full_page, :boolean, default: true
     field :clean_requested, :boolean, default: false
     field :original_image_path, :string
     field :original_content_type, :string
@@ -81,14 +82,14 @@ defmodule AtelierMj.Maps.DungeonMap do
   @doc "Paramètres d'impression."
   def print_changeset(map, attrs) do
     map
-    |> cast(attrs, [:name, :cell_size_in, :paper, :orientation, :margin_in])
+    |> cast(attrs, [:name, :cell_size_in, :paper, :orientation, :margin_in, :full_page])
     |> validate_required([:name, :cell_size_in, :paper, :orientation, :margin_in])
     |> validate_length(:name, max: 120)
     |> validate_number(:cell_size_in, greater_than_or_equal_to: 0.25, less_than_or_equal_to: 4)
     |> validate_number(:margin_in, greater_than_or_equal_to: 0, less_than_or_equal_to: 1.5)
     |> validate_inclusion(:paper, Paper.keys())
     |> validate_inclusion(:orientation, Paper.orientations())
-    |> reset_excluded_tiles([:cell_size_in, :paper, :orientation, :margin_in])
+    |> reset_excluded_tiles([:cell_size_in, :paper, :orientation, :margin_in, :full_page])
   end
 
   @doc "Remplacement de l'image (nettoyage des textes ou retour à l'original)."

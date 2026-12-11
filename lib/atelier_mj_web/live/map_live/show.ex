@@ -686,10 +686,6 @@ defmodule AtelierMjWeb.MapLive.Show do
       <aside class="panel">
         <section class="panel-block" id="upscale-panel">
           <h2>Qualité d'impression</h2>
-          <p :if={DungeonMap.calibrated?(@map)} class="muted" id="print-dpi">
-            Résolution à l'impression : {round(@map.cell_w_px / @map.cell_size_in)} ppp
-            ({@map.width_px} × {@map.height_px} px).
-          </p>
           <%= cond do %>
             <% @map.upscale_status == "running" -> %>
               <p class="alert alert-info" id="upscale-status">
@@ -867,6 +863,11 @@ defmodule AtelierMjWeb.MapLive.Show do
               label="Orientation"
               options={Paper.orientation_options()}
             />
+            <.input
+              field={@print_form[:full_page]}
+              type="checkbox"
+              label="Pleine page, sans marge (feuilles à poser bord à bord)"
+            />
             <div class="field-row">
               <.input
                 :if={!@map.gridless}
@@ -879,6 +880,7 @@ defmodule AtelierMjWeb.MapLive.Show do
                 hint="1 pouce = 2,54 cm (standard)"
               />
               <.input
+                :if={!@map.full_page}
                 field={@print_form[:margin_in]}
                 type="number"
                 label="Marges (po)"
@@ -916,8 +918,8 @@ defmodule AtelierMjWeb.MapLive.Show do
             </p>
             <p :if={!@map.gridless}>
               <strong>{length(@plan.tiles)} page(s)</strong>
-              — {@plan.cols} × {@plan.rows} tuiles de {elem(@plan.cells_per_tile, 0)} × {elem(
-                @plan.cells_per_tile,
+              — {@plan.cols} × {@plan.rows} tuiles de {num(elem(@plan.cells_per_tile, 0), 1)} × {num(
+                elem(@plan.cells_per_tile, 1),
                 1
               )} cases max.
             </p>
@@ -931,7 +933,7 @@ defmodule AtelierMjWeb.MapLive.Show do
               <span :if={@ppi < 100} class="field-error">
                 — faible, le rendu sera flou. Utilisez si possible une version haute définition de la map (150 ppp ou plus<span :if={
                   !@map.gridless
-                }>, soit {round(150 * @map.cell_size_in)} px par case</span>).
+                }>, soit {round(150 * @map.cell_size_in)} px par case</span>), ou agrandissez-la par IA.
               </span>
             </p>
             <p :if={@better} class="hint">
