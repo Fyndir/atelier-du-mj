@@ -19,9 +19,13 @@ defmodule AtelierMj.Maps.DungeonMap do
     field :paper, :string, default: "a4"
     field :orientation, :string, default: "portrait"
     field :margin_in, :float, default: 0.25
+    field :full_page, :boolean, default: true
     field :clean_requested, :boolean, default: false
     field :original_image_path, :string
     field :original_content_type, :string
+    field :upscaled_from_path, :string
+    field :upscaled_from_content_type, :string
+    field :upscale_status, :string
     # Tuiles décochées au calibrage : pas imprimées par défaut.
     field :excluded_tiles, {:array, :string}, default: []
     field :gridless, :boolean, default: false
@@ -78,14 +82,14 @@ defmodule AtelierMj.Maps.DungeonMap do
   @doc "Paramètres d'impression."
   def print_changeset(map, attrs) do
     map
-    |> cast(attrs, [:name, :cell_size_in, :paper, :orientation, :margin_in])
+    |> cast(attrs, [:name, :cell_size_in, :paper, :orientation, :margin_in, :full_page])
     |> validate_required([:name, :cell_size_in, :paper, :orientation, :margin_in])
     |> validate_length(:name, max: 120)
     |> validate_number(:cell_size_in, greater_than_or_equal_to: 0.25, less_than_or_equal_to: 4)
     |> validate_number(:margin_in, greater_than_or_equal_to: 0, less_than_or_equal_to: 1.5)
     |> validate_inclusion(:paper, Paper.keys())
     |> validate_inclusion(:orientation, Paper.orientations())
-    |> reset_excluded_tiles([:cell_size_in, :paper, :orientation, :margin_in])
+    |> reset_excluded_tiles([:cell_size_in, :paper, :orientation, :margin_in, :full_page])
   end
 
   @doc "Remplacement de l'image (nettoyage des textes ou retour à l'original)."
@@ -100,6 +104,24 @@ defmodule AtelierMj.Maps.DungeonMap do
   end
 
   def cleaned?(%__MODULE__{original_image_path: path}), do: is_binary(path)
+  def upscaled?(%__MODULE__{upscaled_from_path: path}), do: is_binary(path)
+
+  @doc "Changement d'image par l'agrandissement IA : dimensions et calibrage suivent."
+  def upscale_changeset(map, attrs) do
+    cast(map, attrs, [
+      :image_path,
+      :content_type,
+      :upscaled_from_path,
+      :upscaled_from_content_type,
+      :upscale_status,
+      :width_px,
+      :height_px,
+      :cell_w_px,
+      :cell_h_px,
+      :offset_x,
+      :offset_y
+    ])
+  end
 
   def calibrated?(%__MODULE__{gridless: true}), do: false
   def calibrated?(%__MODULE__{cell_w_px: w, cell_h_px: h}), do: is_number(w) and is_number(h)

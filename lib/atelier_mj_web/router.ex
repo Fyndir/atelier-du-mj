@@ -73,6 +73,7 @@ defmodule AtelierMjWeb.Router do
       live "/imports/:id", CampaignLive.Import, :show
       live "/dungeons", DungeonLive.Index, :index
       live "/dungeons/:id", DungeonLive.Show, :show
+      live "/dungeons/:id/play", DungeonLive.Play, :play
       live "/account", AccountLive, :edit
     end
   end

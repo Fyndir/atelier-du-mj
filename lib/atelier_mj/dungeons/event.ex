@@ -7,12 +7,17 @@ defmodule AtelierMj.Dungeons.Event do
     field :title, :string
     field :trigger, :string
     field :text, :string
+    field :x, :float
+    field :y, :float
 
     belongs_to :dungeon, AtelierMj.Dungeons.Dungeon
     belongs_to :level, AtelierMj.Dungeons.Level
 
     timestamps(type: :utc_datetime)
   end
+
+  @doc "Position du point d'intérêt sur le plan de son étage (nil : pas encore placé)."
+  def position_changeset(event, x, y), do: change(event, x: x, y: y)
 
   def changeset(event, attrs) do
     event

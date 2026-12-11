@@ -9,7 +9,7 @@ defmodule AtelierMj.Dungeons do
   require Logger
 
   alias AtelierMj.{Cards, Maps, Repo, Tokens}
-  alias AtelierMj.Dungeons.{Dungeon, Event, Level}
+  alias AtelierMj.Dungeons.{Dungeon, Event, Level, Piece}
 
   @max_levels 20
 
@@ -292,4 +292,146 @@ defmodule AtelierMj.Dungeons do
       end)
     end)
   end
+
+  # --- Mode interactif ---------------------------------------------------------------
+
+  @doc """
+  Taille d'une case (1,5 m) sur le plan de l'étage, en fraction de sa largeur :
+  réglée en mode interactif, sinon celle du calibrage du plan, sinon nil.
+  """
+  def play_cell(%Level{play_cell: cell}) when is_number(cell), do: cell
+
+  def play_cell(%Level{map: %{cell_w_px: w, width_px: total, gridless: false}})
+      when is_number(w) and is_integer(total) and total > 0,
+      do: w / total
+
+  def play_cell(_), do: nil
+
+  @doc "Règle la taille d'une case du plan de l'étage pour le mode interactif."
+  def set_play_cell(%Level{} = level, cell) when is_number(cell) do
+    level
+    |> Ecto.Changeset.change(play_cell: cell |> max(0.004) |> min(0.25) |> Float.round(5))
+    |> Repo.update()
+  end
+
+  @doc "Place un point d'intérêt sur le plan de son étage (x, y entre 0 et 1) ; nil l'enlève."
+  def place_event(%Event{} = event, nil, nil),
+    do: event |> Event.position_changeset(nil, nil) |> Repo.update()
+
+  def place_event(%Event{} = event, x, y),
+    do: event |> Event.position_changeset(clamp01(x), clamp01(y)) |> Repo.update()
+
+  @doc "Jetons posés sur le plan de l'étage, avec leur carte."
+  def list_pieces(%Level{id: id}) do
+    Repo.all(from p in Piece, where: p.level_id == ^id, order_by: [asc: p.id], preload: :card)
+  end
+
+  @doc """
+  Fait apparaître `count` jetons d'une carte autour du point d'intérêt (au
+  centre du plan s'il n'est pas placé), numérotés à la suite de ceux déjà posés
+  (« Harpie 1 », « Harpie 2 »…).
+
+  Les jetons sont serrés case par case autour du point (le point, puis les
+  cases qui l'entourent, anneau par anneau), sans recouvrir les jetons déjà
+  posés : ils restent dans la pièce. Options : `:cell` (taille d'une case en
+  fraction de la largeur du plan), `:ratio` (largeur / hauteur du plan).
+  """
+  def spawn_pieces(user, %Level{} = level, card_id, count, event \\ nil, opts \\ []) do
+    with %{} = card <- Cards.get_card(user, card_id) || {:error, :not_found} do
+      count = count |> max(1) |> min(30)
+      {cx, cy} = if event && event.x, do: {event.x, event.y}, else: {0.5, 0.5}
+      cell = Keyword.get(opts, :cell) || play_cell(level) || 0.025
+      ratio = Keyword.get(opts, :ratio) || map_ratio(level)
+      size = Tokens.size_from_meta(get_in(card.data || %{}, ["meta"]) || "")
+
+      existing = list_pieces(level)
+
+      taken = Enum.count(existing, &(&1.card_id == card.id))
+
+      occupied =
+        Enum.map(existing, fn p ->
+          s = Tokens.size_from_meta(get_in(p.card.data || %{}, ["meta"]) || "")
+          {p.x, p.y, s * cell}
+        end)
+
+      spots = free_spots(cx, cy, size * cell, ratio, occupied, count)
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+      rows =
+        for {{x, y}, k} <- Enum.with_index(spots) do
+          %{
+            level_id: level.id,
+            card_id: card.id,
+            event_id: event && event.id,
+            label: String.slice("#{card.name} #{taken + k + 1}", 0, 120),
+            x: clamp01(x),
+            y: clamp01(y),
+            inserted_at: now,
+            updated_at: now
+          }
+        end
+
+      {n, _} = Repo.insert_all(Piece, rows)
+      {:ok, n}
+    end
+  end
+
+  defp map_ratio(%Level{map: %{width_px: w, height_px: h}}) when is_integer(h) and h > 0,
+    do: w / h
+
+  defp map_ratio(_), do: 1.0
+
+  # Cases libres autour du point, anneau par anneau (le point d'abord). Les
+  # distances sont en largeur du plan ; `ratio` convertit les hauteurs.
+  defp free_spots(cx, cy, step, ratio, occupied, count) do
+    0..60
+    |> Stream.flat_map(&ring(&1))
+    |> Stream.map(fn {i, j} -> {cx + i * step, cy + j * step * ratio} end)
+    |> Stream.filter(fn {x, y} -> x >= 0 and x <= 1 and y >= 0 and y <= 1 end)
+    |> Enum.reduce_while({[], occupied}, fn {x, y} = spot, {acc, occ} ->
+      free? =
+        Enum.all?(occ, fn {ox, oy, os} ->
+          dx = abs(x - ox)
+          dy = abs(y - oy) / ratio
+          max(dx, dy) >= (step + os) / 2 * 0.95
+        end)
+
+      acc = if free?, do: [spot | acc], else: acc
+      occ = if free?, do: [{x, y, step} | occ], else: occ
+      if length(acc) >= count, do: {:halt, {acc, occ}}, else: {:cont, {acc, occ}}
+    end)
+    |> elem(0)
+    |> Enum.reverse()
+  end
+
+  # Cases de l'anneau r autour du point (0 : le point lui-même), les plus
+  # proches d'abord.
+  defp ring(0), do: [{0, 0}]
+
+  defp ring(r) do
+    for i <- -r..r, j <- -r..r, max(abs(i), abs(j)) == r do
+      {i, j}
+    end
+    |> Enum.sort_by(fn {i, j} -> i * i + j * j end)
+  end
+
+  def move_piece(%Level{id: level_id}, id, x, y) do
+    case Repo.get_by(Piece, id: id, level_id: level_id) do
+      nil -> {:error, :not_found}
+      piece -> piece |> Piece.changeset(%{x: clamp01(x), y: clamp01(y)}) |> Repo.update()
+    end
+  end
+
+  def remove_piece(%Level{id: level_id}, id) do
+    Repo.delete_all(from p in Piece, where: p.id == ^id and p.level_id == ^level_id)
+    :ok
+  end
+
+  @doc "Retire tous les jetons du plan de l'étage."
+  def clear_pieces(%Level{id: level_id}) do
+    Repo.delete_all(from p in Piece, where: p.level_id == ^level_id)
+    :ok
+  end
+
+  defp clamp01(v) when is_number(v), do: (v * 1.0) |> max(0.0) |> min(1.0)
 end

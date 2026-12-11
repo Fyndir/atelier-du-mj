@@ -433,6 +433,9 @@ defmodule AtelierMjWeb.DungeonLive.Show do
       <:subtitle>{length(@dungeon.levels)} étage(s)</:subtitle>
       <:actions>
         <.link navigate={~p"/dungeons"} class="btn">← Donjons</.link>
+        <.link navigate={~p"/dungeons/#{@dungeon.id}/play"} class="btn" id="play-dungeon">
+          Mode interactif
+        </.link>
         <a
           href={~p"/print/dungeons/#{@dungeon.id}"}
           target="_blank"

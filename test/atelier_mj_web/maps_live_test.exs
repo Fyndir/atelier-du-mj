@@ -70,7 +70,12 @@ defmodule AtelierMjWeb.MapsLiveTest do
 
     html =
       view
-      |> form("#print-form", dungeon_map: %{paper: "a3", margin_in: "0.5"})
+      |> form("#print-form", dungeon_map: %{paper: "a3", full_page: "false"})
+      |> render_change()
+
+    html =
+      view
+      |> form("#print-form", dungeon_map: %{margin_in: "0.5"})
       |> render_change()
 
     assert html =~ "page(s)"
@@ -99,8 +104,8 @@ defmodule AtelierMjWeb.MapsLiveTest do
     assert map.gridless
     {:ok, plan} = Maps.tile_plan(map)
     assert [tile] = plan.tiles
-    # 400 × 300 px sur un A4 portrait (marges 0,25 po) : toute la largeur utile.
-    {pw, _ph} = AtelierMj.Printing.Paper.printable_area("a4", "portrait", 0.25)
+    # 400 × 300 px sur un A4 portrait en pleine page : toute la largeur.
+    {pw, _ph} = AtelierMj.Printing.Paper.dimensions("a4", "portrait")
     assert_in_delta tile.width_in, pw, 0.01
     assert_in_delta tile.height_in, pw * 300 / 400, 0.01
 

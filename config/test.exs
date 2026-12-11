@@ -23,6 +23,7 @@ config :atelier_mj,
   # Imprimeur et rendu simulés (aucun appel à The Game Crafter ni à Chromium).
   printer: AtelierMj.FakePrinter,
   renderer: AtelierMj.FakeRenderer,
+  upscaler: AtelierMj.FakeUpscaler,
   tgc_api_key_id: "cle-de-test",
   # Tâches de fond exécutées immédiatement (tests déterministes).
   sync_jobs: true

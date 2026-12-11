@@ -8,6 +8,7 @@ defmodule AtelierMj.Dungeons.Level do
     # Cartes de PNJ / monstres et d'objets magiques (une carte par fiche).
     field :card_ids, {:array, :integer}, default: []
     field :item_ids, {:array, :integer}, default: []
+    field :play_cell, :float
 
     belongs_to :dungeon, AtelierMj.Dungeons.Dungeon
     belongs_to :map, AtelierMj.Maps.DungeonMap

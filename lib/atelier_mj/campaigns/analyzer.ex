@@ -38,8 +38,9 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
   @item_meta ~r/^(Objet merveilleux|Arme|Armure|Anneau|Baguette|Bâton|Potion|Parchemin|Sceptre|Bouclier)\b.*\b(commun|peu commun|courant|peu courant|rare|très rare|légendaire|artefact)\b/iu
   @location ~r/^([A-Z]{0,2}\d{1,3})\.?\s+(\p{Lu}.{1,80})$/u
-  # Même chose lue par OCR : « ES. L'AGORA » (5 lu S), « TI. ENTRÉE » (1 lu I).
-  @ocr_location ~r/^([A-Z]{1,2})([\dSOIlGB]{1,3})\.\s+(\p{Lu}[^\p{Ll}]{1,80})$/u
+  # Même chose lue par OCR : « ES. L'AGORA » (5 lu S), « TI. ENTRÉE » (1 lu I),
+  # « ZA. L'ABATTOIR » (4 lu A), « SG. L'ASCENSEUR » (6 lu G).
+  @ocr_location ~r/^([A-Z]{1,2})([\dSOIlGBA]{0,3})\.\s+(\p{Lu}[^\p{Ll}]{1,80})$/u
   @stat_titles ~w(Traits Actions Réactions) ++
                  ["Actions bonus", "Actions légendaires", "Actions de repaire"]
 
@@ -153,6 +154,24 @@ defmodule AtelierMj.Campaigns.Analyzer do
           into: MapSet.new(),
           do: l["map"]
 
+    # Donjon dont un plan porte le nom en titre (« LES MINES DE MITHRAL (NIVEAU
+    # INFÉRIEUR) ») : tous ses plans sont des plans de donjon, même un premier plan
+    # dont l'OCR n'a pas lu le titre ni l'échelle (le niveau supérieur des mines).
+    titles = Map.new(images, &{&1["key"], &1["title"]})
+
+    plan_maps =
+      for d <- dungeons,
+          maps = for(l <- d["levels"], l["map"], do: l["map"]),
+          short = d["name"] |> String.split(",") |> hd() |> normalize_name(),
+          short != "",
+          Enum.any?(maps, fn m ->
+            t = titles[m]
+            is_binary(t) and String.contains?(normalize_name(t), short)
+          end),
+          m <- maps,
+          into: MapSet.new(),
+          do: m
+
     used_items =
       dungeons
       |> Enum.flat_map(fn d ->
@@ -175,6 +194,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
           img <- images,
           img["role"] == "map",
           img["key"] not in later_maps,
+          img["key"] not in plan_maps,
           img["overview"] == true or
             (img["key"] not in used_maps and img["overview"] != false),
           do: %{
@@ -343,11 +363,21 @@ defmodule AtelierMj.Campaigns.Analyzer do
   defp build_dungeons(ch, lines, levels, statblocks, items, images, by_name) do
     ch_lines = Enum.slice(lines, ch.from..ch.to//1)
 
+    roman = roman_locations(ch_lines)
+    legend = legend_block(ch_lines)
+    taken = MapSet.union(MapSet.new(roman, & &1.index), MapSet.new(legend, & &1.index))
+
     locations =
-      for {l, i} <- ch_lines, loc = location(l, levels[i]), loc != nil do
+      for {l, i} <- ch_lines,
+          i not in taken,
+          loc = location(l, levels[i]),
+          loc != nil do
         {code, name} = loc
         %{index: i, page: l.page, code: code, name: clean_location_name(name)}
       end
+      |> Kernel.++(roman)
+      |> Kernel.++(legend)
+      |> Enum.sort_by(& &1.index)
       |> drop_legend_entries(lines)
 
     zones =
@@ -399,6 +429,78 @@ defmodule AtelierMj.Campaigns.Analyzer do
         build_dungeon(ch, ch_lines, locations, lines, levels, statblocks, items, images, by_name)
       )
     end
+  end
+
+  # Lieux numérotés en chiffres romains (« XVII. CONSTELLATION DU RÊVEUR ») :
+  # retenus seulement quand le chapitre en a au moins trois bien lus, pour ne
+  # pas confondre « V1. » (zone V) avec un numéro romain. L'OCR lit souvent
+  # les I comme des 1 (« VI11. » pour VIII).
+  @roman_heading ~r/^([IVX][IVX1l]{0,5})\.\s+(\p{Lu}[^\p{Ll}]{2,80})$/u
+
+  defp roman_locations(ch_lines) do
+    found =
+      for {l, i} <- ch_lines, [_, token, name] <- [Regex.run(@roman_heading, l.text)] do
+        %{
+          index: i,
+          page: l.page,
+          code: String.replace(token, ~r/[1l]/, "I"),
+          name: clean_location_name(name),
+          clean: token =~ ~r/^[IVX]+$/
+        }
+      end
+      |> Enum.filter(&roman?(&1.code))
+
+    if Enum.count(found, & &1.clean) >= 3, do: Enum.map(found, &Map.delete(&1, :clean)), else: []
+  end
+
+  defp roman?(code), do: code =~ ~r/^X{0,3}(IX|IV|V?I{0,3})$/ and code != ""
+
+  # Valeur d'un numéro romain (ordre des lieux).
+  def roman_value(code) do
+    values = %{"I" => 1, "V" => 5, "X" => 10}
+
+    code
+    |> String.graphemes()
+    |> Enum.map(&values[&1])
+    |> Enum.chunk_every(2, 1, [0])
+    |> Enum.reduce(0, fn [a, b], acc -> if a < b, do: acc - a, else: acc + a end)
+  end
+
+  # Légende d'un plan, lue ligne à ligne (« 3. Le Cœur d'Or 12. Aire du Roc »,
+  # deux colonnes ensemble) ou entrée par entrée (« 1. Yonder », « 10. Folie du
+  # Titan ») : une suite d'au moins cinq entrées courtes sur une même page (une
+  # liste numérotée du texte a des phrases, pas des noms).
+  @legend_pair ~r/^(\d{1,2})\.\s+(\p{Lu}.{1,40}?)\s+(\d{1,2})\.\s+(\p{Lu}.{1,40})$/u
+  @legend_single ~r/^(\d{1,2})\.\s+(\p{Lu}[^.]{1,40})$/u
+
+  defp legend_entries(text) do
+    case Regex.run(@legend_pair, text) || Regex.run(@legend_single, text) do
+      nil -> []
+      [_ | parts] -> Enum.chunk_every(parts, 2)
+    end
+  end
+
+  defp legend_block(ch_lines) do
+    ch_lines
+    |> Enum.chunk_while(
+      [],
+      fn {l, i}, acc ->
+        cond do
+          legend_entries(l.text) == [] -> {:cont, Enum.reverse(acc), []}
+          acc == [] or elem(hd(acc), 0).page == l.page -> {:cont, [{l, i} | acc]}
+          true -> {:cont, Enum.reverse(acc), [{l, i}]}
+        end
+      end,
+      &{:cont, Enum.reverse(&1), []}
+    )
+    |> Enum.filter(fn run ->
+      run |> Enum.flat_map(fn {l, _} -> legend_entries(l.text) end) |> length() >= 5
+    end)
+    |> Enum.flat_map(fn run ->
+      for {l, i} <- run, [code, name] <- legend_entries(l.text) do
+        %{index: i, page: l.page, code: code, name: clean_location_name(name)}
+      end
+    end)
   end
 
   # Début d'un donjon dans un long chapitre (signets du PDF) : le dernier grand
@@ -1076,9 +1178,13 @@ defmodule AtelierMj.Campaigns.Analyzer do
   defp sequence?(locations) do
     nums =
       locations
-      |> Enum.map(&Regex.run(~r/\d+$/, &1.code))
+      |> Enum.map(fn loc ->
+        case Regex.run(~r/\d+$/, loc.code) do
+          [n] -> String.to_integer(n)
+          nil -> if roman?(loc.code), do: roman_value(loc.code)
+        end
+      end)
       |> Enum.reject(&is_nil/1)
-      |> Enum.map(fn [n] -> String.to_integer(n) end)
       |> MapSet.new()
 
     length(locations) >= 3 and Enum.any?(nums, &MapSet.member?(nums, &1 + 1))
@@ -1093,6 +1199,14 @@ defmodule AtelierMj.Campaigns.Analyzer do
       m = Regex.run(@ocr_location, text) ->
         [_, prefix, digits, name] = m
 
+        # « ZA. » (Z4), « FS. » (F5), « ZG6. » (Z6) : la deuxième lettre est un chiffre mal lu,
+        # sauf pour un numéro romain (« XI1. CONSTELLATION »).
+        {prefix, digits} =
+          case String.graphemes(prefix) do
+            [p, d] when d in ~w(S O I G A B) and p not in ~w(I V X) -> {p, d <> digits}
+            _ -> {prefix, digits}
+          end
+
         digits =
           digits
           |> String.replace("S", "5")
@@ -1102,8 +1216,9 @@ defmodule AtelierMj.Campaigns.Analyzer do
           |> String.replace(~r/6G|G6/, "6")
           |> String.replace("G", "6")
           |> String.replace("B", "8")
+          |> String.replace("A", "4")
 
-        {prefix <> digits, name}
+        if digits == "", do: nil, else: {prefix <> digits, name}
 
       true ->
         nil
@@ -1177,8 +1292,45 @@ defmodule AtelierMj.Campaigns.Analyzer do
         # Les lieux placés avant la première section rejoignent celle-ci.
         [first | rest] = groups
         early = Enum.filter(locations, &(&1.index < first.from))
-        [%{first | locations: early ++ first.locations} | rest]
+        merge_roman_series([%{first | locations: early ++ first.locations} | rest])
     end
+  end
+
+  # Une série en chiffres romains (« 0. CONSTELLATION DE L'OURS », « I. »…
+  # « XVII. ») coupée par des intertitres reste un seul niveau.
+  defp merge_roman_series(sections) do
+    series? = fn s -> Enum.all?(s.locations, &(&1.code == "0" or roman?(&1.code))) end
+
+    sections
+    |> Enum.chunk_while(
+      [],
+      fn s, acc ->
+        case acc do
+          [prev | _] ->
+            if series?.(s) and series?.(prev),
+              do: {:cont, [s | acc]},
+              else: {:cont, Enum.reverse(acc), [s]}
+
+          [] ->
+            {:cont, [s]}
+        end
+      end,
+      &{:cont, Enum.reverse(&1), []}
+    )
+    |> Enum.map(fn
+      [s] ->
+        s
+
+      [first | _] = run ->
+        last = List.last(run)
+
+        %{
+          first
+          | to: last.to,
+            pages: {elem(first.pages, 0), elem(last.pages, 1)},
+            locations: Enum.flat_map(run, & &1.locations)
+        }
+    end)
   end
 
   # Chaque niveau reçoit le premier plan non utilisé situé au plus tard sur sa dernière page.
@@ -1190,8 +1342,14 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
       by_zone = Enum.find(available, &(&1["zone"] && MapSet.member?(prefixes, &1["zone"])))
 
+      # Le plan le plus proche du premier lieu, au plus tard la page qui suit la
+      # section (le plan des îles de Thyléa suit sa légende).
+      first_loc = s.locations |> Enum.map(& &1.page) |> Enum.min(fn -> to_page end)
+
       by_page =
-        Enum.find(available, &(&1["page"] <= to_page and (&1["zone"] == nil or by_zone == nil)))
+        available
+        |> Enum.filter(&(&1["page"] <= to_page + 1 and (&1["zone"] == nil or by_zone == nil)))
+        |> Enum.min_by(&abs(&1["page"] - first_loc), fn -> nil end)
 
       case by_zone || by_page do
         nil -> {s, available}

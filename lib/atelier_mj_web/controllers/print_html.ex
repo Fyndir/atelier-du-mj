@@ -42,14 +42,14 @@ defmodule AtelierMjWeb.PrintHTML do
     <%= for tile <- @plan.tiles, @selected == nil or tile.label in @selected do %>
       <section class="sheet" data-tile={tile.label} style={sheet_style(@plan.page)}>
         <div
-          class="tile"
-          style={"left: #{css_in(@map.margin_in)}; top: #{css_in(@map.margin_in)}; width: #{css_in(tile.width_in)}; height: #{css_in(tile.height_in)};"}
+          class={["tile", @map.full_page && "tile-full"]}
+          style={"left: #{css_in(margin(@map))}; top: #{css_in(margin(@map))}; width: #{css_in(tile.width_in)}; height: #{css_in(tile.height_in)};"}
         >
           <img src={map_src(@map)} alt="" style={tile_image_style(@map, @plan, tile)} />
-          <div :if={@show_grid} class="tile-grid" style={grid_style(@map)}></div>
+          <div :if={@show_grid} class="tile-grid" style={grid_style(@map, @plan, tile)}></div>
         </div>
         <div
-          :if={@map.margin_in >= 0.15}
+          :if={!@map.full_page and @map.margin_in >= 0.15}
           class="tile-label"
           style={"left: #{css_in(@map.margin_in)}; top: #{css_in(@map.margin_in + tile.height_in + 0.03)};"}
         >
@@ -58,6 +58,7 @@ defmodule AtelierMjWeb.PrintHTML do
           }> · {tile.cells_w} × {tile.cells_h} cases</span>
         </div>
       </section>
+      <div :if={@map.full_page} class="tile-corner">{tile.label}</div>
       <.blank_page :if={@duplex} page={@plan.page} />
     <% end %>
     """
@@ -219,6 +220,10 @@ defmodule AtelierMjWeb.PrintHTML do
     """
   end
 
+  @doc "Marge des tuiles : aucune en pleine page."
+  def margin(%{full_page: true}), do: 0.0
+  def margin(map), do: map.margin_in
+
   @doc "Position de l'image entière à l'intérieur d'une tuile."
   def tile_image_style(map, plan, tile) do
     scale_x = map.cell_size_in / map.cell_w_px
@@ -285,8 +290,13 @@ defmodule AtelierMjWeb.PrintHTML do
     """
   end
 
-  def grid_style(map) do
+  def grid_style(map, plan, tile) do
     size = css_in(map.cell_size_in)
-    "background-size: #{size} #{size};"
+    # Pleine page : la tuile peut commencer au milieu d'une case.
+    dx = phase((tile.src_x - plan.origin_x) / map.cell_w_px) * map.cell_size_in
+    dy = phase((tile.src_y - plan.origin_y) / map.cell_h_px) * map.cell_size_in
+    "background-size: #{size} #{size}; background-position: #{css_in(-dx)} #{css_in(-dy)};"
   end
+
+  defp phase(cells), do: cells - Float.floor(cells * 1.0)
 end

@@ -38,7 +38,12 @@ defmodule AtelierMj.LibraryTest do
     assert {:ok, plan} = Maps.tile_plan(map)
     # 400 × 300 px, cases de 50 px → 8 × 6 cases → tient sur une page A4.
     assert {plan.cells_x, plan.cells_y} == {8, 6}
-    # En A4 portrait une tuile fait 7 cases de large : 2 tuiles.
+    # Pleine page : un A4 portrait fait 8,27 cases de large, une seule feuille.
+    assert length(plan.tiles) == 1
+
+    # Avec marges : tuiles de cases entières, 7 de large en A4 portrait.
+    {:ok, map} = Maps.update_print_settings(map, %{full_page: false})
+    assert {:ok, plan} = Maps.tile_plan(map)
     assert length(plan.tiles) == 2
   end
 

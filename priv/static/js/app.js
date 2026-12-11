@@ -821,6 +821,103 @@
     },
   };
 
+  // ---------------------------------------------------------------------------
+  // Hook LiveView : plan du mode interactif. Les jetons se déplacent au glisser
+  // (position envoyée en fractions de l'image) ; en mode placement, un clic
+  // sur le plan donne la position du point d'intérêt.
+  // ---------------------------------------------------------------------------
+
+  const DungeonBoard = {
+    // Point du plan (fractions) sous (cx, cy), ou au centre de la vue, et sa
+    // place dans la vue : il reste au même endroit après un zoom.
+    focusAt(cx, cy) {
+      const v = this.view.getBoundingClientRect();
+      const b = this.el.getBoundingClientRect();
+      const px = cx === undefined ? v.left + v.width / 2 : cx;
+      const py = cy === undefined ? v.top + v.height / 2 : cy;
+      return { fx: (px - b.left) / b.width, fy: (py - b.top) / b.height, vx: px - v.left, vy: py - v.top };
+    },
+    beforeUpdate() {
+      this.width = this.el.offsetWidth;
+      if (!this.anchor) this.anchor = this.focusAt();
+    },
+    updated() {
+      const a = this.anchor;
+      this.anchor = null;
+      if (!a || this.el.offsetWidth === this.width) return;
+      this.view.scrollLeft = a.fx * this.el.offsetWidth - a.vx;
+      this.view.scrollTop = a.fy * this.el.offsetHeight - a.vy;
+    },
+    mounted() {
+      this.drag = null;
+      this.view = this.el.parentElement;
+      const frac = (e) => {
+        const r = this.el.querySelector("img").getBoundingClientRect();
+        const clamp = (v) => Math.min(1, Math.max(0, v));
+        return { x: clamp((e.clientX - r.left) / r.width), y: clamp((e.clientY - r.top) / r.height) };
+      };
+      // Zoom : Ctrl + molette, centré sur la souris.
+      this.view.addEventListener("wheel", (e) => {
+        if (!e.ctrlKey) return;
+        e.preventDefault();
+        this.anchor = this.focusAt(e.clientX, e.clientY);
+        this.pushEvent("zoom", { by: e.deltaY < 0 ? "in" : "out" });
+      }, { passive: false });
+      // Plan zoomé : glisser le fond pour se déplacer.
+      this.pan = null;
+      this.view.addEventListener("pointerdown", (e) => {
+        if (e.target.closest("[data-piece], button") || this.el.dataset.placing === "true") return;
+        if (this.view.scrollWidth <= this.view.clientWidth && this.view.scrollHeight <= this.view.clientHeight) return;
+        this.pan = { x: e.clientX, y: e.clientY, l: this.view.scrollLeft, t: this.view.scrollTop };
+        this.view.classList.add("panning");
+      });
+      this.view.addEventListener("pointermove", (e) => {
+        if (!this.pan) return;
+        this.view.scrollLeft = this.pan.l - (e.clientX - this.pan.x);
+        this.view.scrollTop = this.pan.t - (e.clientY - this.pan.y);
+      });
+      const endPan = () => { this.pan = null; this.view.classList.remove("panning"); };
+      this.view.addEventListener("pointerup", endPan);
+      this.view.addEventListener("pointerleave", endPan);
+      this.el.addEventListener("pointerdown", (e) => {
+        const piece = e.target.closest("[data-piece]");
+        if (!piece || e.target.closest("button")) return;
+        e.preventDefault();
+        piece.setPointerCapture(e.pointerId);
+        piece.classList.add("dragging");
+        this.drag = { piece, moved: false };
+      });
+      this.el.addEventListener("pointermove", (e) => {
+        if (!this.drag) return;
+        const p = frac(e);
+        this.drag.moved = true;
+        Object.assign(this.drag.piece.style, { left: 100 * p.x + "%", top: 100 * p.y + "%" });
+      });
+      const drop = (e) => {
+        if (!this.drag) return;
+        const { piece, moved } = this.drag;
+        this.drag = null;
+        piece.classList.remove("dragging");
+        if (moved) this.pushEvent("move_piece", { id: piece.dataset.piece, ...frac(e) });
+      };
+      this.el.addEventListener("pointerup", drop);
+      this.el.addEventListener("pointercancel", drop);
+      // Plan non calibré : la taille d'une case est cherchée dans l'image.
+      if (this.el.dataset.detectGrid === "true") {
+        const img = this.el.querySelector("img");
+        whenLoaded(img)
+          .then((im) => detectGrid(im))
+          .then((g) => this.pushEvent("grid_detected", g ? { cell: g.cell_w / img.naturalWidth } : {}))
+          .catch(() => this.pushEvent("grid_detected", {}));
+      }
+      this.el.addEventListener("click", (e) => {
+        if (this.el.dataset.placing !== "true") return;
+        if (e.target.closest("[data-piece], button")) return;
+        this.pushEvent("board_click", frac(e));
+      });
+    },
+  };
+
   const StatBlockOCR = {
     mounted() {
       const input = this.el.querySelector("input[type=file]");
@@ -983,7 +1080,7 @@
     if (!meta || !window.LiveView) return;
     const liveSocket = new LiveView.LiveSocket("/live", Phoenix.Socket, {
       params: { _csrf_token: meta.getAttribute("content") },
-      hooks: { GridCalibrator, CardPreview, StatBlockOCR, FocusPicker },
+      hooks: { GridCalibrator, CardPreview, StatBlockOCR, FocusPicker, DungeonBoard },
     });
     liveSocket.connect();
     window.liveSocket = liveSocket;

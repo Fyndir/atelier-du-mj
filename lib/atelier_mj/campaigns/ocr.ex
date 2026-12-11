@@ -156,6 +156,7 @@ defmodule AtelierMj.Campaigns.Ocr do
     words
     |> Enum.chunk_by(&elem(&1.key, 0))
     |> Enum.flat_map(&block_lines(&1, page_w))
+    |> columns_in_order(page_w)
     |> Enum.flat_map(fn ws ->
       conf = Enum.sum(Enum.map(ws, & &1.conf)) / length(ws)
       y = ws |> Enum.map(& &1.y) |> Enum.min()
@@ -184,6 +185,43 @@ defmodule AtelierMj.Campaigns.Ocr do
             }
           ]
       end
+    end)
+  end
+
+  # Ordre de lecture d'une page sur deux colonnes : l'OCR rend parfois un bloc de
+  # la colonne de droite avant celui de gauche (« V. CONSTELLATION DE L'AËDE »
+  # avant « III. »). Entre deux lignes pleine largeur, la colonne de gauche passe
+  # d'abord ; l'ordre dans chaque colonne ne change pas.
+  defp columns_in_order(lines, nil), do: lines
+
+  defp columns_in_order(lines, page_w) do
+    mid = page_w / 2
+    margin = page_w * 0.04
+    left? = fn ws -> hd(ws).x < mid end
+
+    full? = fn ws ->
+      x0 = ws |> Enum.map(& &1.x) |> Enum.min()
+      x1 = ws |> Enum.map(&(&1.x + &1.w)) |> Enum.max()
+      x0 < mid - margin and x1 > mid + margin
+    end
+
+    lines
+    |> Enum.chunk_while(
+      [],
+      fn ws, acc ->
+        if full?.(ws), do: {:cont, Enum.reverse(acc), [ws]}, else: {:cont, [ws | acc]}
+      end,
+      &{:cont, Enum.reverse(&1), []}
+    )
+    |> Enum.flat_map(fn band ->
+      {full, rest} =
+        case band do
+          [first | tail] -> if full?.(first), do: {[first], tail}, else: {[], band}
+          [] -> {[], []}
+        end
+
+      {left, right} = Enum.split_with(rest, left?)
+      full ++ left ++ right
     end)
   end
 

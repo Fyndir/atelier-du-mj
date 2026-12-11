@@ -37,6 +37,19 @@ defmodule AtelierMj.PrintingTest do
   end
 
   describe "Tiler.plan/1" do
+    test "pleine page : tuiles de la taille de la feuille, bord à bord" do
+      assert {:ok, plan} = Tiler.plan(params(%{full_page: true}))
+      # 10 × 15 cases d'un pouce sur A4 (8,268 × 11,693 po) : 2 × 2 feuilles.
+      assert {plan.cols, plan.rows} == {2, 2}
+      [a1, a2, b1, _] = plan.tiles
+      assert_in_delta a1.width_in, 8.268, 1.0e-6
+      assert_in_delta a1.height_in, 11.693, 1.0e-6
+      # La feuille suivante reprend exactement où la précédente s'arrête.
+      assert_in_delta a2.src_x, a1.src_x + a1.src_w, 1.0e-6
+      assert_in_delta b1.src_y, a1.src_y + a1.src_h, 1.0e-6
+      assert_in_delta a2.width_in, 10 - 8.268, 1.0e-6
+    end
+
     test "découpe alignée sur la grille, 1 case = 1 pouce" do
       assert {:ok, plan} = Tiler.plan(params(%{}))
       # A4 - 2×0,25 po = 7,77 × 11,19 po → 7 × 11 cases par tuile.
