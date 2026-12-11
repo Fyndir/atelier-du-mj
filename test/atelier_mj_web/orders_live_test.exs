@@ -28,6 +28,19 @@ defmodule AtelierMjWeb.OrdersLiveTest do
     |> render_submit()
 
     assert render(view) =~ "Ouvrir le panier The Game Crafter"
+
+    # Régénérer : mêmes options, nouveau jeu, l'ancien supprimé chez l'imprimeur.
+    html = view |> element("#order-box-regenerate") |> render_click()
+    assert html =~ "Supprimer l&#39;ancien jeu"
+
+    view
+    |> form("#order-box-form", order: %{username: "mj", password: "pw"})
+    |> render_submit()
+
+    assert [{:delete_game, "game-" <> _}] =
+             Enum.filter(FakePrinter.calls(), &match?({:delete_game, _}, &1))
+
+    assert render(view) =~ "Ancien jeu supprimé"
   end
 
   describe "pages d'export" do

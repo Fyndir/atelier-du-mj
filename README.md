@@ -105,6 +105,11 @@ et mis dans un **panier** : vous vérifiez les épreuves et **payez sur leur sit
 L'identifiant et le mot de passe TGC sont demandés à chaque commande et **jamais
 enregistrés**.
 
+**Régénérer la commande** (après avoir calibré un plan, ajouté une carte…) : le bouton
+sous la dernière commande en relance une avec les mêmes options et, case cochée,
+supprime l'ancien jeu chez TGC une fois le nouveau prêt. Les tableaux de référence
+rattachés à une carte (domaines d'un dieu…) partent avec elle.
+
 **Écrire au feutre effaçable** sur les plans et les cartes : cochez « Surfacing ›
 UV coating » sur la page du jeu chez TGC avant de payer (≈ 0,25 $ par planche) ;
 leur API ne permet pas de l'activer à distance, l'application vous le rappelle.

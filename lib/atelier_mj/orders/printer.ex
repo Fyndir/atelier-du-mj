@@ -12,4 +12,5 @@ defmodule AtelierMj.Orders.Printer do
   @callback find_part(session, String.t()) :: {:ok, map | nil} | {:error, term}
   @callback game(session, String.t()) :: {:ok, map} | {:error, term}
   @callback cart_with(session, String.t()) :: {:ok, String.t()} | {:error, term}
+  @callback delete_game(session, String.t()) :: :ok | {:error, term}
 end

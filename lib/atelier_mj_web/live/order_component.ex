@@ -18,7 +18,15 @@ defmodule AtelierMjWeb.OrderComponent do
 
   @impl true
   def mount(socket) do
-    {:ok, assign(socket, open: false, error: nil, summary: nil, format: "poker")}
+    {:ok,
+     assign(socket,
+       open: false,
+       error: nil,
+       summary: nil,
+       format: "poker",
+       markers: true,
+       replace: nil
+     )}
   end
 
   @impl true
@@ -40,20 +48,27 @@ defmodule AtelierMjWeb.OrderComponent do
   @impl true
   def handle_event("toggle", _params, socket) do
     socket =
-      if socket.assigns.open do
-        assign(socket, open: false)
-      else
-        {:ok, contents} =
-          Orders.contents(
-            socket.assigns.current_user,
-            socket.assigns.subject,
-            socket.assigns.subject_id
-          )
-
-        assign(socket, open: true, summary: Orders.summary(contents, socket.assigns.format))
-      end
+      if socket.assigns.open,
+        do: assign(socket, open: false),
+        else: open_panel(assign(socket, replace: nil, format: "poker", markers: true))
 
     {:noreply, socket}
+  end
+
+  # Nouvelle commande avec les options de la précédente (contenu relu : plans
+  # calibrés, cartes ajoutées depuis…), qui la remplace chez l'imprimeur.
+  def handle_event("regenerate", _params, socket) do
+    order = socket.assigns.order
+    options = order.options || %{}
+
+    {:noreply,
+     socket
+     |> assign(
+       replace: order.game_id && order.id,
+       format: options["format"] || "poker",
+       markers: options["markers"] != false
+     )
+     |> open_panel()}
   end
 
   def handle_event("submit", %{"order" => params}, socket) do
@@ -72,6 +87,12 @@ defmodule AtelierMjWeb.OrderComponent do
       {:error, _} ->
         {:noreply, assign(socket, error: "Commande impossible.")}
     end
+  end
+
+  defp open_panel(socket) do
+    a = socket.assigns
+    {:ok, contents} = Orders.contents(a.current_user, a.subject, a.subject_id)
+    assign(socket, open: true, summary: Orders.summary(contents, a.format))
   end
 
   @impl true
@@ -100,6 +121,16 @@ defmodule AtelierMjWeb.OrderComponent do
         <ul :if={@order.warnings != []} class="warnings">
           <li :for={w <- @order.warnings}>{w}</li>
         </ul>
+        <button
+          :if={@order.status in ~w(done failed)}
+          type="button"
+          class="btn"
+          phx-click="regenerate"
+          phx-target={@myself}
+          id={"#{@id}-regenerate"}
+        >
+          🔄 Régénérer la commande
+        </button>
       </div>
 
       <div :if={@open} class="order-panel" id={"#{@id}-panel"}>
@@ -116,7 +147,7 @@ defmodule AtelierMjWeb.OrderComponent do
           <li :for={b <- @summary.boards}>{b}</li>
           <li :if={@summary.boards == []}>Aucun plan calibré.</li>
           <li :for={u <- @summary.uncalibrated} class="muted">{u} : plan non calibré, ignoré</li>
-          <li>{@summary.cards} carte(s) (PNJ, monstres, objets, points d'intérêt)</li>
+          <li>{@summary.cards} carte(s) (PNJ, monstres, objets, tableaux, points d'intérêt)</li>
           <li :if={@summary.gm_cards > 0}>{@summary.gm_cards} carte(s) d'aide du MJ (mini)</li>
           <li>{@summary.tokens} jeton(s) prédécoupé(s) de 1 po</li>
           <li :if={@summary.big_tokens != []} class="muted">
@@ -142,15 +173,27 @@ defmodule AtelierMjWeb.OrderComponent do
           <div class="field">
             <label for={"#{@id}-format"}>Format des cartes</label>
             <select name="order[format]" id={"#{@id}-format"}>
-              <option value="poker">Poker (2,5 × 3,5 po)</option>
-              <option value="tarot">Tarot (2,75 × 4,75 po)</option>
-              <option value="mini">Mini (1,75 × 2,5 po)</option>
+              <option value="poker" selected={@format == "poker"}>Poker (2,5 × 3,5 po)</option>
+              <option value="tarot" selected={@format == "tarot"}>Tarot (2,75 × 4,75 po)</option>
+              <option value="mini" selected={@format == "mini"}>Mini (1,75 × 2,5 po)</option>
             </select>
           </div>
           <label class="checkbox">
-            <input type="checkbox" name="order[markers]" value="true" checked />
+            <input type="checkbox" name="order[markers]" value="true" checked={@markers} />
             Ajouter des feutres effaçables
           </label>
+          <%= if @replace do %>
+            <input type="hidden" name="order[replace]" value={@replace} />
+            <label class="checkbox">
+              <input
+                type="checkbox"
+                name="order[delete_previous]"
+                value="true"
+                checked
+                id={"#{@id}-delete-previous"}
+              /> Supprimer l'ancien jeu chez The Game Crafter une fois le nouveau prêt
+            </label>
+          <% end %>
           <div class="field">
             <label for={"#{@id}-username"}>Identifiant The Game Crafter</label>
             <input

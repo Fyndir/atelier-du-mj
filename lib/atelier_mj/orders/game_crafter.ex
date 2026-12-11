@@ -76,11 +76,30 @@ defmodule AtelierMj.Orders.GameCrafter do
     end
   end
 
+  @impl true
+  def delete_game(s, id) do
+    case request(
+           :delete,
+           "/game/#{id}?" <> URI.encode_query(session_id: s.session_id),
+           nil,
+           nil,
+           20_000
+         ) do
+      {:ok, _} -> :ok
+      error -> error
+    end
+  end
+
   # --- HTTP -----------------------------------------------------------------------------------
 
   defp items(%{"items" => items}) when is_list(items), do: items
   defp items(list) when is_list(list), do: list
   defp items(_), do: []
+
+  # Le catalogue donne ses adresses de création avec le préfixe de l'API
+  # (« /api/boxtop ») : ne pas le doubler.
+  @doc false
+  def url(path), do: @base <> String.replace_prefix(path, "/api/", "/")
 
   defp get(path, params) do
     query = if params == [], do: "", else: "?" <> URI.encode_query(params)
@@ -93,11 +112,11 @@ defmodule AtelierMj.Orders.GameCrafter do
   defp request(method, path, type, body, timeout \\ 120_000) do
     {:ok, _} = Application.ensure_all_started(:inets)
     {:ok, _} = Application.ensure_all_started(:ssl)
-    url = String.to_charlist(@base <> path)
+    url = String.to_charlist(url(path))
     headers = [{~c"user-agent", ~c"AtelierDuMJ/0.1"}, {~c"accept", ~c"application/json"}]
 
     req =
-      if method == :get,
+      if method in [:get, :delete],
         do: {url, headers},
         else: {url, headers, String.to_charlist(type), body}
 
