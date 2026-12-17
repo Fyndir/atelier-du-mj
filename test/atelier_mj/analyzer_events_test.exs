@@ -532,4 +532,39 @@ defmodule AtelierMj.AnalyzerEventsTest do
     refute by["Ogre"]
     assert %{"count" => 1, "location" => "A3. La caverne"} = by["Harpie"]
   end
+
+  test "personnage désigné par son titre : le profil que le texte lui donne, partout" do
+    book =
+      Enum.flat_map(@temple, fn
+        {2, 13, "A1. Geysers bouillonnants"} = l ->
+          [l, {2, 10, "Les vaincus sont amenés devant le roi troglodyte."}]
+
+        {2, 13, "A2. Le portique"} = l ->
+          [
+            l,
+            {2, 10, "Le roi troglodyte siège sur un trône primitif."},
+            {2, 10, "Quant à lui, c'est un troglodyte brutal qui possède un bandeau."}
+          ]
+
+        l ->
+          [l]
+      end)
+
+    images = [%{key: "img-2", page: 2, width: 1100, height: 1500, role: "map", zone: "A"}]
+
+    a =
+      Analyzer.analyze(lines(book), images,
+        creature_names: @names ++ ["Troglodyte", "Troglodyte brutal"]
+      )
+
+    king =
+      for d <- a["dungeons"],
+          l <- d["levels"],
+          c <- l["creatures"],
+          c["named"] == "Roi troglodyte",
+          do: c["name"]
+
+    assert king != []
+    assert Enum.uniq(king) == ["Troglodyte brutal"]
+  end
 end

@@ -155,6 +155,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
       |> add_described_places(lines, levels, statblocks, items, images, by_name)
       |> fill_missing_maps(images, statblocks, items)
       |> place_by_markers(images)
+      |> Enum.map(&same_profile/1)
       |> Enum.map(&named_to_lair/1)
       |> Enum.map(&uniq_named/1)
       |> Enum.with_index(1)
@@ -723,6 +724,46 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
   # Un personnage cité dans deux passages du même lieu (« le roi troglodyte »
   # p. 57 et p. 61) : une seule entrée, la première.
+  # « Le roi troglodyte » cité dans plusieurs lieux, et décrit dans l'un d'eux
+  # comme « un troglodyte brutal » : le même personnage partout, avec ce profil.
+  defp same_profile(d) do
+    creatures = for l <- d["levels"], c <- l["creatures"] || [], is_binary(c["named"]), do: c
+
+    profiles =
+      creatures
+      |> Enum.group_by(& &1["named"])
+      |> Map.new(fn {named, cs} ->
+        best =
+          Enum.max_by(cs, fn c -> length(String.split(normalize_name(c["name"]))) end)
+
+        best_words = String.split(normalize_name(best["name"]))
+
+        variants? =
+          Enum.all?(cs, fn c ->
+            Enum.all?(String.split(normalize_name(c["name"])), &(&1 in best_words))
+          end)
+
+        {named, if(variants?, do: best)}
+      end)
+
+    levels =
+      for l <- d["levels"] do
+        Map.update(l, "creatures", [], fn cs ->
+          Enum.map(cs, fn c ->
+            case is_binary(c["named"]) && profiles[c["named"]] do
+              %{} = best ->
+                %{c | "name" => best["name"]} |> Map.put("statblock", best["statblock"])
+
+              _ ->
+                c
+            end
+          end)
+        end)
+      end
+
+    %{d | "levels" => levels}
+  end
+
   defp uniq_named(d) do
     levels =
       for l <- d["levels"] do
@@ -2645,8 +2686,29 @@ defmodule AtelierMj.Campaigns.Analyzer do
         known_at(List.to_tuple([title | Tuple.to_list(words)]), 0, known, longest) == nil,
         uniq: true do
       name = words |> Tuple.to_list() |> Enum.take(len) |> Enum.join(" ")
-      {entry, String.capitalize(title) <> " " <> name}
+      {own_profile(text, entry, known, longest), String.capitalize(title) <> " " <> name}
     end
+  end
+
+  # « Le roi troglodyte … Quant à lui, c'est un troglodyte brutal » : le profil
+  # dit par le texte, une variante de celui du titre, prime.
+  defp own_profile(text, entry, known, longest) do
+    base = String.split(normalize_name(entry.name))
+
+    ~r/(?:c['’]est|il s['’]agit d['’])\s*une?\s+((?:[\p{L}'’-]+\s*){1,4})/iu
+    |> Regex.scan(text, capture: :all_but_first)
+    |> Enum.find_value(entry, fn [rest] ->
+      words = rest |> normalize_name() |> String.split() |> List.to_tuple()
+
+      case known_at(words, 0, known, longest) do
+        {0, _len, other} ->
+          own = String.split(normalize_name(other.name))
+          if other.name != entry.name and Enum.all?(base, &(&1 in own)), do: other
+
+        _ ->
+          nil
+      end
+    end)
   end
 
   defp plural_word?(rest, name) do
