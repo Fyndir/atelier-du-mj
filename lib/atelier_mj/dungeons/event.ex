@@ -13,6 +13,7 @@ defmodule AtelierMj.Dungeons.Event do
     belongs_to :dungeon, AtelierMj.Dungeons.Dungeon
     belongs_to :level, AtelierMj.Dungeons.Level
     has_many :creatures, AtelierMj.Dungeons.EventCreature
+    has_many :items, AtelierMj.Dungeons.EventItem
 
     timestamps(type: :utc_datetime)
   end

@@ -470,6 +470,17 @@ defmodule AtelierMj.Campaigns do
             )
           end
 
+          st =
+            if card,
+              do:
+                Map.update(
+                  st,
+                  :item_links,
+                  [{level.id, card, entry}],
+                  &[{level.id, card, entry} | &1]
+                ),
+              else: st
+
           tables = if entry["item"], do: (items[entry["item"]] || %{})["tables"], else: nil
           if card, do: add_tables(st, dungeon.id, level.id, tables, :item), else: st
         end)
@@ -478,6 +489,7 @@ defmodule AtelierMj.Campaigns do
     # Créatures rattachées à leurs lieux ; un lieu rangé sur un autre plan y
     # emmène ses créatures.
     st = link_creatures(st, dungeon)
+    st = link_items(st, dungeon)
 
     # Points d'intérêt numérotés comme leurs codes (O7 avant O8, même rangé
     # sur un autre plan).
@@ -671,6 +683,29 @@ defmodule AtelierMj.Campaigns do
     end)
 
     Map.put(st, :creature_links, [])
+  end
+
+  # Objets rattachés au lieu où le livre les place (« O8 : la corne de
+  # Balmytria ») ; un lieu rangé sur un autre plan y emmène ses objets.
+  defp link_items(st, dungeon) do
+    by_title = Map.new(Dungeons.list_events(dungeon), &{event_key(&1.title), &1})
+
+    for {level_id, card, entry} <- Enum.reverse(st[:item_links] || []),
+        label <- String.split(entry["location"] || "", " ; ", trim: true),
+        event = by_title[event_key(label)],
+        uniq: true do
+      {event, card, level_id}
+    end
+    |> Enum.each(fn {event, card, level_id} ->
+      Dungeons.link_item(event, card, true, sync: false)
+
+      if level_id != event.level_id do
+        Dungeons.shift_item(st.user, event.level_id, card, :add)
+        Dungeons.shift_item(st.user, level_id, card, :remove)
+      end
+    end)
+
+    Map.put(st, :item_links, [])
   end
 
   defp creature_places(creature) do

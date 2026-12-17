@@ -41,6 +41,15 @@ if config_env() == :prod do
       Générez-en une avec : openssl rand -base64 48
       """
 
+  if byte_size(secret_key_base) < 64 do
+    raise """
+    SECRET_KEY_BASE est trop courte (#{byte_size(secret_key_base)} caractères, 64 minimum).
+    Générez-en une avec : openssl rand -base64 48
+    Dans .env, évitez les « $ » (docker compose les lit comme des variables)
+    ou mettez la valeur entre apostrophes.
+    """
+  end
+
   host = System.get_env("PHX_HOST") || "localhost"
   port = String.to_integer(System.get_env("PORT") || "4000")
 
