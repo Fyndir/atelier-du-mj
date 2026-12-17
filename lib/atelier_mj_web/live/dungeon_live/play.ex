@@ -74,6 +74,7 @@ defmodule AtelierMjWeb.DungeonLive.Play do
       all_events: all_events,
       events: events,
       event_creatures: Dungeons.creatures_by_event(dungeon),
+      event_items: Dungeons.items_by_event(dungeon),
       monsters: if(level, do: Dungeons.level_cards(user, level, :npc), else: []),
       items: if(level, do: Dungeons.level_cards(user, level, :item), else: []),
       pieces: if(level, do: Dungeons.list_pieces(level), else: []),
@@ -485,6 +486,7 @@ defmodule AtelierMjWeb.DungeonLive.Play do
       items={@items}
       all_events={@all_events}
       creatures={@event_creatures[@selected.id] || []}
+      linked_items={@event_items[@selected.id] || []}
       has_map={@level.map != nil}
       levels={@dungeon.levels}
     />
@@ -500,7 +502,11 @@ defmodule AtelierMjWeb.DungeonLive.Play do
             do: Enum.map(assigns.creatures, &{&1.card, &1.count}),
             else: Links.monsters(assigns.event.text, assigns.monsters)
           ),
-        found_items: Links.items(assigns.event.text, assigns.items),
+        found_items:
+          if(assigns.linked_items != [],
+            do: Enum.map(assigns.linked_items, & &1.card),
+            else: Links.items(assigns.event.text, assigns.items)
+          ),
         refs: Links.refs(assigns.event.text, assigns.all_events, assigns.event)
       )
 

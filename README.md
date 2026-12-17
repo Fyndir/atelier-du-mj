@@ -282,6 +282,12 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
+Docker Desktop (ou le démon Docker) doit être démarré. Dans `.env`, évitez le
+caractère `$` dans les valeurs (docker compose le lit comme une variable et
+tronque la valeur sans erreur) ou mettez la valeur entre apostrophes.
+`SECRET_KEY_BASE` doit faire au moins 64 caractères : `openssl rand -base64 48`
+en donne une valide.
+
 L'application est disponible sur <http://localhost:4000>. Connectez-vous avec
 `ADMIN_EMAIL` / `ADMIN_PASSWORD`, puis créez les comptes des joueurs dans
 **Utilisateurs**.

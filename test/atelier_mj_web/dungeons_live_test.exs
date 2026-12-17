@@ -260,5 +260,18 @@ defmodule AtelierMjWeb.DungeonsLiveTest do
 
     assert Dungeons.list_event_creatures(o7) == []
     assert names.(bas) == []
+
+    # Objets du point : ajout puis retrait.
+    {:ok, corne} = Cards.create_card(user, %{kind: "item", name: "Corne", data: %{}})
+    {:ok, view, _html} = live(conn, ~p"/dungeons/#{d.id}")
+    view |> form("#event-item-add-#{o7.id}", %{card_id: corne.id}) |> render_change()
+    assert [%{card: %{name: "Corne"}}] = Dungeons.list_event_items(o7)
+    assert view |> element("#event-items-#{o7.id}") |> render() =~ "Corne"
+
+    view
+    |> element(~s(#event-items-#{o7.id} button[aria-label="Retirer Corne"]))
+    |> render_click()
+
+    assert Dungeons.list_event_items(o7) == []
   end
 end

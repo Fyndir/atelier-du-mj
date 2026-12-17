@@ -9,7 +9,7 @@ defmodule AtelierMj.Dungeons do
   require Logger
 
   alias AtelierMj.{Cards, Maps, Repo, Storage, Tokens}
-  alias AtelierMj.Dungeons.{Dungeon, Event, EventCreature, Level, Piece}
+  alias AtelierMj.Dungeons.{Dungeon, Event, EventCreature, EventItem, Level, Piece}
 
   @max_levels 20
 
@@ -349,6 +349,11 @@ defmodule AtelierMj.Dungeons do
           shift_creature(user, event.level_id, c.card, -c.count)
           shift_creature(user, updated.level_id, c.card, c.count)
         end
+
+        for i <- list_event_items(updated) do
+          shift_item(user, event.level_id, i.card, :remove)
+          shift_item(user, updated.level_id, i.card, :add)
+        end
       end
 
       {:ok, updated}
@@ -457,6 +462,83 @@ defmodule AtelierMj.Dungeons do
     end
   end
 
+  # --- Objets des points d'intérêt ---------------------------------------------------
+
+  @doc "Objets des points d'intérêt du donjon, par point : `%{event_id => [objet]}`."
+  def items_by_event(%Dungeon{id: id}) do
+    Repo.all(
+      from i in EventItem,
+        join: e in assoc(i, :event),
+        join: card in assoc(i, :card),
+        where: e.dungeon_id == ^id,
+        order_by: [card.name, i.id],
+        preload: [card: card]
+    )
+    |> Enum.group_by(& &1.event_id)
+  end
+
+  @doc "Objets d'un point d'intérêt, avec leur carte."
+  def list_event_items(%Event{id: id}) do
+    Repo.all(
+      from i in EventItem,
+        join: card in assoc(i, :card),
+        where: i.event_id == ^id,
+        order_by: [card.name, i.id],
+        preload: [card: card]
+    )
+  end
+
+  @doc """
+  Ajoute (`true`) ou retire (`false`) un objet d'un point d'intérêt ; sa carte
+  suit sur l'étage du point.
+  """
+  def set_event_item(user, %Event{} = event, card_id, present?) do
+    case Cards.get_card(user, card_id) do
+      nil ->
+        {:error, :not_found}
+
+      card ->
+        link_item(event, card, present?, sync: true)
+        {:ok, list_event_items(event)}
+    end
+  end
+
+  @doc false
+  # `sync: false` (import) : l'étage a déjà la carte.
+  def link_item(%Event{} = event, card, present?, opts \\ []) do
+    current = Repo.get_by(EventItem, event_id: event.id, card_id: card.id)
+
+    case {present?, current} do
+      {true, nil} -> Repo.insert!(%EventItem{event_id: event.id, card_id: card.id})
+      {false, %EventItem{}} -> Repo.delete!(current)
+      _ -> :ok
+    end
+
+    if Keyword.get(opts, :sync, true) and present? != (current != nil),
+      do: shift_item(owner(event), event.level_id, card, if(present?, do: :add, else: :remove))
+
+    :ok
+  end
+
+  @doc false
+  # Arrivée ou départ d'un objet sur un étage : sa carte y est tant qu'un point
+  # de l'étage le garde.
+  def shift_item(_user, nil, _card, _how), do: :ok
+
+  def shift_item(user, level_id, card, :add),
+    do: add_card(user, Repo.get!(Level, level_id), card.id, :item)
+
+  def shift_item(user, level_id, card, :remove) do
+    held? =
+      Repo.exists?(
+        from i in EventItem,
+          join: e in assoc(i, :event),
+          where: e.level_id == ^level_id and i.card_id == ^card.id
+      )
+
+    if held?, do: :ok, else: remove_card(user, Repo.get!(Level, level_id), card.id, :item)
+  end
+
   defp creature_on_level?(level_id, card_id) do
     Repo.exists?(
       from c in EventCreature,
@@ -508,6 +590,11 @@ defmodule AtelierMj.Dungeons do
     for c <- list_event_creatures(event) do
       Repo.delete!(c)
       shift_creature(user, event.level_id, c.card, -c.count)
+    end
+
+    for i <- list_event_items(event) do
+      Repo.delete!(i)
+      shift_item(user, event.level_id, i.card, :remove)
     end
 
     Repo.transaction(fn ->

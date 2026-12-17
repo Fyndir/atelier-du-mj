@@ -186,4 +186,32 @@ defmodule AtelierMj.DungeonsTest do
     {:ok, _} = Dungeons.delete_event(o7)
     assert quantity.(bas) == {0, false}
   end
+
+  test "objets d'un point d'intérêt : sur son étage, le suivent", %{user: user} do
+    {:ok, d} = Dungeons.create_dungeon(user, %{"name" => "Temple", "levels" => "2"})
+    [haut, bas] = d.levels
+    {:ok, corne} = Cards.create_card(user, %{kind: "item", name: "Corne", data: %{}})
+    {:ok, o7} = Dungeons.add_event(d, %{"title" => "O7. Grotte", "level_id" => haut.id})
+    {:ok, o8} = Dungeons.add_event(d, %{"title" => "O8. Chambre", "level_id" => haut.id})
+
+    on? = fn level ->
+      level = Dungeons.get_level(user, d.id, level.id)
+      "Corne" in Enum.map(Dungeons.level_cards(user, level, :item), & &1.name)
+    end
+
+    {:ok, [_]} = Dungeons.set_event_item(user, o7, corne.id, true)
+    {:ok, [_]} = Dungeons.set_event_item(user, o8, corne.id, true)
+    assert on?.(haut)
+    assert [%{card: %{name: "Corne"}}] = Dungeons.items_by_event(d)[o7.id]
+
+    # O7 descend avec sa corne ; O8 garde la sienne en haut.
+    {:ok, o7} = Dungeons.update_event(o7, %{"level_id" => bas.id})
+    assert on?.(haut) and on?.(bas)
+
+    {:ok, []} = Dungeons.set_event_item(user, o8, corne.id, false)
+    refute on?.(haut)
+
+    {:ok, _} = Dungeons.delete_event(o7)
+    refute on?.(bas)
+  end
 end

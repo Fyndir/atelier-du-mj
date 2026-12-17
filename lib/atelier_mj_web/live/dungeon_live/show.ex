@@ -274,6 +274,17 @@ defmodule AtelierMjWeb.DungeonLive.Show do
     end
   end
 
+  # Objets d'un point d'intérêt : ajout ou retrait.
+  def handle_event("set_item", %{"event_id" => eid, "card_id" => cid} = params, socket) do
+    with {cid, ""} <- Integer.parse(cid),
+         %{} = event <- Dungeons.get_event(socket.assigns.dungeon, eid) do
+      Dungeons.set_event_item(socket.assigns.current_user, event, cid, params["remove"] == nil)
+      {:noreply, reload(socket)}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
   @impl true
   def handle_async(:import_card, {:ok, {role, {:ok, parsed}}}, socket) do
     user = socket.assigns.current_user
@@ -430,6 +441,12 @@ defmodule AtelierMjWeb.DungeonLive.Show do
     assign(socket,
       events: Dungeons.list_events(dungeon),
       event_creatures: Dungeons.creatures_by_event(dungeon),
+      event_items: Dungeons.items_by_event(dungeon),
+      item_choices:
+        socket.assigns.current_user
+        |> Cards.list_cards()
+        |> Enum.filter(&(&1.kind == "item"))
+        |> Enum.sort_by(&String.downcase(&1.name)),
       creature_choices:
         socket.assigns.current_user
         |> Cards.list_cards()
@@ -844,6 +861,30 @@ defmodule AtelierMjWeb.DungeonLive.Show do
             <select name="card_id" aria-label="Ajouter une créature">
               <option value="">+ Créature…</option>
               <option :for={card <- @creature_choices} value={card.id}>{card.name}</option>
+            </select>
+          </form>
+        </div>
+        <div class="event-creatures event-items" id={"event-items-#{e.id}"}>
+          <span class="small muted">Objets :</span>
+          <span :for={i <- @event_items[e.id] || []} class="event-creature" id={"event-item-#{i.id}"}>
+            <.link navigate={~p"/cards/#{i.card_id}"}>{i.card.name}</.link>
+            <button
+              type="button"
+              class="btn btn-small"
+              phx-click="set_item"
+              phx-value-event_id={e.id}
+              phx-value-card_id={i.card_id}
+              phx-value-remove="1"
+              aria-label={"Retirer #{i.card.name}"}
+            >
+              ✕
+            </button>
+          </span>
+          <form class="event-creature-add" id={"event-item-add-#{e.id}"} phx-change="set_item">
+            <input type="hidden" name="event_id" value={e.id} />
+            <select name="card_id" aria-label="Ajouter un objet">
+              <option value="">+ Objet…</option>
+              <option :for={card <- @item_choices} value={card.id}>{card.name}</option>
             </select>
           </form>
         </div>
