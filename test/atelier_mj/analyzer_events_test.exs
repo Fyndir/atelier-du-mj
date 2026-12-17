@@ -567,4 +567,30 @@ defmodule AtelierMj.AnalyzerEventsTest do
     assert king != []
     assert Enum.uniq(king) == ["Troglodyte brutal"]
   end
+
+  test "avancement de l'analyse : étapes croissantes, avec leur message" do
+    parent = self()
+    images = [%{key: "img-2", page: 2, width: 1100, height: 1500, role: "map", zone: "A"}]
+
+    Analyzer.analyze(lines(@temple), images,
+      creature_names: @names,
+      on_step: fn f, message -> send(parent, {:step, f, message}) end
+    )
+
+    steps = collect_steps([])
+    fractions = Enum.map(steps, &elem(&1, 0))
+
+    assert length(steps) >= 5
+    assert fractions == Enum.sort(fractions)
+    assert Enum.all?(fractions, &(&1 >= 0 and &1 <= 1))
+    assert Enum.any?(steps, fn {_, m} -> m =~ "chapitre" end)
+  end
+
+  defp collect_steps(acc) do
+    receive do
+      {:step, f, m} -> collect_steps([{f, m} | acc])
+    after
+      0 -> Enum.reverse(acc)
+    end
+  end
 end
