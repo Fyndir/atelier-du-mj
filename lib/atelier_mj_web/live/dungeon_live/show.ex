@@ -198,12 +198,17 @@ defmodule AtelierMjWeb.DungeonLive.Show do
   end
 
   def handle_event("new_card", %{"kind" => kind, "role" => role}, socket)
-      when kind in ~w(monster npc minor_npc item) do
+      when kind in ~w(monster npc minor_npc item table) do
     with_level(socket, fn level ->
       {:ok, card} =
         Cards.create_card(socket.assigns.current_user, %{
           kind: kind,
-          name: if(kind == "item", do: "Nouvel objet", else: "Nouveau PNJ"),
+          name:
+            case kind do
+              "item" -> "Nouvel objet"
+              "table" -> "Nouveau tableau"
+              _ -> "Nouveau PNJ"
+            end,
           data: Card.normalize(kind, %{})
         })
 
@@ -373,6 +378,7 @@ defmodule AtelierMjWeb.DungeonLive.Show do
   # --- Interne ------------------------------------------------------------------------------
 
   defp role("item"), do: :item
+  defp role("table"), do: :table
   defp role(_), do: :npc
 
   defp elem_or({n, _}, _default), do: n
@@ -466,8 +472,10 @@ defmodule AtelierMjWeb.DungeonLive.Show do
         tokens: tokens,
         npcs: Dungeons.level_cards(user, level, :npc),
         items: Dungeons.level_cards(user, level, :item),
+        tables: Dungeons.level_cards(user, level, :table),
         npc_choices: Enum.filter(all_cards, &Card.stat_block?(&1.kind)),
         item_choices: Enum.filter(all_cards, &(&1.kind == "item")),
+        table_choices: Enum.filter(all_cards, &(&1.kind == "table")),
         maps: Maps.list_maps(user)
       )
     else
@@ -478,8 +486,10 @@ defmodule AtelierMjWeb.DungeonLive.Show do
         tokens: [],
         npcs: [],
         items: [],
+        tables: [],
         npc_choices: [],
         item_choices: [],
+        table_choices: [],
         maps: []
       )
     end
@@ -744,6 +754,17 @@ defmodule AtelierMjWeb.DungeonLive.Show do
           new_kinds={[{"Objet vierge", "item"}]}
           token_button={false}
         />
+
+        <%!-- Tableaux de référence --%>
+        <.card_section
+          id="level-tables"
+          title="Tableaux de référence"
+          role="table"
+          cards={@tables}
+          choices={@table_choices}
+          new_kinds={[{"Tableau vierge", "table"}]}
+          import={false}
+        />
       </div>
     </div>
 
@@ -860,6 +881,7 @@ defmodule AtelierMjWeb.DungeonLive.Show do
   attr :importing, :boolean, default: false
   attr :new_kinds, :list, required: true
   attr :token_button, :boolean, default: false
+  attr :import, :boolean, default: true
 
   defp card_section(assigns) do
     ~H"""
@@ -901,7 +923,7 @@ defmodule AtelierMjWeb.DungeonLive.Show do
         </select>
         <button type="submit" class="btn btn-small">Ajouter</button>
       </form>
-      <form phx-submit="import_card" class="inline-form" id={"#{@id}-import"}>
+      <form :if={@import} phx-submit="import_card" class="inline-form" id={"#{@id}-import"}>
         <input type="hidden" name="role" value={@role} />
         <input type="text" name="url" placeholder="Lien d'une fiche AideDD" aria-label="Lien AideDD" />
         <button type="submit" class="btn btn-small" disabled={@importing}>

@@ -261,4 +261,30 @@ defmodule AtelierMjWeb.DungeonsLiveTest do
     assert Dungeons.list_event_creatures(o7) == []
     assert names.(bas) == []
   end
+
+  test "tableaux de référence : section à part, sans jeton", %{conn: conn, user: user} do
+    {:ok, d} = Dungeons.create_dungeon(user, %{"name" => "Temple", "levels" => "1"})
+    [level] = d.levels
+    {:ok, table} = Cards.create_card(user, %{kind: "table", name: "Domaine de la vie", data: %{}})
+    {:ok, ogre} = Cards.create_card(user, %{kind: "monster", name: "Ogre", data: %{}})
+
+    # Même ajouté comme PNJ (import), un tableau va parmi les tableaux.
+    {:ok, level} = Dungeons.add_card(user, level, table.id, :npc)
+    {:ok, _} = Dungeons.add_card(user, level, ogre.id, :npc)
+
+    {:ok, view, _html} = live(conn, ~p"/dungeons/#{d.id}")
+    npcs = view |> element("#level-npcs") |> render()
+    tables = view |> element("#level-tables") |> render()
+
+    assert npcs =~ "Ogre"
+    refute npcs =~ "Domaine de la vie"
+    assert tables =~ "Domaine de la vie"
+    refute tables =~ "Jeton"
+
+    view
+    |> element(~s(#level-tables button[aria-label="Retirer Domaine de la vie"]))
+    |> render_click()
+
+    assert Dungeons.level_cards(user, Dungeons.get_level(user, d.id, level.id), :table) == []
+  end
 end
