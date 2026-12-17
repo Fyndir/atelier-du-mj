@@ -27,6 +27,7 @@ defmodule AtelierMjWeb.Router do
     get "/cards", ExportController, :cards
     get "/maps/:id", ExportController, :map
     get "/tokens", ExportController, :tokens
+    get "/punchouts", ExportController, :punchouts
     get "/box", ExportController, :box
   end
 

@@ -78,8 +78,10 @@ defmodule AtelierMj.OrdersTest do
 
     assert [board] = s.boards
     assert board =~ "tapis 8×8 po"
-    assert s.tokens == 5
-    assert s.big_tokens == ["Ogre"]
+    assert s.tokens == 4
+    # L'ogre (2 po) part sur une planche prédécoupée sur mesure.
+    assert s.punch_tokens == 1 and s.punch_sheets == 1
+    assert s.big_tokens == []
     # PNJ, son tableau de référence, point d'intérêt.
     assert s.cards == 3
     assert s.gm_cards == 1
@@ -122,7 +124,7 @@ defmodule AtelierMj.OrdersTest do
     assert order.status == "done", order.message
     assert order.cart_url =~ ~r{^https://www.thegamecrafter.com/make/games/game-}
     assert Enum.any?(order.warnings, &(&1 =~ "UV coating"))
-    assert Enum.any?(order.warnings, &(&1 =~ "Ogre"))
+    assert Enum.any?(order.warnings, &(&1 =~ "planche(s) prédécoupée(s) sur mesure"))
 
     # Le mot de passe n'est conservé nulle part.
     refute inspect(Repo.reload(order)) =~ "secret-tgc"
@@ -151,7 +153,13 @@ defmodule AtelierMj.OrdersTest do
     # Cartes : deck poker (PNJ + point d'intérêt), deck mini (aide du MJ).
     assert Enum.any?(creates, fn {p, x} -> p == "/deck" and x.identity == "PokerDeck" end)
     assert Enum.any?(creates, fn {p, x} -> p == "/deck" and x.identity == "MiniDeck" end)
-    # Jetons : le gobelin en 4 exemplaires, pas l'ogre (2 po).
+    # Jetons : le gobelin en 4 exemplaires (1 po) ; l'ogre (2 po) sur une planche sur mesure.
+    assert [{_, sheet}] =
+             Enum.filter(creates, fn {p, _} -> p == "/api/customcuttwosidedslugged" end)
+
+    assert sheet.identity == "CustomLargePunchout" and sheet.quantity == 1
+    assert sheet.cut_id && sheet.face_id && sheet.back_id
+    assert Enum.any?(calls, &match?({:upload, _, "punchout-1.svg", _}, &1))
     assert [{_, chit}] = Enum.filter(creates, fn {p, _} -> p == "/api/twosidedslugged" end)
     assert chit.name == goblin.name and chit.quantity == 4
     # Dos des decks et du lot de jetons validés (sinon « not proofed » chez TGC).
@@ -181,5 +189,69 @@ defmodule AtelierMj.OrdersTest do
     order = Orders.get_order(user, order.id)
     assert order.status == "failed"
     assert order.message =~ "Connexion refusée"
+  end
+
+  describe "jetons" do
+    alias AtelierMj.Orders.Punchout
+
+    defp tok(id, w, h, shape \\ "square"),
+      do: %{id: id, width_in: w, height_in: h, shape: shape, name: "T#{id}"}
+
+    test "jeton standard selon la forme et la taille" do
+      assert Orders.chit_for(tok(1, 1.0, 1.0)) == "LargeSquareChit"
+      assert Orders.chit_for(tok(1, 0.5, 0.5, "circle")) == "SmallCircleChit"
+      assert Orders.chit_for(tok(1, 0.75, 0.75)) == "MediumSquareChit"
+      assert Orders.chit_for(tok(1, 2.0, 2.0)) == nil
+      # Absent du catalogue de l'imprimeur : planche sur mesure.
+      assert Orders.chit_for(tok(1, 1.0, 1.0, "circle"), ["LargeSquareChit"]) == nil
+    end
+
+    test "plus de 99 exemplaires : plusieurs pièces" do
+      assert Orders.chunks(4) == [4]
+      assert Orders.chunks(150) == [99, 51]
+      assert Orders.chunks(198) == [99, 99]
+    end
+
+    test "planches : sans chevauchement, à distance des bords et entre elles" do
+      {sw, sh} = Punchout.sheet()
+      sheets = Punchout.layout([{tok(1, 3.0, 3.0), 9}, {tok(2, 2.0, 2.0, "circle"), 5}])
+      pieces = List.flatten(sheets)
+      assert length(pieces) == 14
+
+      for sheet <- sheets, a <- sheet do
+        assert a.x >= 0.125 and a.y >= 0.125
+        assert a.x + a.w <= sw - 0.125 and a.y + a.h <= sh - 0.125
+
+        for b <- sheet, b != a do
+          apart =
+            a.x + a.w + 0.125 <= b.x or b.x + b.w + 0.125 <= a.x or
+              a.y + a.h + 0.125 <= b.y or b.y + b.h + 0.125 <= a.y
+
+          assert apart, "#{inspect(a)} trop près de #{inspect(b)}"
+        end
+      end
+
+      # 6 jetons de 3 po par planche (2 × 3), puis le reste avec les 2 po.
+      assert length(hd(sheets)) == 6
+    end
+
+    test "trop grand pour une planche : écarté ; long : tourné" do
+      refute Punchout.fits?(tok(1, 10.0, 10.0))
+      assert [[%{rotated: true, w: 3.0, h: 9.0}]] = Punchout.layout([{tok(1, 9.0, 3.0), 1}])
+      assert [] = Punchout.layout([{tok(1, 10.0, 10.0), 2}])
+    end
+
+    test "verso miroir et tracé de découpe avec attaches" do
+      [[p]] = Punchout.layout([{tok(1, 2.0, 2.0, "circle"), 1}])
+      {sw, _} = Punchout.sheet()
+      assert_in_delta Punchout.mirrored(p).x, sw - p.x - p.w, 1.0e-9
+
+      svg = Punchout.cut_svg([p])
+      assert svg =~ ~s(width="8.2500in")
+      # Un tracé par jeton, en 4 arcs séparés par les attaches.
+      assert length(Regex.scan(~r/<path /, svg)) == 1
+      assert length(Regex.scan(~r/ A /, svg)) == 4
+      refute svg =~ "<image"
+    end
   end
 end

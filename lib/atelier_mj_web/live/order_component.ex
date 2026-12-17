@@ -149,9 +149,12 @@ defmodule AtelierMjWeb.OrderComponent do
           <li :for={u <- @summary.uncalibrated} class="muted">{u} : plan non calibré, ignoré</li>
           <li>{@summary.cards} carte(s) (PNJ, monstres, objets, tableaux, points d'intérêt)</li>
           <li :if={@summary.gm_cards > 0}>{@summary.gm_cards} carte(s) d'aide du MJ (mini)</li>
-          <li>{@summary.tokens} jeton(s) prédécoupé(s) de 1 po</li>
+          <li>{@summary.tokens} jeton(s) prédécoupé(s) standard (½, ¾ ou 1 po, carrés ou ronds)</li>
+          <li :if={@summary.punch_tokens > 0}>
+            {@summary.punch_tokens} grand(s) jeton(s) sur {@summary.punch_sheets} planche(s) prédécoupée(s) sur mesure (8,25 × 10,5 po)
+          </li>
           <li :if={@summary.big_tokens != []} class="muted">
-            Non commandés (plus d'1 po) : {Enum.join(@summary.big_tokens, ", ")}
+            Non commandés (trop grands pour une planche) : {Enum.join(@summary.big_tokens, ", ")}
           </li>
         </ul>
         <p class="hint">
