@@ -28,6 +28,8 @@ defmodule AtelierMj.Campaigns.PdfExtractor do
       :title,
       :subtitle,
       :overview,
+      # Emplacement sur la page (pixels de l'OCR, 200 ppp) : %{"x", "y", "x1", "y1"}.
+      :box,
       markers: [],
       title_words: []
     ]

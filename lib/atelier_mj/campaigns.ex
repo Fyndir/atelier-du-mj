@@ -334,6 +334,7 @@ defmodule AtelierMj.Campaigns do
       warnings: [],
       statblocks: statblocks,
       tables: a["tables"] || [],
+      portraits: a["portraits"] || %{},
       # Plans déjà créés, par image du livre : une carte d'ensemble qui sert aussi
       # de plan à un niveau (Thyléa, les îles) n'est pas dupliquée.
       map_keys: %{},
@@ -883,6 +884,18 @@ defmodule AtelierMj.Campaigns do
         card =
           case Cards.set_base(card, base) do
             {:ok, card} -> card
+            _ -> card
+          end
+
+        # Son portrait légendé dans le livre (« Le Maître des Ombres »).
+        card =
+          with key when is_binary(key) <- st.portraits[named],
+               {:ok, path} <- image_path(st.import, key),
+               {:ok, card} <-
+                 Cards.set_image(card, path, %{credit: "Illustration : #{st.import.filename}"}),
+               {:ok, card} <- Cards.update_card(card, %{plain_back: false}) do
+            card
+          else
             _ -> card
           end
 

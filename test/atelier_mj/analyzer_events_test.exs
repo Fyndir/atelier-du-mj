@@ -616,4 +616,20 @@ defmodule AtelierMj.AnalyzerEventsTest do
     assert %{"location" => "A2. Le portique"} =
              Enum.find(creatures, &(&1["named"] == "Protéus"))
   end
+
+  test "portrait légendé d'un personnage nommé sans fiche (« Héléka »)" do
+    book = @temple ++ [{4, 10, "Galerie de portraits."}, {4, 30, "Héléka"}]
+
+    portrait = %{
+      key: "img-4",
+      page: 4,
+      width: 600,
+      height: 600,
+      role: "art",
+      box: %{"x" => 0, "y" => 0, "x1" => 2000, "y1" => 5000}
+    }
+
+    a = Analyzer.analyze(lines(book), [portrait], creature_names: @names)
+    assert a["portraits"] == %{"Héléka" => "img-4"}
+  end
 end

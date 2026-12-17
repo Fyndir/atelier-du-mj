@@ -301,4 +301,29 @@ defmodule AtelierMj.CampaignImportTest do
     assert [%{name: "Vue d'ensemble", map: %{}} | rest] = dungeon.levels
     assert rest != []
   end
+
+  test "personnage nommé avec son portrait légendé : l'image du livre, pas celle du monstre" do
+    user = user_fixture()
+    {:ok, import} = Campaigns.create_import(user, @pdf, "campagne-test.pdf")
+    import = Campaigns.get_import(user, import.id)
+    [image | _] = import.analysis["images"]
+
+    analysis =
+      import.analysis
+      |> update_in(["dungeons", Access.at(0), "levels", Access.at(0)], fn l ->
+        osric = %{"name" => "Squelette", "count" => 1, "named" => "Osric", "location" => nil}
+        Map.update!(l, "creatures", &(&1 ++ [osric]))
+      end)
+      |> Map.put("portraits", %{"Osric" => image["key"]})
+
+    import = import |> Ecto.Changeset.change(analysis: analysis) |> AtelierMj.Repo.update!()
+    {:ok, _} = Campaigns.generate(user, import, %{"name" => "Brumes", "dungeons" => ["d1"]})
+
+    campaign = Campaigns.get_campaign(user, Campaigns.get_import(user, import.id).campaign_id)
+    [level] = Dungeons.get_dungeon(user, hd(campaign.dungeons).id).levels
+    osric = user |> Dungeons.level_cards(level, :npc) |> Enum.find(&(&1.name == "Osric"))
+
+    assert osric.image_path
+    refute osric.plain_back
+  end
 end

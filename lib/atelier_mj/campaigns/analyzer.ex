@@ -98,16 +98,19 @@ defmodule AtelierMj.Campaigns.Analyzer do
           # Numéros lus sur le plan : [%{"n", "x", "y"}].
           "markers" => Map.get(img, :markers) || [],
           # Grands mots lus sur la carte (son titre), en morceaux.
-          "title_words" => Map.get(img, :title_words) || []
+          "title_words" => Map.get(img, :title_words) || [],
+          "box" => Map.get(img, :box)
         }
       end)
       |> stray_pictures_as_art()
+      |> put_captions(lines)
 
     caps = capitalization(lines)
+    captioned = caption_matches(images, statblocks, items)
 
     statblocks =
       statblocks
-      |> attach_art(images, lines, opts[:page_offset])
+      |> attach_art(images, lines, opts[:page_offset], captioned)
       |> rejoin_names(caps)
       |> mark_characters(caps)
       |> classify_by_appendix(lines, levels)
@@ -115,7 +118,9 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
     {statblocks, tables} = add_tables(statblocks, lines)
 
-    items = attach_item_art(items, images, lines, MapSet.new(statblocks, & &1["image"]))
+    items =
+      attach_item_art(items, images, lines, MapSet.new(statblocks, & &1["image"]), captioned)
+
     {items, item_tables} = item_tables(items, lines, length(tables))
     tables = tables ++ item_tables
 
@@ -230,6 +235,8 @@ defmodule AtelierMj.Campaigns.Analyzer do
       "items" => items,
       "tables" => tables,
       "images" => images,
+      # Portraits légendés des personnages nommés sans fiche : %{nom => image}.
+      "portraits" => named_portraits(images, dungeons, art_used),
       # Cartes d'ensemble (continent, îles, cité), sans grille : celles que
       # l'OCR reconnaît comme telles, même si un niveau s'en sert aussi, et
       # les plans qui ne sont celui d'aucun niveau.
@@ -4739,8 +4746,11 @@ defmodule AtelierMj.Campaigns.Analyzer do
   #    légendée au nom d'une autre fiche ;
   # 5. ailleurs dans le livre, une illustration sous un titre à son nom (la
   #    Reine des Drachmes, dans le chapitre de son repaire).
-  defp attach_art(statblocks, images, lines, offset) do
-    arts = Enum.filter(images, &(&1["role"] == "art"))
+  defp attach_art(statblocks, images, lines, offset, captioned) do
+    # 0. l'illustration légendée à son nom, où qu'elle soit dans le livre ; une
+    #    illustration légendée au nom d'une autre fiche ne lui est jamais donnée.
+    by_caption = for {key, {:sb, id}} <- captioned, into: %{}, do: {id, key}
+    arts = Enum.filter(images, &(&1["role"] == "art" and not Map.has_key?(captioned, &1["key"])))
     names = Enum.map(statblocks, & &1["name"])
     max_w = images |> Enum.map(& &1["width"]) |> Enum.max(fn -> 0 end)
     max_h = images |> Enum.map(& &1["height"]) |> Enum.max(fn -> 0 end)
@@ -4770,60 +4780,64 @@ defmodule AtelierMj.Campaigns.Analyzer do
     end
 
     {result, used} =
-      Enum.map_reduce(statblocks, %{}, fn sb, used ->
-        page = sb["page"]
-        fam = sb["name"]
-        free = Enum.filter(arts, &(not Map.has_key?(used, &1["key"])))
-        others = names -- [sb["name"]]
-        foreign? = fn img -> Enum.any?(others, &captioned_on?.(img["page"], &1)) end
+      Enum.map_reduce(statblocks, %{}, fn
+        %{"id" => id} = sb, used when is_map_key(by_caption, id) ->
+          {Map.put(sb, "image", by_caption[id]), used}
 
-        # Une peinture déjà prise ne sert qu'à la même famille (cerbère et
-        # jeune cerbère, reine myrmex et myrmex supérieur), pas à la voisine
-        # (naïade et ouranie).
-        openers =
-          Enum.filter(
-            arts,
-            &(kin?(Map.get(used, &1["key"], fam), fam) and not faces_other?.(&1, sb))
-          )
+        sb, used ->
+          page = sb["page"]
+          fam = sb["name"]
+          free = Enum.filter(arts, &(not Map.has_key?(used, &1["key"])))
+          others = names -- [sb["name"]]
+          foreign? = fn img -> Enum.any?(others, &captioned_on?.(img["page"], &1)) end
 
-        # Deux fiches différentes sur la page (lion d'or, puis bélier d'or) : la
-        # peinture en vis-à-vis montre la dernière.
-        last_on_page = names_on |> Map.get(page, []) |> List.last()
-
-        facing_art =
-          case facing.(page) do
-            nil ->
-              nil
-
-            other ->
-              if kin?(last_on_page || fam, fam),
-                do: Enum.find(arts, &(&1["page"] == other and full?.(&1)))
-          end
-
-        captioned =
-          free
-          |> Enum.filter(&(&1["page"] in (page - 1)..(page + 1)))
-          |> Enum.sort_by(&abs(&1["page"] - page))
-          |> Enum.find(fn img ->
-            captioned_on?.(img["page"], sb["name"]) and
-              (img["page"] == page or not foreign?.(img))
-          end)
-
-        candidate =
-          opener(sb, openers, arts, statblocks, full?, family) ||
-            facing_art ||
-            captioned ||
-            Enum.find(free, &(&1["page"] == page)) ||
-            Enum.find(
-              free,
-              &(&1["page"] == page - 1 and not foreign?.(&1) and
-                  not (facing.(&1["page"]) == page and not kin?(last_on_page || fam, fam)))
+          # Une peinture déjà prise ne sert qu'à la même famille (cerbère et
+          # jeune cerbère, reine myrmex et myrmex supérieur), pas à la voisine
+          # (naïade et ouranie).
+          openers =
+            Enum.filter(
+              arts,
+              &(kin?(Map.get(used, &1["key"], fam), fam) and not faces_other?.(&1, sb))
             )
 
-        case candidate do
-          nil -> {sb, used}
-          img -> {Map.put(sb, "image", img["key"]), Map.put(used, img["key"], fam)}
-        end
+          # Deux fiches différentes sur la page (lion d'or, puis bélier d'or) : la
+          # peinture en vis-à-vis montre la dernière.
+          last_on_page = names_on |> Map.get(page, []) |> List.last()
+
+          facing_art =
+            case facing.(page) do
+              nil ->
+                nil
+
+              other ->
+                if kin?(last_on_page || fam, fam),
+                  do: Enum.find(arts, &(&1["page"] == other and full?.(&1)))
+            end
+
+          captioned =
+            free
+            |> Enum.filter(&(&1["page"] in (page - 1)..(page + 1)))
+            |> Enum.sort_by(&abs(&1["page"] - page))
+            |> Enum.find(fn img ->
+              captioned_on?.(img["page"], sb["name"]) and
+                (img["page"] == page or not foreign?.(img))
+            end)
+
+          candidate =
+            opener(sb, openers, arts, statblocks, full?, family) ||
+              facing_art ||
+              captioned ||
+              Enum.find(free, &(&1["page"] == page)) ||
+              Enum.find(
+                free,
+                &(&1["page"] == page - 1 and not foreign?.(&1) and
+                    not (facing.(&1["page"]) == page and not kin?(last_on_page || fam, fam)))
+              )
+
+          case candidate do
+            nil -> {sb, used}
+            img -> {Map.put(sb, "image", img["key"]), Map.put(used, img["key"], fam)}
+          end
       end)
 
     titled_art(result, arts, lines, used)
@@ -4891,8 +4905,18 @@ defmodule AtelierMj.Campaigns.Analyzer do
   # Illustration d'un objet : une image de sa page (ou de la suivante) dont la
   # légende ressemble à son nom (« Xiphos de massacre », lu « Aphos de massacre »
   # par l'OCR) ; à défaut, l'image d'une page où l'objet est seul.
-  defp attach_item_art(items, images, lines, used) do
-    arts = Enum.filter(images, &(&1["role"] == "art" and &1["key"] not in used))
+  defp attach_item_art(items, images, lines, used, captioned) do
+    # Illustration légendée à son nom, où qu'elle soit (la corne de Balmytria,
+    # p. 74, loin de sa fiche) ; une illustration légendée pour une autre fiche
+    # n'est jamais prise.
+    by_caption = for {key, {:item, index}} <- captioned, into: %{}, do: {index, key}
+
+    arts =
+      Enum.filter(
+        images,
+        &(&1["role"] == "art" and &1["key"] not in used and not Map.has_key?(captioned, &1["key"]))
+      )
+
     by_page = Enum.group_by(items, & &1["page"])
 
     caption_line = fn it, page ->
@@ -4957,13 +4981,179 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
         pair = if (p = paired[it["index"]]) && p["key"] not in used, do: p
 
-        case pair || captioned || alone do
+        own = if key = by_caption[it["index"]], do: %{"key" => key}
+
+        case own || pair || captioned || alone do
           nil -> {Map.put(it, "image", nil), used}
           img -> {Map.put(it, "image", img["key"]), MapSet.put(used, img["key"])}
         end
       end)
 
     result
+  end
+
+  # --- Légendes des illustrations ----------------------------------------------------------
+  #
+  # Portraits de PNJ et vignettes d'objets portent une légende manuscrite, souvent
+  # sur le dessin (« Versi l'Oracle », « Bouclier doré de Volkan ») : de grandes
+  # lettres, en minuscules, quelques mots. Elle dit qui est sur l'image, mieux que
+  # la page où se trouve l'image (la corne de Balmytria est légendée p. 74, sa
+  # fiche est p. 447).
+
+  # Marge autour de l'image (pixels OCR, 200 ppp) : légende juste au-dessous.
+  @caption_margin 80
+  @caption_stop ~w(les des une aux sur pour dans avec)
+
+  defp put_captions(images, lines) do
+    by_page =
+      for({l, _} <- lines, caption_line?(l), do: l)
+      |> Enum.group_by(& &1.page)
+
+    arts_on = images |> Enum.filter(&(&1["role"] == "art")) |> Enum.group_by(& &1["page"])
+
+    Enum.map(images, fn img ->
+      on_page = Map.get(by_page, img["page"], [])
+
+      near =
+        cond do
+          img["role"] != "art" -> []
+          is_map(img["box"]) -> Enum.filter(on_page, &in_box?(&1, img["box"]))
+          # Sans emplacement (OCR d'avant) : seule illustration de la page.
+          length(Map.get(arts_on, img["page"], [])) == 1 -> on_page
+          true -> []
+        end
+
+      # Plus de deux « légendes » : un tableau dessiné (les courtisans de la
+      # sirène, une liste de sorts), pas le nom de l'image.
+      groups = caption_groups(near)
+      Map.put(img, "captions", if(length(groups) <= 2, do: groups, else: []))
+    end)
+  end
+
+  defp caption_line?(l) do
+    t = String.trim(l.text)
+    words = String.split(t)
+
+    l.h >= 26 and String.length(t) in 3..40 and t =~ ~r/^\p{L}/u and String.upcase(t) != t and
+      not (t =~ ~r/[.:,;»!?]$/u) and length(words) <= 5 and
+      Enum.any?(words, &(String.length(&1) >= 4))
+  end
+
+  defp in_box?(l, box) do
+    cx = (l.x + (l.x1 || l.x)) / 2
+    cy = l.y + l.h / 2
+
+    cx >= box["x"] - @caption_margin and cx <= box["x1"] + @caption_margin and
+      cy >= box["y"] - @caption_margin and cy <= box["y1"] + @caption_margin
+  end
+
+  # Lignes d'une même légende (« Bouclier doré / de Volkan ») réunies.
+  defp caption_groups(lines) do
+    lines
+    |> Enum.sort_by(&{&1.y, &1.x})
+    |> Enum.reduce([], fn
+      l, [[prev | _] = group | rest] ->
+        if l.y - (prev.y + prev.h) <= prev.h and abs(l.x - prev.x) <= 200,
+          do: [[l | group] | rest],
+          else: [[l], group | rest]
+
+      l, [] ->
+        [[l]]
+    end)
+    |> Enum.reverse()
+    |> Enum.map(fn group ->
+      group |> Enum.reverse() |> Enum.map_join(" ", &String.trim(&1.text))
+    end)
+  end
+
+  # Illustrations dont la légende nomme une fiche ou un objet du livre :
+  # %{clé de l'image => {:sb, id} | {:item, index}}.
+  def caption_matches(images, statblocks, items) do
+    cards =
+      for(sb <- statblocks, do: {{:sb, sb["id"]}, sb["name"]}) ++
+        for(it <- items, do: {{:item, it["index"]}, it["name"]})
+
+    for img <- images,
+        captions = img["captions"] || [],
+        captions != [],
+        ref = best_caption_match(captions, cards),
+        ref != nil,
+        into: %{},
+        do: {img["key"], ref}
+  end
+
+  # Nom (parmi `named`, des {réf, nom}) que la légende désigne seul.
+  defp best_caption_match(captions, named) do
+    scored =
+      for {ref, name} <- named,
+          score = captions |> Enum.map(&caption_score(&1, name)) |> Enum.max(),
+          score > 0,
+          do: {score, ref}
+
+    case Enum.sort_by(scored, &elem(&1, 0), :desc) do
+      [{top, ref} | rest] -> if Enum.any?(rest, &(elem(&1, 0) == top)), do: nil, else: ref
+      [] -> nil
+    end
+  end
+
+  # Légende qui nomme `name`, erreurs d'OCR comprises (« Leucler doré de Voban »,
+  # « Le roi Acasle » pour Acaste, roi de Mytros) : un mot d'au moins 4 lettres
+  # presque identique (« Versi », « Balmytria »), et au moins la moitié des mots
+  # de la légende et du nom qui se ressemblent, tous d'un côté (même longueur à 2
+  # lettres près : « Charybde » n'est pas « Char » ; « Seigneur Loup » n'est pas
+  # le Seigneur des Fantômes). Rend la somme des ressemblances, 0 sinon.
+  defp caption_score(caption, name) do
+    c = caption_words(caption)
+    n = caption_words(name)
+
+    likeness = fn w, words ->
+      words
+      |> Enum.filter(&(abs(String.length(&1) - String.length(w)) <= 2))
+      |> Enum.map(&String.jaro_distance(w, &1))
+      |> Enum.filter(&(&1 >= 0.78))
+      |> Enum.max(fn -> 0 end)
+    end
+
+    hits = for w <- c, s = likeness.(w, n), s > 0, do: {w, s}
+    named = Enum.count(n, &(likeness.(&1, c) > 0))
+    anchor? = Enum.any?(hits, fn {w, s} -> String.length(w) >= 4 and s >= 0.88 end)
+
+    # Nom d'un seul mot reconnu : il faut aussi toute la légende (« La Déesse
+    # de Seti », pour Soleil, n'est pas Septia).
+    full? = length(hits) == length(c) or (named == length(n) and length(n) >= 2)
+
+    if c != [] and n != [] and anchor? and full? and 2 * length(hits) >= length(c) and
+         2 * named >= length(n),
+       do: hits |> Enum.map(&elem(&1, 1)) |> Enum.sum(),
+       else: 0
+  end
+
+  defp caption_words(s) do
+    s
+    |> normalize_name()
+    |> String.split()
+    |> Enum.reject(&(String.length(&1) < 3 or &1 in @caption_stop))
+  end
+
+  # Portraits légendés des personnages nommés sans fiche dans le livre
+  # (« Le Maître des Ombres ») : %{nom => clé de l'image}.
+  defp named_portraits(images, dungeons, used) do
+    named =
+      for d <- dungeons,
+          l <- d["levels"],
+          c <- l["creatures"] || [],
+          is_binary(c["named"]),
+          uniq: true,
+          do: {c["named"], c["named"]}
+
+    for img <- images,
+        img["role"] == "art",
+        img["key"] not in used,
+        (img["captions"] || []) != [],
+        name = best_caption_match(img["captions"], named),
+        name != nil,
+        into: %{},
+        do: {name, img["key"]}
   end
 
   # Légende courte dont les mots ressemblent à ceux du nom (erreurs d'OCR comprises).

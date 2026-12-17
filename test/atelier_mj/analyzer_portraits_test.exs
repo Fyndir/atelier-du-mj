@@ -46,4 +46,70 @@ defmodule AtelierMj.AnalyzerPortraitsTest do
 
     assert portraits == %{"Serpent de mer" => "img-16", "Cerbère" => "img-18"}
   end
+
+  # Légende manuscrite posée sur l'illustration (lettres plus grandes que le texte).
+  defp caption(page, text),
+    do: %Line{page: page, x: 100, y: 700, h: 30.0, text: text, x1: 400}
+
+  defp vignette(page),
+    do: %Image{
+      key: "img-#{page}",
+      page: page,
+      width: 600,
+      height: 600,
+      role: "art",
+      box: %{"x" => 0, "y" => 0, "x1" => 800, "y1" => 800}
+    }
+
+  defp item_page(page, name, kind) do
+    [
+      {25, "TRÉSORS"},
+      {10, name},
+      {10, kind},
+      {10, "Un objet du livre, transmis de héros en héros."}
+    ]
+    |> Enum.with_index()
+    |> Enum.map(fn {{h, t}, i} ->
+      %Line{page: page, x: 50, y: 1000 + i * 30, h: h * 1.0, text: t}
+    end)
+  end
+
+  test "objet : l'illustration légendée à son nom, même loin de sa fiche" do
+    # La corne est dessinée p. 2 (légende mal lue), sa fiche est p. 9.
+    lines =
+      [%Line{page: 2, x: 50, y: 1000, h: 10.0, text: "Les héros trouvent une corne."}] ++
+        [caption(2, "Corne de Babmylria")] ++
+        item_page(9, "CORNE DE BALMYTRIA", "Objet merveilleux, légendaire")
+
+    a = Analyzer.analyze(lines, [vignette(2)])
+    images = Map.new(a["items"], &{&1["name"], &1["image"]})
+
+    assert images["CORNE DE BALMYTRIA"] == "img-2"
+  end
+
+  test "portrait légendé au nom d'une autre fiche : jamais pris pour celle de la page" do
+    # Page 3 : la fiche de Versi et un portrait légendé « Le roi Acasle » (Acaste).
+    lines =
+      block(3, "VERSI L'ORACLE") ++
+        [caption(3, "Le roi Acasle")] ++ block(7, "ACASTE, ROI DE MYTROS")
+
+    portraits =
+      Analyzer.analyze(lines, [vignette(3)])
+      |> Map.fetch!("statblocks")
+      |> Map.new(&{&1["name"], &1["image"]})
+
+    assert portraits["Acaste, roi de mytros"] == "img-3"
+    assert portraits["Versi l'oracle"] == nil
+  end
+
+  test "légende qui ne nomme pas la fiche (« Seigneur Loup ») : pas d'appariement" do
+    lines = block(3, "SEIGNEUR DES FANTÔMES") ++ [caption(5, "Seigneur Loup")]
+
+    portraits =
+      Analyzer.analyze(lines, [vignette(5)])
+      |> Map.fetch!("statblocks")
+      |> Map.new(&{&1["name"], &1["image"]})
+
+    assert portraits["Seigneur des fantômes"] == nil
+  end
 end
