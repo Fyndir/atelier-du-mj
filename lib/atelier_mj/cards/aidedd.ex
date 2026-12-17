@@ -236,13 +236,14 @@ defmodule AtelierMj.Cards.AideDD do
 
   @doc false
   def find_2014_monster(name, index) do
-    # « Roi/reine lézard » : « Roi lézard » et « Reine lézard ».
+    # « Roi/reine lézard » : lui-même (son nom AideDD, repris par l'import),
+    # « Roi lézard » et « Reine lézard ».
     entries =
       Enum.flat_map(index, fn {entry, slug} ->
         case String.split(entry, "/", parts: 2) do
           [left, right] ->
             [_ | rest] = String.split(right)
-            [{Enum.join([left | rest], " "), slug}, {right, slug}]
+            [{entry, slug}, {Enum.join([left | rest], " "), slug}, {right, slug}]
 
           _ ->
             [{entry, slug}]

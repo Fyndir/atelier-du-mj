@@ -53,6 +53,8 @@ defmodule AtelierMj.AideDDImageTest do
     assert AideDD.find_2014_monster("guerrier tribaux", index) == "guerrier-tribal"
     assert AideDD.find_2014_monster("guerriers tribaux", index) == "guerrier-tribal"
     assert AideDD.find_2014_monster("reine lézard", index) == "roi-reine-lezard"
+    # Le nom AideDD lui-même, tel que l'analyse le reprend (la reine consort anonyme).
+    assert AideDD.find_2014_monster("Roi/reine lézard", index) == "roi-reine-lezard"
     assert AideDD.find_2014_monster("roi lézard", index) == "roi-reine-lezard"
     assert AideDD.find_2014_monster("lézard", index) == nil
 
