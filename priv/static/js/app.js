@@ -24,7 +24,7 @@
   const MIN_CONFIDENCE = 0.12;
 
   function grayscale(img) {
-    const w0 = img.naturalWidth, h0 = img.naturalHeight;
+    const w0 = img.naturalWidth || img.width, h0 = img.naturalHeight || img.height;
     const scale = Math.min(1, MAX_DIM / Math.max(w0, h0));
     const w = Math.max(1, Math.round(w0 * scale));
     const h = Math.max(1, Math.round(h0 * scale));
@@ -142,6 +142,158 @@
       offset_y: findPhase(dy, refined) / g.scale,
       confidence: confidence,
     };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Grille inclinée (plan photographié ou scanné de travers)
+  //
+  // 1. Histogramme des orientations des contours (Sobel), replié sur 90° : une
+  //    grille donne un pic net à son inclinaison.
+  // 2. Le pic n'est retenu que si la grille est mieux détectée sur l'image
+  //    tournée d'autant (une carte droite aux murs obliques ne bouge pas).
+  // 3. L'image est redressée sur un canevas agrandi : rien n'est coupé.
+  // ---------------------------------------------------------------------------
+
+  const MIN_TILT = 0.5;
+  const TILT_DIM = 1200;
+  const COARSE_DIM = 800;
+  const MIN_TILT_CONFIDENCE = 0.45;
+
+  function tiltCandidates(img) {
+    const w0 = img.naturalWidth || img.width, h0 = img.naturalHeight || img.height;
+    const scale = Math.min(1, TILT_DIM / Math.max(w0, h0));
+    const w = Math.max(3, Math.round(w0 * scale)), h = Math.max(3, Math.round(h0 * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, w, h);
+    const d = ctx.getImageData(0, 0, w, h).data;
+    const g = new Float32Array(w * h);
+    for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
+
+    // Quart de degré par case, sur 90°.
+    const bins = 360, hist = new Float64Array(bins);
+    const mx = Math.round(w * 0.03) + 1, my = Math.round(h * 0.03) + 1;
+    for (let y = my; y < h - my; y++) {
+      for (let x = mx; x < w - mx; x++) {
+        const o = y * w + x;
+        const gx = g[o - w + 1] + 2 * g[o + 1] + g[o + w + 1] - g[o - w - 1] - 2 * g[o - 1] - g[o + w - 1];
+        const gy = g[o + w - 1] + 2 * g[o + w] + g[o + w + 1] - g[o - w - 1] - 2 * g[o - w] - g[o - w + 1];
+        if (gx * gx + gy * gy < 24 * 24) continue;
+        let a = (Math.atan2(gy, gx) * 180) / Math.PI;
+        a = ((a % 90) + 90) % 90;
+        hist[Math.floor(a * 4) % bins] += 1;
+      }
+    }
+    // Lissage circulaire, puis pics.
+    const smooth = new Float64Array(bins);
+    for (let i = 0; i < bins; i++)
+      for (let k = -3; k <= 3; k++) smooth[i] += hist[(i + k + bins) % bins] * (4 - Math.abs(k));
+    const mean = smooth.reduce((s, v) => s + v, 0) / bins || 1;
+    const peaks = [];
+    for (let i = 0; i < bins; i++) {
+      const v = smooth[i];
+      if (v > smooth[(i + 1) % bins] && v >= smooth[(i - 1 + bins) % bins] && v > 1.5 * mean) {
+        let a = i / 4 + 0.125;
+        if (a > 45) a -= 90;
+        peaks.push({ angle: a, strength: v / mean });
+      }
+    }
+    return peaks.sort((p, q) => q.strength - p.strength).slice(0, 3);
+  }
+
+  // Image tournée de `deg` degrés (sens horaire) sur un canevas qui la contient entière.
+  function rotatedCanvas(img, deg, maxDim) {
+    const w0 = img.naturalWidth || img.width, h0 = img.naturalHeight || img.height;
+    const scale = maxDim ? Math.min(1, maxDim / Math.max(w0, h0)) : 1;
+    const w = w0 * scale, h = h0 * scale;
+    const t = (deg * Math.PI) / 180, c = Math.abs(Math.cos(t)), s = Math.abs(Math.sin(t));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(w * c + h * s);
+    canvas.height = Math.round(w * s + h * c);
+    const ctx = canvas.getContext("2d");
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate(t);
+    ctx.drawImage(img, -w / 2, -h / 2, w, h);
+    return canvas;
+  }
+
+  // Grille trouvée sur l'image tournée de `deg` degrés (null : aucune).
+  // `inner` : seul le plus grand rectangle (mêmes proportions) entièrement dans
+  // l'image est analysé, sans coins vides ni bords en escalier. Sans cela, ces
+  // artefacts forment une fausse grille, mais l'image entière situe mieux l'angle.
+  function turnedGrid(img, deg, maxDim, inner) {
+    const turned = rotatedCanvas(img, deg, maxDim || TILT_DIM);
+    if (!inner) return detectGrid(turned);
+    const w0 = img.naturalWidth || img.width, h0 = img.naturalHeight || img.height;
+    const scale = Math.min(1, (maxDim || TILT_DIM) / Math.max(w0, h0));
+    const w = w0 * scale, h = h0 * scale;
+    const t = (deg * Math.PI) / 180, c = Math.abs(Math.cos(t)), s = Math.abs(Math.sin(t));
+    const k = Math.min(w / (w * c + h * s), h / (w * s + h * c)) * 0.98;
+    const cw = Math.floor(w * k), ch = Math.floor(h * k);
+    if (cw < 40 || ch < 40) return null;
+    const box = document.createElement("canvas");
+    box.width = cw;
+    box.height = ch;
+    box.getContext("2d").drawImage(turned, (turned.width - cw) / 2, (turned.height - ch) / 2, cw, ch, 0, 0, cw, ch);
+    return detectGrid(box);
+  }
+
+  function gridScore(img, deg, maxDim, inner) {
+    const r = turnedGrid(img, deg, maxDim, inner);
+    return r ? r.confidence : 0;
+  }
+
+  // Le rééchantillonnage d'une image tournée de θ crée un motif de période
+  // 1 / tan θ : une « grille » de ce pas n'en est pas une.
+  function resamplingArtifact(r, deg) {
+    const tan = Math.abs(Math.tan((deg * Math.PI) / 180));
+    if (tan < 1e-3) return false;
+    return [r.cell_w, r.cell_h].some((cell) => Math.abs(cell * tan - 1) < 0.05);
+  }
+
+  // Rotation (degrés, sens horaire) qui redresse la grille, ou null. Angles de
+  // départ : les pics de l'histogramme (approximatifs, biaisés vers 0°) et les
+  // deux meilleurs d'un balayage de 2 en 2° sur une image réduite (grille pâle
+  // dans un décor chargé : pas de pic). Autour de chacun, on garde l'angle qui
+  // rend la grille la plus nette (pas de 0,5° puis 0,1°), puis on vérifie la
+  // grille à l'intérieur de l'image, loin des bords.
+  function findTilt(img) {
+    const base = gridScore(img, 0, TILT_DIM, true);
+    const scan = [];
+    for (let d = -44; d <= 44; d += 2) if (d) scan.push({ rotation: d, score: gridScore(img, d, COARSE_DIM, true) });
+    const seeds = tiltCandidates(img)
+      .slice(0, 2)
+      .map((p) => -p.angle)
+      .concat(scan.filter((s) => s.score > 0).sort((a, b) => b.score - a.score).slice(0, 2).map((s) => s.rotation));
+    let best = null;
+    for (const seed of seeds) {
+      if (Math.abs(seed) < MIN_TILT) continue;
+      let rotation = seed, score = gridScore(img, rotation);
+      for (const [step, span] of [[0.5, 6], [0.1, 4]]) {
+        let top = rotation;
+        for (let k = -span; k <= span; k++) {
+          const r = rotation + k * step, s = k ? gridScore(img, r) : score;
+          if (s > score) { score = s; top = r; }
+        }
+        rotation = top;
+      }
+      if (Math.abs(rotation) < MIN_TILT) continue;
+      const check = turnedGrid(img, rotation, TILT_DIM, true);
+      if (!check || resamplingArtifact(check, rotation)) continue;
+      const sure = check.confidence;
+      if (sure >= MIN_TILT_CONFIDENCE && sure > base * 1.25 && (!best || sure > best.confidence))
+        best = { rotation: Math.round(rotation * 10) / 10, confidence: sure };
+    }
+    return best;
+  }
+
+  async function straightenImage(img, deg) {
+    const canvas = rotatedCanvas(img, deg);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!blob) throw new Error("export PNG impossible");
+    return new File([blob], "carte-redressee.png", { type: "image/png" });
   }
 
   function whenLoaded(img) {
@@ -967,6 +1119,7 @@
       this.handleEvent("detect", () => this.runDetect());
       this.handleEvent("ocr", () => this.runOcr());
       this.handleEvent("erase", (payload) => this.runErase(payload));
+      this.handleEvent("straighten", ({ rotation }) => this.runStraighten(rotation));
       const detecting = this.el.dataset.detect === "true" ? this.runDetect() : Promise.resolve();
       if (this.el.dataset.ocr === "true") detecting.then(() => this.runOcr());
 
@@ -1006,16 +1159,32 @@
         });
     },
 
+    runStraighten(rotation) {
+      this.pushEvent("straightening", { rotation });
+      return whenLoaded(this.img)
+        .then((img) => straightenImage(img, rotation))
+        .then((file) => this.upload("straightened", [file]))
+        .catch((err) => {
+          console.error("[Atelier du MJ] redressement impossible", err);
+          this.pushEvent("straighten_failed", {});
+        });
+    },
+
     runDetect() {
       return whenLoaded(this.img)
         .then(() => new Promise((r) => setTimeout(r, 30)))
         .then(() => {
-          let result = null;
+          let result = null, tilt = null;
           try {
             result = detectGrid(this.img);
+            // Une seule fois par carte : l'image déjà redressée ne tourne plus.
+            // Grille déjà nette : droite, inutile de chercher une inclinaison.
+            if (this.el.dataset.straightened !== "true" && !(result && result.confidence >= 0.6))
+              tilt = findTilt(this.img);
           } catch (err) {
             console.error("[Atelier du MJ] détection impossible", err);
           }
+          if (tilt) return this.runStraighten(tilt.rotation);
           if (result) this.pushEvent("auto_detected", result);
           else this.pushEvent("auto_failed", {});
         })
@@ -1085,7 +1254,7 @@
     },
   };
 
-  window.AtelierMJ = { detectGrid, detectText, detectMarkers, inpaint, layoutCard, readStatBlock };
+  window.AtelierMJ = { detectGrid, findTilt, gridScore, tiltCandidates, rotatedCanvas, detectText, detectMarkers, inpaint, layoutCard, readStatBlock };
 
   window.addEventListener("DOMContentLoaded", () => {
     const printRoots = document.querySelectorAll("[data-card-print]");
