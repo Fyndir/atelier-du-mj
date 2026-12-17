@@ -428,4 +428,61 @@ defmodule AtelierMjWeb.CardsLiveTest do
     assert AtelierMj.Tokens.token_for_card(objet)
     assert Cards.ensure_tokens(user) == 0
   end
+
+  test "citation du livre : la page du PDF dans une fenêtre, passage surligné", %{
+    conn: conn,
+    user: user
+  } do
+    pdf = Path.expand("../fixtures/campagne-test.pdf", __DIR__)
+    {:ok, dir} = AtelierMj.Storage.store_pdf(pdf, user.id)
+
+    import =
+      AtelierMj.Repo.insert!(%AtelierMj.Campaigns.PdfImport{
+        user_id: user.id,
+        filename: "campagne-test.pdf",
+        dir: dir,
+        status: "ready"
+      })
+
+    {:ok, card} =
+      Cards.create_card(user, %{
+        kind: "npc",
+        name: "Odile",
+        data: %{
+          "notes" => [
+            %{
+              "page" => "3",
+              "text" => "Odile attend.",
+              "source" => "#{import.id}:1:200:100:200::400"
+            },
+            %{
+              "page" => "4",
+              "text" => "Odile part.",
+              "source" => "#{import.id}:1:200:900:600:1500:700"
+            }
+          ]
+        }
+      })
+
+    {:ok, view, _html} = live(conn, ~p"/cards/#{card.id}")
+    refute has_element?(view, "#book-modal")
+
+    html = view |> element("#show-note-0") |> render_click()
+    assert html =~ ~s(src="/files/imports/#{import.id}/pages/1")
+    assert view |> element("#book-highlight") |> render() =~ "left:"
+
+    # Même fenêtre pour la citation suivante.
+    view |> element("#show-note-1") |> render_click()
+    assert view |> element("#book-title") |> render() =~ "Page 4"
+    view |> element("#book-modal button[aria-label=Fermer]") |> render_click()
+    refute has_element?(view, "#book-modal")
+
+    # La source survit à l'enregistrement de la fiche.
+    view |> form("#card-form", card: %{name: "Odile V"}) |> render_change()
+    assert [%{"source" => _}, %{"source" => _}] = Cards.get_card(user, card.id).data["notes"]
+
+    page = get(conn, ~p"/files/imports/#{import.id}/pages/1")
+    assert page.status == 200
+    assert hd(get_resp_header(page, "content-type")) =~ "image/png"
+  end
 end

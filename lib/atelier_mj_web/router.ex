@@ -52,6 +52,7 @@ defmodule AtelierMjWeb.Router do
     get "/files/tokens/:id", FileController, :token
     get "/files/tokens/:id/back", FileController, :token_back
     get "/files/cards/:id", FileController, :card
+    get "/files/imports/:id/pages/:page", FileController, :import_page
     get "/files/imports/:id/:key", FileController, :import_image
     get "/files/campaigns/:id/cover", FileController, :campaign_cover
     get "/files/dungeons/:id/cover", FileController, :dungeon_cover

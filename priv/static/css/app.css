@@ -395,3 +395,16 @@ h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
 .book-note-head { display: flex; align-items: center; gap: .4rem; margin-bottom: .2rem; }
 .book-note-page { width: 4rem; padding: .15rem .3rem; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
 .book-note textarea { width: 100%; font: inherit; }
+
+/* Citation lue dans le livre : la page, le passage surligné. */
+.book-modal { max-width: min(900px, 96vw); }
+.book-page { max-height: 75vh; overflow: auto; }
+.book-sheet { position: relative; }
+.book-page img { display: block; width: 100%; height: auto; }
+.book-highlight {
+  position: absolute;
+  background: rgba(255, 214, 0, 0.32);
+  outline: 2px solid rgba(214, 160, 0, 0.9);
+  border-radius: 3px;
+  pointer-events: none;
+}

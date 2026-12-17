@@ -3565,13 +3565,27 @@ defmodule AtelierMj.Campaigns.Analyzer do
         |> String.replace(~r/\s*\n\s*/u, " ")
         |> String.trim()
 
-      {first.page, text}
+      last = List.last(ls)
+
+      right =
+        ls |> Enum.map(&Map.get(&1, :x1)) |> Enum.reject(&is_nil/1) |> Enum.max(fn -> nil end)
+
+      # Cadre du paragraphe sur la page (unités de l'extraction), pour le
+      # montrer surligné dans le livre.
+      box = %{
+        "x" => ls |> Enum.map(& &1.x) |> Enum.min(),
+        "y" => first.y,
+        "x1" => right,
+        "y1" => last.y + last.h
+      }
+
+      {first.page, text, box}
     end)
   end
 
   defp notes_for(paragraphs, matcher) do
     paragraphs
-    |> Enum.flat_map(fn {page, text} ->
+    |> Enum.flat_map(fn {page, text, box} ->
       sentences = String.split(text, @sentence_split, trim: true)
       hits = for {s, i} <- Enum.with_index(sentences), mentions?(s, matcher), do: i
 
@@ -3581,10 +3595,10 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
         # Présentation : le paragraphe s'ouvre sur son nom.
         hd(hits) == 0 and String.length(text) <= @max_paragraph ->
-          [%{"page" => page, "text" => text}]
+          [%{"page" => page, "text" => text, "box" => box}]
 
         true ->
-          [%{"page" => page, "text" => join_hits(sentences, hits)}]
+          [%{"page" => page, "text" => join_hits(sentences, hits), "box" => box}]
       end
     end)
     |> Enum.uniq_by(& &1["text"])

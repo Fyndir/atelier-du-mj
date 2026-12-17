@@ -22,6 +22,17 @@ defmodule AtelierMjWeb.FileController do
     end
   end
 
+  @doc "Page du livre importé (rendue à la demande), pour lire une citation."
+  def import_page(conn, %{"id" => id, "page" => page}) do
+    with %{} = import <- Campaigns.get_import(conn.assigns.current_user, id),
+         {page, ""} <- Integer.parse(page),
+         {:ok, rel} <- Campaigns.page_image(import, page) do
+      serve(conn, %{image_path: rel, content_type: "image/png"})
+    else
+      _ -> serve(conn, nil)
+    end
+  end
+
   @doc "Couverture d'une campagne importée d'un livre."
   def campaign_cover(conn, %{"id" => id}) do
     case Campaigns.get_campaign(conn.assigns.current_user, id) do

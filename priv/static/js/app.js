@@ -1102,6 +1102,13 @@
       params: { _csrf_token: meta.getAttribute("content") },
       hooks: { GridCalibrator, CardPreview, StatBlockOCR, FocusPicker, DungeonBoard },
     });
+    // Citation lue dans le livre : le passage surligné au centre de la fenêtre.
+    window.addEventListener("book:reveal", (e) => {
+      const img = document.querySelector("#book-page img");
+      const go = () => e.target.scrollIntoView({ block: "center" });
+      if (img && !img.complete) img.addEventListener("load", go, { once: true });
+      else go();
+    });
     liveSocket.connect();
     window.liveSocket = liveSocket;
   });

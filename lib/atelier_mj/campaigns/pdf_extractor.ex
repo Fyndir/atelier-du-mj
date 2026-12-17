@@ -11,7 +11,7 @@ defmodule AtelierMj.Campaigns.PdfExtractor do
   defmodule Line do
     @moduledoc false
     @derive Jason.Encoder
-    defstruct [:page, :x, :y, :h, :text]
+    defstruct [:page, :x, :y, :h, :text, :x1]
   end
 
   defmodule Image do
@@ -114,7 +114,8 @@ defmodule AtelierMj.Campaigns.PdfExtractor do
           for line <- Floki.find(page, "line") do
             words = line |> Floki.find("word") |> Enum.map(&Floki.text/1)
             {x, y, h} = box(line)
-            %Line{page: n, x: x, y: y, h: h, text: Enum.join(words, " ")}
+            x1 = line |> elem(1) |> List.keyfind("xmax", 0) |> elem(1) |> Float.parse() |> elem(0)
+            %Line{page: n, x: x, y: y, h: h, x1: x1, text: Enum.join(words, " ")}
           end
         end)
         |> Enum.reject(&(String.trim(&1.text) == ""))
