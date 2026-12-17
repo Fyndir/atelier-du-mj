@@ -33,6 +33,13 @@ defmodule AtelierMj.FakeAideDD do
   def fetch("https://www.aidedd.org/monster/fr/vide"),
     do: {:ok, "<html><body><p>Rien</p></body></html>"}
 
+  # Page de vérification anti-robot servie à la place d'une fiche.
+  def fetch("https://www.aidedd.org/monster/fr/verification"),
+    do:
+      {:ok,
+       "<html><head><title>Please wait while your request is being verified...</title></head>" <>
+         "<body><h1>Please wait while your request is being verified...</h1></body></html>"}
+
   def fetch("https://www.aidedd.org/monster/fr/" <> slug) do
     case @generic[slug] do
       {name, meta, ac, hp} -> {:ok, page(name, meta, ac, hp)}

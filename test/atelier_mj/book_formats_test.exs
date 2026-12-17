@@ -188,4 +188,16 @@ defmodule AtelierMj.BookFormatsTest do
              "Résistance à la magie. Versi est avantagée lors des jets de sauvegarde contre les sorts."
            ]
   end
+
+  test "page anti-robot ou sans statistiques : pas une fiche" do
+    assert {:error, :unavailable} =
+             AideDD.import("https://www.aidedd.org/monster/fr/verification")
+
+    assert {:error, _} = AideDD.import("https://www.aidedd.org/monster/fr/vide")
+
+    assert {:ok, %{name: name}} =
+             AideDD.import("https://www.aidedd.org/monster/fr/rodeur-des-tourbieres")
+
+    assert name != ""
+  end
 end
