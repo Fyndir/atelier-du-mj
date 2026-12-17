@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <title>Export — planches de jetons</title>
+    <style>
+      <%= raw(page_rule(@page_in)) %>
+      html, body { margin: 0; padding: 0; }
+      .export-page { position: relative; overflow: hidden; background: #fff;
+        width: <%= inch(elem(@page_in, 0)) %>; height: <%= inch(elem(@page_in, 1)) %>;
+        break-after: page; page-break-after: always; }
+      .export-page:last-child { break-after: auto; page-break-after: auto; }
+      .piece { position: absolute; overflow: hidden; }
+      .piece img { display: block; width: 100%; height: 100%; object-fit: cover; }
+    </style>
+  </head>
+  <body>
+    <%= for pieces <- @sheets, side <- [:front, :back] do %>
+      <section class="export-page">
+        <%= for p <- pieces, p = if(side == :back, do: AtelierMj.Orders.Punchout.mirrored(p), else: p) do %>
+          <div
+            class="piece"
+            style={"left: #{inch(p.x - @bleed)}; top: #{inch(p.y - @bleed)}; width: #{inch(p.w + 2 * @bleed)}; height: #{inch(p.h + 2 * @bleed)};"}
+          >
+            <img
+              src={AtelierMjWeb.ImageURL.token_src(p.token, side)}
+              style={
+                AtelierMjWeb.ImageURL.token_style(
+                  p.token,
+                  side,
+                  if(p.rotated,
+                    do:
+                      "position: absolute; left: 50%; top: 50%; width: #{inch(p.h + 2 * @bleed)}; height: #{inch(p.w + 2 * @bleed)}; transform: translate(-50%, -50%) rotate(90deg)"
+                  )
+                )
+              }
+              alt=""
+            />
+          </div>
+        <% end %>
+      </section>
+    <% end %>
+  </body>
+</html>

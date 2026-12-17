@@ -77,6 +77,17 @@ defmodule AtelierMj.FakePrinter do
       "create_api" => "/api/twosidedsluggedset",
       "size" => %{"pixels" => [375, 375]},
       "child" => %{"create_api" => "/api/twosidedslugged", "parent_id" => "set_id"}
+    },
+    %{
+      "identity" => "SmallCircleChit",
+      "create_api" => "/api/twosidedsluggedset",
+      "size" => %{"pixels" => [225, 225]},
+      "child" => %{"create_api" => "/api/twosidedslugged", "parent_id" => "set_id"}
+    },
+    %{
+      "identity" => "CustomLargePunchout",
+      "create_api" => "/api/customcuttwosidedslugged",
+      "size" => %{"pixels" => [2475, 3150]}
     }
   ]
 

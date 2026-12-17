@@ -60,11 +60,13 @@ defmodule AtelierMj.Orders.GameCrafter do
 
     file =
       "--#{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"#{Path.basename(file_path)}\"\r\n" <>
-        "Content-Type: image/png\r\n\r\n"
+        "Content-Type: #{mime(file_path)}\r\n\r\n"
 
     body = IO.iodata_to_binary([fields, file, File.read!(file_path), "\r\n--#{boundary}--\r\n"])
     request(:post, "/file", "multipart/form-data; boundary=#{boundary}", body)
   end
+
+  defp mime(path), do: if(Path.extname(path) == ".svg", do: "image/svg+xml", else: "image/png")
 
   @impl true
   def find_part(s, search) do

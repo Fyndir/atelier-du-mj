@@ -29,7 +29,7 @@ defmodule AtelierMj.Orders do
   require Logger
 
   alias AtelierMj.{Campaigns, Cards, Dungeons, Repo, Storage, Tokens}
-  alias AtelierMj.Orders.Order
+  alias AtelierMj.Orders.{Order, Punchout}
   alias AtelierMjWeb.CardComponents
 
   @deck_identity %{"poker" => "PokerDeck", "mini" => "MiniDeck", "tarot" => "TarotDeck"}
@@ -42,7 +42,44 @@ defmodule AtelierMj.Orders do
   ]
   @tile_board "LargeSquareBoard"
   @box_identities ~w(LargeStoutBoxTop LargePrototypeBox)
-  @token_identity "LargeSquareChit"
+  # Jetons prédécoupés standard : {forme, côté en pouces} → identité TGC.
+  @chits %{
+    {"square", 0.5} => "SmallSquareChit",
+    {"square", 0.75} => "MediumSquareChit",
+    {"square", 1.0} => "LargeSquareChit",
+    {"circle", 0.5} => "SmallCircleChit",
+    {"circle", 0.75} => "MediumCircleChit",
+    {"circle", 1.0} => "LargeCircleChit"
+  }
+  @punchout_identity "CustomLargePunchout"
+  # Quantité maximale d'une pièce chez l'imprimeur.
+  @max_quantity 99
+
+  @doc """
+  Jeton standard de l'imprimeur pour ce jeton (même forme, même taille), ou nil :
+  il ira alors sur une planche prédécoupée sur mesure.
+  """
+  def chit_for(token, identities \\ Map.values(@chits)) do
+    Enum.find_value(@chits, fn {{shape, side}, id} ->
+      if token.shape == shape and abs(token.width_in - side) < 0.05 and
+           abs(token.height_in - side) < 0.05 and id in identities,
+         do: id
+    end)
+  end
+
+  @doc "Répartition des jetons : `{standard, sur planches, trop grands}`."
+  def split_tokens(tokens, identities \\ Map.values(@chits)) do
+    {chits, rest} = Enum.split_with(tokens, &chit_for(&1.token, identities))
+    {punch, big} = Enum.split_with(rest, &Punchout.fits?(&1.token))
+    {chits, punch, big}
+  end
+
+  defp punchout_sheets(items),
+    do: items |> Enum.map(&{&1.token, &1.quantity}) |> Punchout.layout()
+
+  @doc false
+  def chunks(q) when q <= @max_quantity, do: [q]
+  def chunks(q), do: [@max_quantity | chunks(q - @max_quantity)]
 
   # --- Configuration -----------------------------------------------------------------------------
 
@@ -322,6 +359,7 @@ defmodule AtelierMj.Orders do
   @doc "Résumé lisible du contenu (pour la fenêtre de commande)."
   def summary(contents, format) do
     available = boards()
+    {chits, punch, big} = split_tokens(contents.tokens, chit_identities())
 
     boards =
       Enum.map(contents.maps, fn %{map: m, label: label} ->
@@ -345,8 +383,10 @@ defmodule AtelierMj.Orders do
         Enum.sum(
           Enum.map(contents.events, fn {d, evs} -> length(CardComponents.gm_cards(d, evs)) end)
         ),
-      tokens: Enum.sum(Enum.map(contents.tokens, & &1.quantity)),
-      big_tokens: for(t <- contents.tokens, not one_inch?(t.token), do: t.token.name),
+      tokens: Enum.sum(Enum.map(chits, & &1.quantity)),
+      punch_tokens: Enum.sum(Enum.map(punch, & &1.quantity)),
+      punch_sheets: length(punchout_sheets(punch)),
+      big_tokens: Enum.map(big, & &1.token.name),
       uncalibrated: contents.uncalibrated,
       format: format,
       cover?: contents.cover != nil,
@@ -375,7 +415,15 @@ defmodule AtelierMj.Orders do
     do:
       "#{:erlang.float_to_binary(w * 1.0, decimals: 1)}×#{:erlang.float_to_binary(h * 1.0, decimals: 1)} po"
 
-  defp one_inch?(t), do: abs(t.width_in - 1.0) < 0.05 and abs(t.height_in - 1.0) < 0.05
+  # Jetons standard au catalogue de l'imprimeur (tous, s'il est illisible).
+  defp chit_identities do
+    case catalog() do
+      {:ok, products} -> chit_identities(Map.new(products, &{&1["identity"], &1}))
+      _ -> Map.values(@chits)
+    end
+  end
+
+  defp chit_identities(catalog), do: Enum.filter(Map.values(@chits), &Map.has_key?(catalog, &1))
 
   # --- Traitement ----------------------------------------------------------------------------------
 
@@ -755,7 +803,7 @@ defmodule AtelierMj.Orders do
   end
 
   defp add_tokens(st, contents) do
-    {small, big} = Enum.split_with(contents.tokens, &one_inch?(&1.token))
+    {chits, punch, big} = split_tokens(contents.tokens, chit_identities(st.catalog))
 
     st =
       if big == [],
@@ -763,56 +811,129 @@ defmodule AtelierMj.Orders do
         else:
           warn(
             st,
-            "Jetons de plus d'1 po non commandés (jetons prédécoupés de 1 po seulement) : #{Enum.map_join(big, ", ", & &1.token.name)}."
+            "Jetons trop grands pour une planche prédécoupée, non commandés : #{Enum.map_join(big, ", ", & &1.token.name)}."
           )
 
-    if small == [] do
-      st
-    else
-      guarded(st, "Jetons", fn st ->
-        prod =
-          product(st, @token_identity) || throw({:create, {:tgc, "jetons 1 po indisponibles"}})
+    chits
+    |> Enum.group_by(&chit_for(&1.token, chit_identities(st.catalog)))
+    |> Enum.sort()
+    |> Enum.reduce(st, fn {identity, items}, st ->
+      guarded(st, "Jetons", &add_chit_set(&1, identity, items))
+    end)
+    |> add_punchouts(punch)
+  end
 
-        [w, h] = px(prod)
-        ids = Enum.map_join(small, ",", & &1.token.id)
+  # Un lot de jetons standard de même format ; au-delà de 99 exemplaires
+  # d'un jeton, il est répété (même recto, même verso).
+  defp add_chit_set(st, identity, items) do
+    prod = product(st, identity)
+    [w, h] = px(prod)
+    ids = Enum.map_join(items, ",", & &1.token.id)
+    pngs = render!(st, "/export/tokens?" <> URI.encode_query(ids: ids, pw: w, ph: h), identity)
+    child = prod["child"]
 
-        pngs =
-          render!(st, "/export/tokens?" <> URI.encode_query(ids: ids, pw: w, ph: h), "tokens")
+    set_id =
+      create!(st, prod["create_api"],
+        name: "Jetons #{chit_label(identity)}",
+        identity: identity,
+        game_id: st.game
+      )
 
-        child = prod["child"]
+    items
+    |> Enum.zip(Enum.chunk_every(pngs, 2))
+    |> Enum.each(fn {%{token: t, quantity: q}, [face, back]} ->
+      face_id = upload!(st, face, t.name)
+      back_id = upload!(st, back, t.name <> " dos")
 
-        set_id =
-          create!(st, prod["create_api"],
-            name: "Jetons",
-            identity: @token_identity,
-            game_id: st.game
-          )
+      for n <- chunks(q) do
+        create!(st, child["create_api"], [
+          {String.to_atom(child["parent_id"] || "set_id"), set_id},
+          name: t.name,
+          face_id: face_id,
+          back_id: back_id,
+          quantity: n,
+          # Dos propre à chaque jeton, pas celui du lot.
+          back_from: "Component",
+          has_proofed_face: 1,
+          has_proofed_back: 1
+        ])
+      end
+    end)
 
-        small
+    proof_back!(st, prod["create_api"], set_id)
+    st
+  end
+
+  defp chit_label(identity) do
+    size =
+      cond do
+        identity =~ "Small" -> "½ po"
+        identity =~ "Medium" -> "¾ po"
+        true -> "1 po"
+      end
+
+    if identity =~ "Circle", do: "ronds #{size}", else: size
+  end
+
+  # Grands jetons (2 po, 3 po…) : planches prédécoupées sur mesure, recto,
+  # verso et tracé de découpe. Les planches identiques sont commandées en
+  # plusieurs exemplaires.
+  defp add_punchouts(st, []), do: st
+
+  defp add_punchouts(st, items) do
+    guarded(st, "Grands jetons", fn st ->
+      prod =
+        product(st, @punchout_identity) ||
+          throw({:create, {:tgc, "planches prédécoupées sur mesure indisponibles"}})
+
+      [w, h] = px(prod)
+      sheets = punchout_sheets(items)
+      query = URI.encode_query(items: punchout_param(items), pw: w, ph: h)
+      pngs = render!(st, "/export/punchouts?" <> query, "punchout")
+
+      groups =
+        sheets
         |> Enum.zip(Enum.chunk_every(pngs, 2))
-        |> Enum.each(fn {%{token: t, quantity: q}, [face, back]} ->
-          face_id = upload!(st, face, t.name)
-          back_id = upload!(st, back, t.name <> " dos")
+        |> Enum.chunk_by(fn {pieces, _} -> Enum.map(pieces, &{&1.token.id, &1.x, &1.y}) end)
 
-          create!(st, child["create_api"], [
-            {String.to_atom(child["parent_id"] || "set_id"), set_id},
-            name: t.name,
+      File.mkdir_p!(st.work)
+
+      groups
+      |> Enum.with_index(1)
+      |> Enum.each(fn {[{pieces, [face, back]} | _] = same, n} ->
+        name = "Grands jetons #{n}"
+        svg = Path.join(st.work, "punchout-#{n}.svg")
+        File.write!(svg, Punchout.cut_svg(pieces))
+
+        cut_id = upload!(st, svg, name <> " découpe")
+        face_id = upload!(st, face, name)
+        back_id = upload!(st, back, name <> " dos")
+
+        for q <- chunks(length(same)) do
+          create!(st, prod["create_api"],
+            name: name,
+            identity: @punchout_identity,
+            game_id: st.game,
+            quantity: q,
             face_id: face_id,
             back_id: back_id,
-            quantity: min(q, 99),
-            # Dos propre à chaque jeton, pas celui du lot.
-            back_from: "Component",
+            cut_id: cut_id,
             has_proofed_face: 1,
             has_proofed_back: 1
-          ])
-        end)
-
-        proof_back!(st, prod["create_api"], set_id)
-
-        st
+          )
+        end
       end)
-    end
+
+      warn(
+        st,
+        "Grands jetons sur #{length(sheets)} planche(s) prédécoupée(s) sur mesure : vérifiez le tracé de découpe dans l'éditeur de The Game Crafter."
+      )
+    end)
   end
+
+  @doc false
+  def punchout_param(items),
+    do: Enum.map_join(items, ",", &"#{&1.token.id}:#{&1.quantity}")
 
   defp add_markers(%{order: %{options: %{"markers" => true}}} = st) do
     case st.p.find_part(st.s, "Marker, Dry-Erase") do

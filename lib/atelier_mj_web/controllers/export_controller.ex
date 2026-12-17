@@ -79,6 +79,33 @@ defmodule AtelierMjWeb.ExportController do
     render_export(conn, :tokens, tokens: tokens, page_in: {pw / @dpi, ph / @dpi})
   end
 
+  # Planches prédécoupées sur mesure : recto puis verso de chaque planche, les
+  # jetons placés comme le tracé de découpe (`Orders.Punchout`).
+  def punchouts(conn, params) do
+    user = conn.assigns.current_user
+    {pw, ph} = size(params)
+
+    items =
+      params["items"]
+      |> to_string()
+      |> String.split(",", trim: true)
+      |> Enum.flat_map(fn pair ->
+        with [id, q] <- String.split(pair, ":"),
+             {id, ""} <- Integer.parse(id),
+             {q, ""} when q in 1..2000 <- Integer.parse(q),
+             %{} = t <- Tokens.get_token(user, id),
+             do: [{t, q}],
+             else: (_ -> [])
+      end)
+      |> Enum.take(200)
+
+    render_export(conn, :punchouts,
+      sheets: AtelierMj.Orders.Punchout.layout(items),
+      bleed: AtelierMj.Orders.Punchout.bleed(),
+      page_in: {pw / @dpi, ph / @dpi}
+    )
+  end
+
   def box(conn, params) do
     user = conn.assigns.current_user
     {pw, ph} = size(params)

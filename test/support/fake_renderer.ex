@@ -34,6 +34,16 @@ defmodule AtelierMj.FakeRenderer do
   defp pages(%URI{path: "/export/tokens", query: q}),
     do: 2 * length(String.split(URI.decode_query(q)["ids"], ",", trim: true))
 
+  defp pages(%URI{path: "/export/punchouts", query: q}) do
+    items =
+      for pair <- String.split(URI.decode_query(q)["items"], ",", trim: true) do
+        [id, n] = String.split(pair, ":")
+        {AtelierMj.Repo.get!(AtelierMj.Tokens.Token, String.to_integer(id)), String.to_integer(n)}
+      end
+
+    2 * length(AtelierMj.Orders.Punchout.layout(items))
+  end
+
   defp pages(%URI{path: "/export/cards", query: q}) do
     p = URI.decode_query(q)
     ids = String.split(p["ids"] || "", ",", trim: true)
