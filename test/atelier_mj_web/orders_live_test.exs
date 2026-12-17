@@ -1,7 +1,7 @@
 defmodule AtelierMjWeb.OrdersLiveTest do
   use AtelierMjWeb.ConnCase, async: false
 
-  alias AtelierMj.{Campaigns, Dungeons, FakePrinter}
+  alias AtelierMj.{Campaigns, Dungeons, FakePrinter, Maps}
 
   setup :register_and_log_in_user
 
@@ -64,6 +64,26 @@ defmodule AtelierMjWeb.OrdersLiveTest do
       # 400 × 300 px à 50 px la case : 8 × 6 po.
       assert html =~ "width: 8.0000in; height: 6.0000in"
       assert length(Regex.scan(~r/class="export-page"/, html)) == 1
+    end
+
+    test "plateau recadré : colonnes et lignes écartées, le reste recollé", %{user: user} do
+      map = map_fixture(user, calibrated: true)
+      # 8 × 6 cases ; on retire la 1re colonne, la 4e et la dernière ligne.
+      {:ok, map} = Maps.toggle_board_strip(map, :col, 0)
+      {:ok, map} = Maps.toggle_board_strip(map, :col, 3)
+      {:ok, map} = Maps.toggle_board_strip(map, :row, 5)
+      assert AtelierMj.Orders.map_size_in(map) == {6.0, 5.0}
+
+      url = AtelierMjWeb.Export.url(user, "/export/maps/#{map.id}?pw=2475&ph=2475")
+      %{path: p, query: q} = URI.parse(url)
+      html = build_conn() |> get("#{p}?#{q}") |> html_response(200)
+      assert html =~ "width: 6.0000in; height: 5.0000in"
+      # Deux morceaux : colonnes 2-3 puis 5-8, image entière dessous.
+      assert length(Regex.scan(~r/class="block"/, html)) == 2
+      assert html =~ "left: 0.0000in; top: 0.0000in; width: 2.0000in; height: 5.0000in"
+      assert html =~ "left: 2.0000in; top: 0.0000in; width: 4.0000in; height: 5.0000in"
+      assert html =~ "left: -1.0000in; top: 0.0000in"
+      assert html =~ "left: -4.0000in; top: 0.0000in"
     end
   end
 end

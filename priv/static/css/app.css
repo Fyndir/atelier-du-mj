@@ -408,3 +408,12 @@ h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
   border-radius: 3px;
   pointer-events: none;
 }
+
+/* Plateau commandé : choix des colonnes et lignes imprimées. */
+.board-editor svg { display: block; width: 100%; height: auto; max-height: 80vh; }
+.board-off { fill: rgba(20, 16, 10, 0.6); pointer-events: none; }
+.board-head { fill: #efe7d6; stroke: #8a7f6a; stroke-width: 1; vector-effect: non-scaling-stroke; cursor: pointer; }
+.board-head:hover { fill: #e0cfa8; }
+.board-head-off { fill: #5a5246; }
+.board-head-text { fill: #2b2418; text-anchor: middle; dominant-baseline: central; pointer-events: none; font-family: sans-serif; }
+.board-head-off + .board-head-text { fill: #e8e2d4; text-decoration: line-through; }

@@ -294,6 +294,33 @@ defmodule AtelierMjWeb.MapLive.Show do
      )}
   end
 
+  # --- Plateau commandé : colonnes et lignes écartées ------------------------
+
+  def handle_event("board_mode", _params, socket) do
+    {:noreply, assign(socket, mode: if(socket.assigns.mode == :board, do: :view, else: :board))}
+  end
+
+  def handle_event("board_toggle", %{"axis" => axis, "i" => i}, socket)
+      when axis in ["col", "row"] do
+    with {i, ""} <- Integer.parse(i),
+         {:ok, map} <-
+           Maps.toggle_board_strip(socket.assigns.map, String.to_existing_atom(axis), i) do
+      {:noreply, socket |> assign(map: map) |> assign_plan()}
+    else
+      {:error, :last} ->
+        {:noreply,
+         put_flash(socket, :error, "Le plateau garde au moins une colonne et une ligne.")}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("board_reset", _params, socket) do
+    {:ok, map} = Maps.reset_board(socket.assigns.map)
+    {:noreply, socket |> assign(map: map) |> assign_plan()}
+  end
+
   def handle_event("zones_mode", _params, socket) do
     {:noreply, assign(socket, mode: if(socket.assigns.mode == :zones, do: :view, else: :zones))}
   end
@@ -452,6 +479,8 @@ defmodule AtelierMjWeb.MapLive.Show do
   defp assign_plan(socket) do
     map = socket.assigns.map
 
+    socket = assign(socket, board: Maps.board(map))
+
     case Maps.tile_plan(map) do
       {:ok, plan} ->
         assign(socket, plan: plan, plan_error: nil, page_counts: Maps.page_counts(map))
@@ -586,6 +615,7 @@ defmodule AtelierMjWeb.MapLive.Show do
         <div
           id="map-stage"
           class={["stage", @mode == :manual && "stage-manual", @mode == :zones && "stage-zones"]}
+          hidden={@mode == :board}
           phx-hook="GridCalibrator"
           data-detect={detect_flag(assigns)}
           data-ocr={ocr_flag(assigns)}
@@ -680,6 +710,85 @@ defmodule AtelierMjWeb.MapLive.Show do
             </rect>
           </svg>
           <div id="drag-layer" class="drag-layer" phx-update="ignore"></div>
+        </div>
+
+        <div :if={@mode == :board and @board != nil} id="board-editor" class="board-editor">
+          <p class="hint">
+            Cliquez sur un numéro de colonne ou de ligne pour l'écarter du plateau (ou le reprendre).
+            Les parties grisées ne sont pas imprimées : le reste est recollé.
+          </p>
+          <svg viewBox={board_viewbox(@map)} role="img" aria-label="Plateau commandé">
+            <image
+              href={map_src(@map)}
+              x="0"
+              y="0"
+              width={@map.width_px}
+              height={@map.height_px}
+              preserveAspectRatio="none"
+            />
+            <rect
+              :for={c <- Enum.reject(@board.cols, & &1.kept)}
+              class="board-off"
+              x={c.pos}
+              y="0"
+              width={c.size}
+              height={@map.height_px}
+            />
+            <rect
+              :for={r <- Enum.reject(@board.rows, & &1.kept)}
+              class="board-off"
+              x="0"
+              y={r.pos}
+              width={@map.width_px}
+              height={r.size}
+            />
+            <g :for={c <- @board.cols}>
+              <rect
+                id={"board-col-#{c.i}"}
+                class={["board-head", !c.kept && "board-head-off"]}
+                x={c.pos}
+                y={-board_band(@map)}
+                width={c.size}
+                height={board_band(@map)}
+                phx-click="board_toggle"
+                phx-value-axis="col"
+                phx-value-i={c.i}
+              >
+                <title>Colonne {c.i + 1} : {if c.kept, do: "imprimée", else: "écartée"}</title>
+              </rect>
+              <text
+                class="board-head-text"
+                x={c.pos + c.size / 2}
+                y={-board_band(@map) / 2}
+                font-size={board_band(@map) * 0.45}
+              >
+                {c.i + 1}
+              </text>
+            </g>
+            <g :for={r <- @board.rows}>
+              <rect
+                id={"board-row-#{r.i}"}
+                class={["board-head", !r.kept && "board-head-off"]}
+                x={-board_band(@map)}
+                y={r.pos}
+                width={board_band(@map)}
+                height={r.size}
+                phx-click="board_toggle"
+                phx-value-axis="row"
+                phx-value-i={r.i}
+              >
+                <title>Ligne {r.i + 1} : {if r.kept, do: "imprimée", else: "écartée"}</title>
+              </rect>
+              <text
+                class="board-head-text"
+                x={-board_band(@map) / 2}
+                y={r.pos + r.size / 2}
+                font-size={board_band(@map) * 0.45}
+              >
+                {r.i + 1}
+              </text>
+            </g>
+          </svg>
         </div>
       </section>
 
@@ -950,6 +1059,36 @@ defmodule AtelierMjWeb.MapLive.Show do
           </p>
         </section>
 
+        <section class="panel-block" id="board-panel">
+          <h2>Plateau de la boîte imprimée</h2>
+          <%= cond do %>
+            <% @board -> %>
+              <p id="board-size">
+                <strong>{@board.cells_x} × {@board.cells_y} cases</strong>
+                — {num(@board.width_in, 1)} × {num(@board.height_in, 1)} po
+                → {AtelierMj.Orders.board_hint({@board.width_in, @board.height_in})}
+                <span :if={@board.trimmed?} class="muted">
+                  (map entière : {length(@board.cols)} × {length(@board.rows)} cases)
+                </span>
+              </p>
+              <p class="hint">
+                Retirez les colonnes et lignes inutiles pour un plateau plus petit (et moins cher).
+              </p>
+              <div class="field-row">
+                <.button phx-click="board_mode" id="board-mode">
+                  {if @mode == :board, do: "Terminer", else: "Choisir les cases du plateau"}
+                </.button>
+                <.button :if={@board.trimmed?} phx-click="board_reset" id="board-reset">
+                  Plateau entier
+                </.button>
+              </div>
+            <% @map.gridless -> %>
+              <p class="muted">Map sans grille : imprimée entière.</p>
+            <% true -> %>
+              <p class="muted">Calibrez la grille pour choisir les cases du plateau.</p>
+          <% end %>
+        </section>
+
         <section class="panel-block">
           <.button class="btn-danger" phx-click="delete" data-confirm="Supprimer cette map ?">
             Supprimer la map
@@ -958,6 +1097,14 @@ defmodule AtelierMjWeb.MapLive.Show do
       </aside>
     </div>
     """
+  end
+
+  # Bandeau des numéros de colonnes et de lignes, en pixels de l'image.
+  defp board_band(map), do: max(map.cell_w_px, map.cell_h_px) * 0.9
+
+  defp board_viewbox(map) do
+    b = board_band(map)
+    "#{-b} #{-b} #{map.width_px + b} #{map.height_px + b}"
   end
 
   # Pixels de l'image par pouce imprimé.

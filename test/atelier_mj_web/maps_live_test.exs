@@ -211,4 +211,23 @@ defmodule AtelierMjWeb.MapsLiveTest do
     assert conn |> get(~p"/print/maps/#{map.id}") |> response(404)
     assert {:error, {:live_redirect, %{to: "/"}}} = live(conn, ~p"/maps/#{map.id}")
   end
+
+  test "plateau de la boîte : choix des colonnes et lignes", %{conn: conn, user: user} do
+    map = map_fixture(user, calibrated: true)
+    {:ok, view, html} = live(conn, ~p"/maps/#{map.id}")
+    assert html =~ "8 × 6 cases"
+
+    html = view |> element("#board-mode") |> render_click()
+    assert html =~ ~s(id="board-editor")
+
+    view |> element("#board-col-7") |> render_click()
+    html = view |> element("#board-row-0") |> render_click()
+    assert html =~ "7 × 5 cases"
+    assert html =~ "map entière : 8 × 6 cases"
+    assert Maps.get_map(user, map.id).board_skip_cols == [7]
+
+    html = view |> element("#board-reset") |> render_click()
+    assert html =~ "8 × 6 cases"
+    assert Maps.get_map(user, map.id).board_skip_rows == []
+  end
 end

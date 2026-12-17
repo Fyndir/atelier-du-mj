@@ -29,6 +29,9 @@ defmodule AtelierMj.Maps.DungeonMap do
     # Tuiles décochées au calibrage : pas imprimées par défaut.
     field :excluded_tiles, {:array, :string}, default: []
     field :gridless, :boolean, default: false
+    # Plateau commandé : colonnes et lignes de cases écartées.
+    field :board_skip_cols, {:array, :integer}, default: []
+    field :board_skip_rows, {:array, :integer}, default: []
 
     belongs_to :user, AtelierMj.Accounts.User
 
@@ -59,11 +62,12 @@ defmodule AtelierMj.Maps.DungeonMap do
     |> validate_number(:cell_h_px, greater_than_or_equal_to: 4, message: "trop petite (≥ 4 px)")
     |> validate_inclusion(:calibration_source, ["auto", "manual"])
     |> reset_excluded_tiles([:cell_w_px, :cell_h_px, :offset_x, :offset_y])
+    |> reset_board()
   end
 
   @doc "Map sans grille : pas de calibrage, impression de l'image entière."
   def gridless_changeset(map, gridless) do
-    map |> change(gridless: gridless) |> reset_excluded_tiles([:gridless])
+    map |> change(gridless: gridless) |> reset_excluded_tiles([:gridless]) |> reset_board()
   end
 
   @doc "Tuiles à ne pas imprimer (libellés du découpage actuel)."
@@ -77,6 +81,24 @@ defmodule AtelierMj.Maps.DungeonMap do
     if Enum.any?(fields, &Map.has_key?(changeset.changes, &1)),
       do: put_change(changeset, :excluded_tiles, []),
       else: changeset
+  end
+
+  # La grille change : les numéros de colonnes et de lignes aussi.
+  defp reset_board(changeset) do
+    if Enum.any?(
+         [:cell_w_px, :cell_h_px, :offset_x, :offset_y, :gridless],
+         &Map.has_key?(changeset.changes, &1)
+       ),
+       do: changeset |> put_change(:board_skip_cols, []) |> put_change(:board_skip_rows, []),
+       else: changeset
+  end
+
+  @doc "Colonnes et lignes écartées du plateau commandé."
+  def board_changeset(map, cols, rows) do
+    change(map,
+      board_skip_cols: cols |> Enum.uniq() |> Enum.sort(),
+      board_skip_rows: rows |> Enum.uniq() |> Enum.sort()
+    )
   end
 
   @doc "Paramètres d'impression."
