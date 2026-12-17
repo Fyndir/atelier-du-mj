@@ -157,6 +157,7 @@
   const MIN_TILT = 0.5;
   const TILT_DIM = 1200;
   const COARSE_DIM = 800;
+  const MIN_TILT_CONFIDENCE = 0.45;
 
   function tiltCandidates(img) {
     const w0 = img.naturalWidth || img.width, h0 = img.naturalHeight || img.height;
@@ -218,21 +219,50 @@
     return canvas;
   }
 
-  // Netteté de la grille sur l'image tournée de `deg` degrés (0 : pas de grille).
-  function gridScore(img, deg, maxDim) {
-    const r = detectGrid(rotatedCanvas(img, deg, maxDim || TILT_DIM));
+  // Grille trouvée sur l'image tournée de `deg` degrés (null : aucune).
+  // `inner` : seul le plus grand rectangle (mêmes proportions) entièrement dans
+  // l'image est analysé, sans coins vides ni bords en escalier. Sans cela, ces
+  // artefacts forment une fausse grille, mais l'image entière situe mieux l'angle.
+  function turnedGrid(img, deg, maxDim, inner) {
+    const turned = rotatedCanvas(img, deg, maxDim || TILT_DIM);
+    if (!inner) return detectGrid(turned);
+    const w0 = img.naturalWidth || img.width, h0 = img.naturalHeight || img.height;
+    const scale = Math.min(1, (maxDim || TILT_DIM) / Math.max(w0, h0));
+    const w = w0 * scale, h = h0 * scale;
+    const t = (deg * Math.PI) / 180, c = Math.abs(Math.cos(t)), s = Math.abs(Math.sin(t));
+    const k = Math.min(w / (w * c + h * s), h / (w * s + h * c)) * 0.98;
+    const cw = Math.floor(w * k), ch = Math.floor(h * k);
+    if (cw < 40 || ch < 40) return null;
+    const box = document.createElement("canvas");
+    box.width = cw;
+    box.height = ch;
+    box.getContext("2d").drawImage(turned, (turned.width - cw) / 2, (turned.height - ch) / 2, cw, ch, 0, 0, cw, ch);
+    return detectGrid(box);
+  }
+
+  function gridScore(img, deg, maxDim, inner) {
+    const r = turnedGrid(img, deg, maxDim, inner);
     return r ? r.confidence : 0;
+  }
+
+  // Le rééchantillonnage d'une image tournée de θ crée un motif de période
+  // 1 / tan θ : une « grille » de ce pas n'en est pas une.
+  function resamplingArtifact(r, deg) {
+    const tan = Math.abs(Math.tan((deg * Math.PI) / 180));
+    if (tan < 1e-3) return false;
+    return [r.cell_w, r.cell_h].some((cell) => Math.abs(cell * tan - 1) < 0.05);
   }
 
   // Rotation (degrés, sens horaire) qui redresse la grille, ou null. Angles de
   // départ : les pics de l'histogramme (approximatifs, biaisés vers 0°) et les
   // deux meilleurs d'un balayage de 2 en 2° sur une image réduite (grille pâle
   // dans un décor chargé : pas de pic). Autour de chacun, on garde l'angle qui
-  // rend la grille la plus nette (pas de 0,5° puis 0,1°).
+  // rend la grille la plus nette (pas de 0,5° puis 0,1°), puis on vérifie la
+  // grille à l'intérieur de l'image, loin des bords.
   function findTilt(img) {
-    const base = gridScore(img, 0);
+    const base = gridScore(img, 0, TILT_DIM, true);
     const scan = [];
-    for (let d = -44; d <= 44; d += 2) if (d) scan.push({ rotation: d, score: gridScore(img, d, COARSE_DIM) });
+    for (let d = -44; d <= 44; d += 2) if (d) scan.push({ rotation: d, score: gridScore(img, d, COARSE_DIM, true) });
     const seeds = tiltCandidates(img)
       .slice(0, 2)
       .map((p) => -p.angle)
@@ -249,9 +279,12 @@
         }
         rotation = top;
       }
-      if (Math.abs(rotation) >= MIN_TILT && score > Math.max(base * 1.25, MIN_CONFIDENCE) &&
-          (!best || score > best.confidence))
-        best = { rotation: Math.round(rotation * 10) / 10, confidence: score };
+      if (Math.abs(rotation) < MIN_TILT) continue;
+      const check = turnedGrid(img, rotation, TILT_DIM, true);
+      if (!check || resamplingArtifact(check, rotation)) continue;
+      const sure = check.confidence;
+      if (sure >= MIN_TILT_CONFIDENCE && sure > base * 1.25 && (!best || sure > best.confidence))
+        best = { rotation: Math.round(rotation * 10) / 10, confidence: sure };
     }
     return best;
   }
@@ -1221,7 +1254,7 @@
     },
   };
 
-  window.AtelierMJ = { detectGrid, findTilt, tiltCandidates, rotatedCanvas, detectText, detectMarkers, inpaint, layoutCard, readStatBlock };
+  window.AtelierMJ = { detectGrid, findTilt, gridScore, tiltCandidates, rotatedCanvas, detectText, detectMarkers, inpaint, layoutCard, readStatBlock };
 
   window.addEventListener("DOMContentLoaded", () => {
     const printRoots = document.querySelectorAll("[data-card-print]");
