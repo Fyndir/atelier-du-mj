@@ -56,26 +56,14 @@ defmodule AtelierMjWeb.CampaignsLiveTest do
     assert conn |> get(~p"/files/imports/#{import.id}/img-003-000") |> response(404)
   end
 
-  test "cartes d'ensemble listées sur la page de la campagne", %{conn: conn, user: user} do
+  test "page de la campagne : pas de liste des cartes d'ensemble (elles sont dans les donjons)",
+       %{conn: conn, user: user} do
     map = AtelierMj.Fixtures.map_fixture(user)
     {:ok, campaign} = Campaigns.create_campaign(user, %{"name" => "Thyléa"})
     {:ok, _} = Campaigns.update_campaign(campaign, %{overview_map_ids: [map.id]})
 
     {:ok, view, _html} = live(conn, ~p"/campaigns/#{campaign.id}")
-    assert has_element?(view, "#overview-#{map.id} a[href=\"/maps/#{map.id}\"]")
-    refute has_element?(view, "#play-overview-#{map.id}")
-
-    # Plan d'un niveau : mode interactif depuis la carte d'ensemble.
-    {:ok, d} =
-      AtelierMj.Dungeons.create_dungeon(user, %{"name" => "Cartes d'ensemble", "levels" => 1})
-
-    AtelierMj.Dungeons.set_map(user, hd(d.levels), map.id)
-    {:ok, view, _html} = live(conn, ~p"/campaigns/#{campaign.id}")
-
-    assert has_element?(
-             view,
-             "#play-overview-#{map.id}[href=\"/dungeons/#{d.id}/play?level=#{hd(d.levels).id}\"]"
-           )
+    refute has_element?(view, "#campaign-overviews")
   end
 
   test "donjons de la campagne dans l'ordre du livre", %{conn: conn, user: user} do
