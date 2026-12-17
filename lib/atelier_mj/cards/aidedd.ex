@@ -46,11 +46,23 @@ defmodule AtelierMj.Cards.AideDD do
          text when text != "" <- html_to_text(html) || {:error, :empty} do
       parsed = Parser.parse(text, kind_from_url(url))
 
-      if parsed.name == "" do
-        {:error, :not_recognized}
-      else
-        Logger.info("Fiche AideDD importée : #{parsed.name}", event: :card_imported)
-        {:ok, parsed |> Map.put(:source_url, url) |> Map.put(:image_url, image_url(html, url))}
+      cond do
+        # Page de vérification anti-robot (« Please wait while your request is
+        # being verified… ») : AideDD injoignable, pas une fiche.
+        challenge?(text) ->
+          {:error, :unavailable}
+
+        parsed.name == "" ->
+          {:error, :not_recognized}
+
+        # Une fiche de monstre a au moins sa classe d'armure ou ses points de vie.
+        parsed.kind in ["monster", "npc"] and blank?(parsed.data["ac"]) and
+            blank?(parsed.data["hp"]) ->
+          {:error, :not_recognized}
+
+        true ->
+          Logger.info("Fiche AideDD importée : #{parsed.name}", event: :card_imported)
+          {:ok, parsed |> Map.put(:source_url, url) |> Map.put(:image_url, image_url(html, url))}
       end
     else
       {:error, reason} = error ->
@@ -64,6 +76,13 @@ defmodule AtelierMj.Cards.AideDD do
         {:error, :empty}
     end
   end
+
+  defp challenge?(text),
+    do:
+      text =~
+        ~r/request is being verified|checking your browser|just a moment|enable javascript and cookies/iu
+
+  defp blank?(v), do: v in [nil, ""]
 
   @index_url "https://www.aidedd.org/monster/fr/"
   @index_2014_url "https://www.aidedd.org/monster-dnd5/fr/"
