@@ -54,9 +54,34 @@ defmodule AtelierMjWeb.ExportController do
             [%{rotate: params["rotate"] == "1", center: true}]
           end
 
+        # Morceaux de l'image recollés sans les colonnes et lignes écartées.
+        fx = map.cell_size_in / map.cell_w_px
+        fy = map.cell_size_in / map.cell_h_px
+
+        blocks =
+          case Maps.board(map) do
+            nil ->
+              [%{src_x: 0, src_y: 0, w: map.width_px, h: map.height_px, dst_x: 0, dst_y: 0}]
+
+            board ->
+              Maps.board_blocks(board)
+          end
+          |> Enum.map(fn b ->
+            %{
+              left: b.dst_x * fx,
+              top: b.dst_y * fy,
+              width: b.w * fx,
+              height: b.h * fy,
+              src_left: 0.0 - b.src_x * fx,
+              src_top: 0.0 - b.src_y * fy
+            }
+          end)
+
         render_export(conn, :map,
           map: map,
           map_in: {mw, mh},
+          image_in: {map.width_px * fx, map.height_px * fy},
+          blocks: blocks,
           pages: pages,
           page_in: {pw / @dpi, ph / @dpi}
         )

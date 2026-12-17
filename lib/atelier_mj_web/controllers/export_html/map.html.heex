@@ -10,26 +10,34 @@
         width: <%= inch(elem(@page_in, 0)) %>; height: <%= inch(elem(@page_in, 1)) %>;
         break-after: page; page-break-after: always; }
       .export-page:last-child { break-after: auto; page-break-after: auto; }
-      .export-page img { position: absolute; display: block; max-width: none;
+      /* Le plateau : les morceaux gardés de la map, recollés. */
+      .board { position: absolute;
         width: <%= inch(elem(@map_in, 0)) %>; height: <%= inch(elem(@map_in, 1)) %>; }
-      .export-page img.centered { left: 50%; top: 50%; transform: translate(-50%, -50%); }
-      .export-page img.rotated { transform: translate(-50%, -50%) rotate(90deg); }
+      .board.centered { left: 50%; top: 50%; transform: translate(-50%, -50%); }
+      .board.rotated { transform: translate(-50%, -50%) rotate(90deg); }
+      .block { position: absolute; overflow: hidden; }
+      .block img { position: absolute; display: block; max-width: none;
+        width: <%= inch(elem(@image_in, 0)) %>; height: <%= inch(elem(@image_in, 1)) %>; }
     </style>
   </head>
   <body>
     <section :for={p <- @pages} class="export-page">
-      <img
-        :if={p.center}
-        class={["centered", p.rotate && "rotated"]}
-        src={AtelierMjWeb.ImageURL.map_src(@map)}
-        alt=""
-      />
-      <img
-        :if={!p.center}
-        style={"left: #{inch(p.left)}; top: #{inch(p.top)};"}
-        src={AtelierMjWeb.ImageURL.map_src(@map)}
-        alt=""
-      />
+      <div
+        class={["board", p.center && "centered", p.center && p.rotate && "rotated"]}
+        style={!p.center && "left: #{inch(p.left)}; top: #{inch(p.top)};"}
+      >
+        <div
+          :for={b <- @blocks}
+          class="block"
+          style={"left: #{inch(b.left)}; top: #{inch(b.top)}; width: #{inch(b.width)}; height: #{inch(b.height)};"}
+        >
+          <img
+            src={AtelierMjWeb.ImageURL.map_src(@map)}
+            style={"left: #{inch(b.src_left)}; top: #{inch(b.src_top)};"}
+            alt=""
+          />
+        </div>
+      </div>
     </section>
   </body>
 </html>

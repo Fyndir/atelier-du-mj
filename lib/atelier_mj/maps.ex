@@ -64,6 +64,109 @@ defmodule AtelierMj.Maps do
     map |> DungeonMap.print_changeset(attrs) |> Repo.update()
   end
 
+  # --- Plateau commandé chez l'imprimeur ----------------------------------------
+
+  @doc """
+  Plateau commandé : la grille calibrée découpée en colonnes et en lignes de
+  cases (bandes partielles des bords comprises), celles écartées par
+  l'utilisateur, et la taille du plateau qui reste, en pouces.
+
+  `cols` / `rows` : `[%{i: numéro, pos: début px, size: largeur px, kept: bool}]`.
+  Nil pour une map non calibrée.
+  """
+  def board(%DungeonMap{cell_w_px: cw, cell_h_px: ch, gridless: false} = map)
+      when is_number(cw) and is_number(ch) do
+    cols = strips(map.width_px, cw, map.offset_x, map.board_skip_cols || [])
+    rows = strips(map.height_px, ch, map.offset_y, map.board_skip_rows || [])
+    kept = fn strips -> strips |> Enum.filter(& &1.kept) |> Enum.map(& &1.size) |> Enum.sum() end
+
+    %{
+      cols: cols,
+      rows: rows,
+      cells_x: Enum.count(cols, & &1.kept),
+      cells_y: Enum.count(rows, & &1.kept),
+      width_in: kept.(cols) / cw * map.cell_size_in,
+      height_in: kept.(rows) / ch * map.cell_size_in,
+      trimmed?: Enum.any?(cols ++ rows, &(not &1.kept))
+    }
+  end
+
+  def board(_), do: nil
+
+  # Bandes d'une case de large ; une bande de bord de moins d'1/5 de case
+  # rejoint sa voisine.
+  defp strips(size, cell, offset, skip) do
+    start = offset - Float.floor(offset / cell) * cell
+
+    inner =
+      start
+      |> Stream.iterate(&(&1 + cell))
+      |> Enum.take_while(&(&1 < size))
+      |> Enum.reject(&(&1 < 0.2 * cell or size - &1 < 0.2 * cell))
+
+    ([0.0 | inner] ++ [size * 1.0])
+    |> Enum.chunk_every(2, 1, :discard)
+    |> Enum.with_index()
+    |> Enum.map(fn {[a, b], i} -> %{i: i, pos: a, size: b - a, kept: i not in skip} end)
+  end
+
+  @doc """
+  Morceaux de l'image qui composent le plateau, recollés sans les colonnes
+  et lignes écartées : `[%{src_x, src_y, w, h, dst_x, dst_y}]` en pixels de
+  l'image.
+  """
+  def board_blocks(%{cols: cols, rows: rows}) do
+    for r <- runs(rows), c <- runs(cols) do
+      %{src_x: c.src, src_y: r.src, w: c.size, h: r.size, dst_x: c.dst, dst_y: r.dst}
+    end
+  end
+
+  # Suites de bandes gardées contiguës, et leur place une fois recollées.
+  defp runs(strips) do
+    strips
+    |> Enum.chunk_by(& &1.kept)
+    |> Enum.filter(&hd(&1).kept)
+    |> Enum.map_reduce(0.0, fn run, dst ->
+      size = run |> Enum.map(& &1.size) |> Enum.sum()
+      {%{src: hd(run).pos, size: size, dst: dst}, dst + size}
+    end)
+    |> elem(0)
+  end
+
+  @doc """
+  Écarte ou reprend une colonne (`:col`) ou une ligne (`:row`) du plateau
+  commandé. Il reste toujours au moins une colonne et une ligne.
+  """
+  def toggle_board_strip(%DungeonMap{} = map, axis, i) when axis in [:col, :row] do
+    board = board(map)
+    strips = if axis == :col, do: board.cols, else: board.rows
+    skip = if axis == :col, do: map.board_skip_cols, else: map.board_skip_rows
+
+    cond do
+      not Enum.any?(strips, &(&1.i == i)) ->
+        {:error, :unknown}
+
+      i in skip ->
+        update_board(map, axis, List.delete(skip, i))
+
+      Enum.count(strips, & &1.kept) <= 1 ->
+        {:error, :last}
+
+      true ->
+        update_board(map, axis, [i | skip])
+    end
+  end
+
+  defp update_board(map, :col, skip),
+    do: map |> DungeonMap.board_changeset(skip, map.board_skip_rows) |> Repo.update()
+
+  defp update_board(map, :row, skip),
+    do: map |> DungeonMap.board_changeset(map.board_skip_cols, skip) |> Repo.update()
+
+  @doc "Plateau entier : toutes les colonnes et lignes reprises."
+  def reset_board(%DungeonMap{} = map),
+    do: map |> DungeonMap.board_changeset([], []) |> Repo.update()
+
   @doc "Coche ou décoche une tuile (décochée : pas imprimée par défaut)."
   def toggle_tile(%DungeonMap{} = map, label) do
     excluded =

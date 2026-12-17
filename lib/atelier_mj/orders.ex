@@ -282,8 +282,18 @@ defmodule AtelierMj.Orders do
     cards ++ Cards.get_cards(user, tables)
   end
 
-  @doc "Dimensions d'un plan à l'échelle, en pouces."
+  @doc """
+  Dimensions d'un plan à l'échelle, en pouces : le plateau choisi sur la map
+  (sans les colonnes et lignes écartées), sinon l'image entière.
+  """
   def map_size_in(map) do
+    case AtelierMj.Maps.board(map) do
+      %{width_in: w, height_in: h} -> {Float.round(w, 2), Float.round(h, 2)}
+      nil -> image_size_in(map)
+    end
+  end
+
+  defp image_size_in(map) do
     w = map.width_px / map.cell_w_px * map.cell_size_in
     h = map.height_px / map.cell_h_px * map.cell_size_in
     {Float.round(w, 2), Float.round(h, 2)}
@@ -397,6 +407,14 @@ defmodule AtelierMj.Orders do
           true -> "couverture du livre"
         end
     }
+  end
+
+  @doc "Support du plan dans la boîte commandée, en clair (plateaux par défaut)."
+  def board_hint(size) do
+    case board_for(size) do
+      {:single, id, _} -> board_label(id, @default_boards)
+      {:tiles, _, c, r} -> "#{c * r} plateaux 10×10 po"
+    end
   end
 
   defp board_label(id, boards) do
