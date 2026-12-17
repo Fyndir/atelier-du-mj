@@ -2,9 +2,11 @@ defmodule AtelierMjWeb.CardLive.Show do
   @moduledoc "Édition d'une carte D&D avec aperçu en direct au format choisi."
   use AtelierMjWeb, :live_view
 
+  alias AtelierMj.Campaigns
   alias AtelierMj.Cards
   alias AtelierMj.Cards.{Card, ImageSearch}
   alias AtelierMjWeb.CardComponents
+  alias Phoenix.LiveView.JS
 
   @monster_fields [
     {"meta", "Taille, type, alignement"},
@@ -46,6 +48,7 @@ defmodule AtelierMjWeb.CardLive.Show do
            tables: Cards.tables_of(socket.assigns.current_user, card),
            profiles: profiles(socket.assigns.current_user, card),
            token: AtelierMj.Tokens.token_for_card(card),
+           book_view: nil,
            errors: []
          )
          |> assign(
@@ -108,6 +111,22 @@ defmodule AtelierMjWeb.CardLive.Show do
 
   def handle_event("remove_note", %{"index" => i}, socket),
     do: update_notes(socket, &List.delete_at(&1, String.to_integer(i)))
+
+  # Citation lue dans le livre : la page du PDF importé, le passage surligné ;
+  # une seule fenêtre, réutilisée d'une citation à l'autre.
+  def handle_event("show_note", %{"index" => i}, socket) do
+    note = Enum.at(socket.assigns.card.data["notes"] || [], String.to_integer(i)) || %{}
+
+    case book_view(socket.assigns.current_user, note) do
+      nil ->
+        {:noreply, put_flash(socket, :error, "Page du livre introuvable (import supprimé ?).")}
+
+      view ->
+        {:noreply, assign(socket, book_view: Map.put(view, :index, String.to_integer(i)))}
+    end
+  end
+
+  def handle_event("close_book", _params, socket), do: {:noreply, assign(socket, book_view: nil)}
 
   # Profil d'un PNJ mineur : statistiques reprises d'une autre fiche.
   def handle_event("set_base", %{"base_id" => id}, socket) do
@@ -497,6 +516,22 @@ defmodule AtelierMjWeb.CardLive.Show do
                     class="book-note-page"
                     phx-debounce="400"
                   />
+                  <input
+                    :if={n["source"]}
+                    type="hidden"
+                    name={"card[data][notes][#{i}][source]"}
+                    value={n["source"]}
+                  />
+                  <button
+                    :if={n["source"]}
+                    type="button"
+                    class="btn btn-small"
+                    phx-click="show_note"
+                    phx-value-index={i}
+                    id={"show-note-#{i}"}
+                  >
+                    Voir dans le livre
+                  </button>
                   <button
                     type="button"
                     class="btn btn-small"
@@ -737,10 +772,101 @@ defmodule AtelierMjWeb.CardLive.Show do
         </section>
       </aside>
     </div>
+
+    <div
+      :if={@book_view}
+      class="play-modal-backdrop"
+      id="book-modal"
+      phx-window-keydown="close_book"
+      phx-key="Escape"
+    >
+      <div
+        class="play-modal book-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="book-title"
+        phx-click-away="close_book"
+      >
+        <header class="play-modal-head">
+          <h2 id="book-title">Page {@book_view.label}</h2>
+          <button type="button" class="btn btn-small" phx-click="close_book" aria-label="Fermer">
+            ×
+          </button>
+        </header>
+        <div class="book-page" id="book-page">
+          <div class="book-sheet">
+            <img src={@book_view.src} alt={"Page #{@book_view.label} du livre"} />
+            <span
+              :if={@book_view.box}
+              class="book-highlight"
+              id="book-highlight"
+              style={@book_view.box}
+              phx-mounted={JS.dispatch("book:reveal")}
+            >
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
     """
   end
 
   defp ref_rows(table), do: AtelierMj.Cards.RefTable.rows(table.data["text"])
+
+  # « import:page:dpi:x:y:x1:y1 » : la page rendue et le cadre du passage, en
+  # pourcentages de la page (x1 inconnu : jusqu'au bout de la colonne).
+  defp book_view(user, %{"source" => source} = note) when is_binary(source) do
+    with [id, page, dpi | coords] <- String.split(source, ":"),
+         {page, ""} <- Integer.parse(page),
+         {dpi, ""} <- Integer.parse(dpi),
+         %{} = import <- Campaigns.get_import(user, id),
+         {:ok, rel} <- Campaigns.page_image(import, page),
+         {:ok, abs} <- AtelierMj.Storage.absolute_path(rel),
+         {:ok, {w, h}} <- png_size(abs) do
+      # Dimensions de la page dans l'unité du cadre.
+      scale = dpi / Campaigns.page_dpi()
+      {pw, ph} = {w * scale, h * scale}
+
+      box =
+        case Enum.map(coords, &Integer.parse/1) do
+          [{x, _}, {y, _}, x1, {y1, _}] ->
+            x1 =
+              case x1 do
+                {x1, _} -> x1
+                :error -> if x < pw * 0.45, do: pw * 0.5, else: pw * 0.95
+              end
+
+            pad = 0.004 * pw
+            pct = fn v, total -> Float.round(100 * v / total, 2) end
+
+            "left: #{pct.(x - pad, pw)}%; top: #{pct.(y - pad, ph)}%; " <>
+              "width: #{pct.(x1 - x + 2 * pad, pw)}%; height: #{pct.(y1 - y + 2 * pad, ph)}%"
+
+          _ ->
+            nil
+        end
+
+      %{
+        src: ~p"/files/imports/#{import.id}/pages/#{page}",
+        box: box,
+        label: present_page(note["page"], page)
+      }
+    else
+      _ -> nil
+    end
+  end
+
+  defp book_view(_user, _note), do: nil
+
+  defp present_page(p, fallback) when p in [nil, ""], do: "#{fallback} du PDF"
+  defp present_page(p, _fallback), do: to_string(p)
+
+  defp png_size(path) do
+    case File.open(path, [:read, :binary], &IO.binread(&1, 24)) do
+      {:ok, <<_::binary-size(16), w::32, h::32, _::binary>>} -> {:ok, {w, h}}
+      _ -> :error
+    end
+  end
 
   defp update_notes(socket, fun) do
     card = socket.assigns.card

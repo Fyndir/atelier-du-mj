@@ -105,6 +105,9 @@ defmodule AtelierMj.CampaignImportTest do
     assert [%{"page" => page, "text" => text}] = odile.data["notes"]
     assert page != ""
     assert text =~ "Odile Varenne, cherche des aventuriers"
+    # Où la lire dans le livre : import, page du PDF, cadre du paragraphe.
+    assert [%{"source" => source}] = odile.data["notes"]
+    assert [_id, _page, _dpi, _x, _y, _x1, _y1] = String.split(source, ":")
 
     [crypt, tower] = Enum.map(campaign.dungeons, &Dungeons.get_dungeon(user, &1.id))
     [crypt_level] = crypt.levels

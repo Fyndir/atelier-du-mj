@@ -154,6 +154,12 @@ defmodule AtelierMj.Cards.Card do
   defp normalize_notes(notes) when is_list(notes) do
     for n <- notes, is_map(n) do
       %{"page" => text(n["page"] || n[:page]), "text" => text(n["text"] || n[:text])}
+      |> then(fn note ->
+        case n["source"] || n[:source] do
+          s when is_binary(s) and s != "" -> Map.put(note, "source", s)
+          _ -> note
+        end
+      end)
     end
   end
 

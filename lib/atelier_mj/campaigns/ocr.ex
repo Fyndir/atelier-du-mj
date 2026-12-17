@@ -179,6 +179,7 @@ defmodule AtelierMj.Campaigns.Ocr do
             %Line{
               page: page,
               x: Enum.min(Enum.map(ws, & &1.x)),
+              x1: Enum.max(Enum.map(ws, &(&1.x + &1.w))),
               y: y,
               h: median(Enum.map(ws, & &1.h)),
               text: text

@@ -106,6 +106,36 @@ defmodule AtelierMj.Campaigns do
     Repo.delete(import)
   end
 
+  @page_dpi 100
+
+  @doc """
+  Page `n` du PDF importé en PNG (#{@page_dpi} dpi), rendue une fois puis gardée
+  avec l'import. Renvoie son chemin relatif au stockage.
+  """
+  def page_image(%PdfImport{dir: dir} = import, n) when is_integer(n) and n > 0 do
+    rel = Path.join([dir, "pages", "p#{n}.png"])
+
+    with {:ok, abs} <- Storage.absolute_path(rel) do
+      if File.regular?(abs) do
+        {:ok, rel}
+      else
+        File.mkdir_p!(Path.dirname(abs))
+        base = Path.rootname(abs)
+        args = ~w(-r #{@page_dpi} -png -f #{n} -l #{n} -singlefile) ++ [pdf_path(import), base]
+
+        case System.cmd("pdftoppm", args, stderr_to_stdout: true) do
+          {_, 0} -> if File.regular?(abs), do: {:ok, rel}, else: {:error, :no_page}
+          _ -> {:error, :render}
+        end
+      end
+    end
+  end
+
+  def page_image(_import, _n), do: {:error, :invalid}
+
+  @doc "Résolution des pages rendues par `page_image/2`."
+  def page_dpi, do: @page_dpi
+
   @doc "Chemin absolu d'une image extraite (`img-PPP-NNN`) d'un import."
   def image_path(%PdfImport{dir: dir}, key) do
     if key =~ ~r/^img-\d+-\d+$/ do
@@ -948,9 +978,23 @@ defmodule AtelierMj.Campaigns do
   # Ce que le livre dit du personnage, aux pages du livre imprimé.
   defp book_notes(st, key) do
     for n <- (st.import.analysis["notes"] || %{})[key] || [] do
-      %{"page" => book_page(st, n), "text" => n["text"]}
+      %{"page" => book_page(st, n), "text" => n["text"], "source" => note_source(st, n)}
     end
   end
+
+  # Où lire la note dans le livre importé : « import:page:dpi:x:y:x1:y1 » (page
+  # du PDF, cadre du paragraphe en pixels à `dpi`, x1 vide si inconnu).
+  defp note_source(st, %{"page" => page, "box" => %{} = box}) when is_integer(page) do
+    dpi = if st.import.analysis["mode"] == "text", do: 72, else: 200
+    coord = fn v -> if is_number(v), do: to_string(round(v)), else: "" end
+
+    Enum.join(
+      [st.import.id, page, dpi | Enum.map(~w(x y x1 y1), &coord.(box[&1]))],
+      ":"
+    )
+  end
+
+  defp note_source(_st, _note), do: nil
 
   defp book_page(st, %{"page" => page}) when is_integer(page),
     do: page - (st.import.analysis["page_offset"] || 0)
