@@ -273,4 +273,32 @@ defmodule AtelierMj.CampaignImportTest do
     assert {"Gobelours des brumes", 2} in tokens.(ground)
     refute Enum.any?(tokens.(upper), &(elem(&1, 0) == "Gobelours des brumes"))
   end
+
+  test "carte d'ensemble au nom d'un donjon : son premier niveau, pas un second donjon" do
+    user = user_fixture()
+    {:ok, import} = Campaigns.create_import(user, @pdf, "campagne-test.pdf")
+    import = Campaigns.get_import(user, import.id)
+    [d1 | _] = import.analysis["dungeons"]
+    level_maps = for l <- d1["levels"], l["map"], do: l["map"]
+
+    # Une autre grande image du livre, carte de l'île du donjon (même nom).
+    image =
+      Enum.find_value(import.analysis["images"], fn img ->
+        img["key"] not in level_maps && img["key"]
+      end)
+
+    analysis =
+      Map.put(import.analysis, "overviews", [
+        %{"image" => image, "name" => d1["name"], "page" => 1}
+      ])
+
+    import = import |> Ecto.Changeset.change(analysis: analysis) |> AtelierMj.Repo.update!()
+    {:ok, _} = Campaigns.generate(user, import, %{"name" => "Brumes", "dungeons" => ["d1"]})
+
+    campaign = Campaigns.get_campaign(user, Campaigns.get_import(user, import.id).campaign_id)
+    assert [dungeon] = campaign.dungeons
+    dungeon = Dungeons.get_dungeon(user, dungeon.id)
+    assert [%{name: "Vue d'ensemble", map: %{}} | rest] = dungeon.levels
+    assert rest != []
+  end
 end

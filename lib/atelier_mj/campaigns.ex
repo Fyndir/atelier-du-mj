@@ -557,23 +557,51 @@ defmodule AtelierMj.Campaigns do
   # seule (un niveau, cette carte) : on ne parle que de donjons, et le mode
   # interactif est le même partout.
   defp overview_dungeons(user, campaign, maps) do
+    # Donjon du même nom (« Île de Yonder » : sa forteresse) : la carte de l'île
+    # devient son premier niveau, « Vue d'ensemble », plutôt qu'un second donjon.
+    existing =
+      for d <- Dungeons.list_dungeons(user),
+          d.campaign_id == campaign.id,
+          into: %{},
+          do: {Analyzer.normalize_name(d.name), d}
+
     for {map, name, page} <- maps do
       name = String.slice(name, 0, 120)
 
-      {:ok, dungeon} =
-        Dungeons.create_dungeon(user, %{
-          "name" => name,
-          "levels" => 1,
-          "notes" => "Carte d'ensemble du livre."
-        })
-
-      {:ok, dungeon} =
-        Dungeons.update_dungeon(dungeon, %{campaign_id: campaign.id, book_page: page})
-
-      {:ok, level} = Dungeons.rename_level(hd(dungeon.levels), name)
-      Dungeons.set_map(user, level, map.id)
-      dungeon
+      case existing[Analyzer.normalize_name(name)] do
+        %Dungeon{} = dungeon -> overview_level(user, dungeon, map)
+        nil -> overview_dungeon(user, campaign, map, name, page)
+      end
     end
+  end
+
+  defp overview_level(user, dungeon, map) do
+    {:ok, level} = Dungeons.add_level(user, dungeon)
+    {:ok, level} = Dungeons.rename_level(level, "Vue d'ensemble")
+    Dungeons.set_map(user, level, map.id)
+
+    Enum.reduce(2..level.position//1, Dungeons.get_level(user, dungeon.id, level.id), fn _, l ->
+      {:ok, _} = Dungeons.move_level(l, -1)
+      Dungeons.get_level(user, dungeon.id, level.id)
+    end)
+
+    dungeon
+  end
+
+  defp overview_dungeon(user, campaign, map, name, page) do
+    {:ok, dungeon} =
+      Dungeons.create_dungeon(user, %{
+        "name" => name,
+        "levels" => 1,
+        "notes" => "Carte d'ensemble du livre."
+      })
+
+    {:ok, dungeon} =
+      Dungeons.update_dungeon(dungeon, %{campaign_id: campaign.id, book_page: page})
+
+    {:ok, level} = Dungeons.rename_level(hd(dungeon.levels), name)
+    Dungeons.set_map(user, level, map.id)
+    dungeon
   end
 
   # Numéros lus sur les plans (les grandes images), pour rattacher les points
