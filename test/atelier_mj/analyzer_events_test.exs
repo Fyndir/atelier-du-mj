@@ -593,4 +593,27 @@ defmodule AtelierMj.AnalyzerEventsTest do
       0 -> Enum.reverse(acc)
     end
   end
+
+  test "personnage présenté avec son profil : il reste là, même cité plus souvent ailleurs" do
+    # « Il retient en otage Protéus (acolyte LB) » (A2), puis la suite du
+    # chapitre (dans le texte de A3) ne parle que de lui.
+    {before, appendix} =
+      @temple
+      |> List.insert_at(11, {2, 10, "Un soldat retient en otage Protéus (acolyte LB)."})
+      |> Enum.split(23)
+
+    book =
+      before ++
+        [
+          {2, 10, "Protéus remercie les héros."},
+          {2, 10, "Protéus leur remet une pièce ternie."},
+          {2, 10, "Avant le départ, Protéus les bénit."}
+        ] ++ appendix
+
+    [d] = Analyzer.analyze(lines(book), [], creature_names: ["Acolyte", "Soldat"])["dungeons"]
+    creatures = Enum.flat_map(d["levels"], & &1["creatures"])
+
+    assert %{"location" => "A2. Le portique"} =
+             Enum.find(creatures, &(&1["named"] == "Protéus"))
+  end
 end

@@ -2143,14 +2143,14 @@ defmodule AtelierMj.Campaigns.Analyzer do
             # « Démétria (dryade CM) », « le gnome Herkus (druide CB) » : le nom
             # propre juste avant la parenthèse est celui de la créature.
             named = if n == 1 and part.(count) == "", do: name_before(binary_part(text, 0, start))
-            {n, singular, page_at.(start), named}
+            {n, singular, page_at.(start), named && {:introduced, named}}
           end
 
         cited =
           for {n, singular, page, named} <- refs ++ aligned do
             %{"name" => singular, "count" => n, "location" => location, "page" => page}
             |> resolve_mention(by_name)
-            |> put_if("named", named)
+            |> put_named_mention(named)
           end
 
         proper = proper_names(text)
@@ -2202,6 +2202,19 @@ defmodule AtelierMj.Campaigns.Analyzer do
       individuals =
         for m <- Enum.uniq_by(named, &normalize_name(&1["named"])) do
           places = if m["location"], do: [%{"location" => m["location"], "count" => 1}], else: []
+
+          # Lieux où le texte le présente avec son profil (« Jocaste (assassin…) »).
+          introduced =
+            for o <- named,
+                o["introduced"] == true and o["location"] != nil,
+                normalize_name(o["named"]) == normalize_name(m["named"]),
+                uniq: true,
+                do: o["location"]
+
+          m =
+            m
+            |> Map.delete("introduced")
+            |> put_if("introduced", if(introduced != [], do: introduced))
 
           m
           |> Map.merge(%{"count" => 1, "location" => m["location"], "locations" => places})
@@ -2288,6 +2301,11 @@ defmodule AtelierMj.Campaigns.Analyzer do
       %{"location" => loc, "count" => n}
     end)
   end
+
+  defp put_named_mention(m, {:introduced, named}),
+    do: m |> Map.put("named", named) |> Map.put("introduced", true)
+
+  defp put_named_mention(m, named), do: put_if(m, "named", named)
 
   defp blank_to_nil(""), do: nil
   defp blank_to_nil(s), do: s
@@ -2440,7 +2458,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
           c <- level["creatures"],
           person = person_name(c, sb_by_id),
           person != nil,
-          target = main_place(texts, person),
+          target = main_place(texts, person, introduced(c)),
           target != nil,
           do: {li, c, target}
 
@@ -2495,7 +2513,12 @@ defmodule AtelierMj.Campaigns.Analyzer do
     if name in [nil, ""], do: nil, else: name
   end
 
-  defp main_place(texts, person) do
+  # « Il retient en otage Protéus (acolyte LB) » (O3) : présenté avec son profil
+  # dans un lieu, il y est, même si la suite du chapitre le cite plus souvent ;
+  # présenté dans plusieurs, le plus cité d'entre eux.
+  defp introduced(c), do: (is_list(c["introduced"]) && c["introduced"]) || []
+
+  defp main_place(texts, person, introduced) do
     re = ~r/(?:^|\s)#{Regex.escape(person)}(?=\s|$)/
 
     # Lieu à son nom (« S35. Chambre de Sydon ») d'abord.
@@ -2503,6 +2526,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
     best =
       texts
+      |> Enum.filter(fn {_, loc, _} -> introduced == [] or loc in introduced end)
       |> Enum.map(fn {li, loc, text} -> {length(Regex.scan(re, text)), li, loc} end)
       |> Enum.filter(fn {n, _, _} -> n > 0 end)
       |> Enum.reduce(nil, fn

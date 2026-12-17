@@ -7,7 +7,8 @@
 # DOSSIER (hors dépôt : il contient le texte du livre) :
 #   ocr.bin       lignes OCR, :erlang.term_to_binary({lignes, _, _})
 #   images.json   images de l'import (clé, page, taille, rôle, légende)
-#   source.pdf    le livre (sommaire)
+#   source.pdf    le livre (sommaire) : il faut mutool (mupdf-tools), sinon
+#                 le sommaire est vide et le découpage diffère de l'import réel
 #   creatures.txt, items.txt   noms AideDD (2024 puis 2014), un par ligne
 # Écrit DOSSIER/report.txt et DOSSIER/audit.txt ; comparer avec la référence :
 #   diff DOSSIER/reference.txt DOSSIER/report.txt
