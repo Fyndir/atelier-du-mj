@@ -902,13 +902,26 @@ defmodule AtelierMj.Campaigns.Ocr do
             zone: zone,
             title: legend.title,
             subtitle: legend.subtitle,
-            overview: Map.get(legend, :overview, false)
+            overview: Map.get(legend, :overview, false),
+            box: box({x, y, w, h})
           }
         ]
 
       _ ->
         []
     end
+  end
+
+  # Rectangle (en cellules) en pixels des lignes OCR.
+  defp box({x, y, w, h}) do
+    k = @ocr_dpi / @grid_dpi * @cell
+
+    %{
+      "x" => round(x * k),
+      "y" => round(y * k),
+      "x1" => round((x + w) * k),
+      "y1" => round((y + h) * k)
+    }
   end
 
   defp pad(n), do: n |> Integer.to_string() |> String.pad_leading(3, "0")
