@@ -244,6 +244,7 @@ defmodule AtelierMjWeb.PrintController do
 
     npcs = if "npcs" in parts, do: Dungeons.level_cards(user, level, :npc), else: []
     items = if "items" in parts, do: Dungeons.level_cards(user, level, :item), else: []
+    tables = if "npcs" in parts, do: Dungeons.level_cards(user, level, :table), else: []
 
     %{
       level: level,
@@ -258,7 +259,7 @@ defmodule AtelierMjWeb.PrintController do
       plan: plan,
       selected: plan && selected_tiles(level.map, plan, level_tiles(tiles, level.id)),
       arrangement: arrangement,
-      cards: npcs ++ items,
+      cards: npcs ++ items ++ tables,
       npcs: npcs,
       items: items,
       cover_page: Paper.dimensions("a4", "portrait")

@@ -216,14 +216,17 @@ defmodule AtelierMj.Dungeons do
     end
   end
 
-  @doc "Ajoute une carte D&D à l'étage : `:npc` (PNJ / monstres) ou `:item` (objets)."
-  def add_card(user, %Level{} = level, card_id, role) when role in [:npc, :item] do
+  @doc """
+  Ajoute une carte D&D à l'étage : `:npc` (PNJ / monstres), `:item` (objets) ou
+  `:table` ; un tableau de référence va toujours parmi les tableaux.
+  """
+  def add_card(user, %Level{} = level, card_id, role) when role in [:npc, :item, :table] do
     case Cards.get_card(user, card_id) do
       nil ->
         {:error, :not_found}
 
       card ->
-        field = field(role)
+        field = field(if card.kind == "table", do: :table, else: role)
         ids = Map.fetch!(level, field)
 
         if card.id in ids,
@@ -232,13 +235,14 @@ defmodule AtelierMj.Dungeons do
     end
   end
 
-  def remove_card(user, %Level{} = level, card_id, role) when role in [:npc, :item] do
+  def remove_card(user, %Level{} = level, card_id, role) when role in [:npc, :item, :table] do
     field = field(role)
     update_level(user, level, %{field => List.delete(Map.fetch!(level, field), card_id)})
   end
 
   defp field(:npc), do: :card_ids
   defp field(:item), do: :item_ids
+  defp field(:table), do: :table_ids
 
   @doc "Cartes D&D de l'étage, dans l'ordre d'ajout (les cartes supprimées sont ignorées)."
   def level_cards(user, %Level{} = level, role) do

@@ -8,6 +8,7 @@ defmodule AtelierMj.Dungeons.Level do
     # Cartes de PNJ / monstres et d'objets magiques (une carte par fiche).
     field :card_ids, {:array, :integer}, default: []
     field :item_ids, {:array, :integer}, default: []
+    field :table_ids, {:array, :integer}, default: []
     field :play_cell, :float
 
     belongs_to :dungeon, AtelierMj.Dungeons.Dungeon
@@ -19,7 +20,7 @@ defmodule AtelierMj.Dungeons.Level do
 
   def changeset(level, attrs) do
     level
-    |> cast(attrs, [:name, :position, :map_id, :sheet_id, :card_ids, :item_ids])
+    |> cast(attrs, [:name, :position, :map_id, :sheet_id, :card_ids, :item_ids, :table_ids])
     |> validate_required([:name, :position], message: "obligatoire")
     |> validate_length(:name, max: 120)
   end

@@ -213,7 +213,7 @@ defmodule AtelierMj.Orders do
 
     card_ids =
       levels
-      |> Enum.flat_map(fn {_, l} -> l.card_ids ++ l.item_ids end)
+      |> Enum.flat_map(fn {_, l} -> l.card_ids ++ l.item_ids ++ l.table_ids end)
       |> Kernel.++(Enum.map(extra_cards, & &1.id))
       |> Enum.uniq()
 
