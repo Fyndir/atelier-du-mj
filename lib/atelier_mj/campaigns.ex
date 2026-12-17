@@ -193,7 +193,10 @@ defmodule AtelierMj.Campaigns do
             outline: PdfExtractor.outline(pdf),
             creature_names: aidedd_monster_names(),
             item_names: aidedd_item_names(),
-            page_offset: offset
+            page_offset: offset,
+            on_step: fn f, message ->
+              progress(import, %{progress: 90 + min(round(f * 9), 9), message: message})
+            end
           )
           |> Map.put("pages", pages)
           |> Map.put("mode", mode)

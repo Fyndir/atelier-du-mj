@@ -59,12 +59,17 @@ defmodule AtelierMj.Campaigns.Analyzer do
   Retourne une analyse sérialisable (clés texte).
   """
   def analyze(lines, images, opts \\ []) do
+    # Avancement (0..1, message), pour la barre de progression de l'import.
+    step = opts[:on_step] || fn _fraction, _message -> :ok end
+
     lines = lines |> Enum.reject(&watermark?/1) |> Enum.with_index()
     body = body_height(lines)
     levels = Map.new(lines, fn {l, i} -> {i, heading_level(l, body)} end)
 
+    step.(0.02, "Repérage des fiches de stats et des objets…")
     statblocks = find_statblocks(lines, levels)
     items = find_items(lines, levels)
+    step.(0.08, "Classement des illustrations et des plans…")
 
     chapters =
       case outline_chapters(opts[:outline] || [], lines) do
@@ -136,20 +141,30 @@ defmodule AtelierMj.Campaigns.Analyzer do
       |> Map.put(:zone_spans, zone_spans(chapters, lines, levels))
       |> Map.put(:item_patterns, item_patterns(items, opts[:item_names] || []))
 
-    build = fn by_name ->
-      Enum.flat_map(
-        chapters,
-        &build_dungeons(&1, lines, levels, statblocks, items, images, by_name)
-      )
+    total = max(length(chapters), 1)
+
+    # Deux passages sur les chapitres : de 15 % à 80 % de l'analyse.
+    build = fn by_name, pass ->
+      chapters
+      |> Enum.with_index(1)
+      |> Enum.flat_map(fn {chapter, i} ->
+        step.(
+          0.15 + 0.65 * ((pass - 1) * total + i) / (2 * total),
+          "Donjons : chapitre #{i}/#{total}, passage #{pass}/2…"
+        )
+
+        build_dungeons(chapter, lines, levels, statblocks, items, images, by_name)
+      end)
     end
 
     # Second passage : le grand titre d'un autre donjon (« LA NÉCROPOLE DE
     # TELAMOK ») termine le dernier lieu du précédent (pas de liche au temple Moussu).
-    titles = build.(by_name) |> Enum.map(&normalize_name(&1["name"])) |> MapSet.new()
+    titles = build.(by_name, 1) |> Enum.map(&normalize_name(&1["name"])) |> MapSet.new()
     by_name = Map.put(by_name, :stop_titles, titles)
 
     dungeons =
-      build.(by_name)
+      build.(by_name, 2)
+      |> tap(fn _ -> step.(0.82, "Îles, cartes manquantes et numéros des plans…") end)
       |> drop_borrowed_levels()
       |> add_islands(lines, levels, statblocks, items, images, by_name)
       |> add_described_places(lines, levels, statblocks, items, images, by_name)
@@ -196,6 +211,8 @@ defmodule AtelierMj.Campaigns.Analyzer do
           m <- maps,
           into: MapSet.new(),
           do: m
+
+    step.(0.9, "Cartes d'ensemble et notes des PNJ…")
 
     used_items =
       dungeons
