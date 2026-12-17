@@ -216,12 +216,149 @@ defmodule AtelierMj.Maps do
     end
   end
 
+  # --- Redressement (grille inclinée) ------------------------------------------------------
+
+  @no_calibration %{
+    cell_w_px: nil,
+    cell_h_px: nil,
+    offset_x: 0.0,
+    offset_y: 0.0,
+    calibration_source: nil
+  }
+
+  @doc """
+  Remplace l'image par sa version redressée de `angle` degrés (sens horaire),
+  sur un canevas agrandi (rien n'est coupé). L'image d'origine reste
+  disponible ; le calibrage est à refaire ; points d'intérêt et jetons posés
+  sur le plan suivent la rotation.
+  """
+  def save_straightened_image(%DungeonMap{} = map, tmp_path, angle) when is_number(angle) do
+    if DungeonMap.upscaled?(map) do
+      {:error, :upscaled}
+    else
+      with {:ok, rel, info} <- Storage.store_image(tmp_path, map.user_id, :maps) do
+        # Image intermédiaire (déjà nettoyée ou redressée) : l'originale est gardée.
+        original =
+          if DungeonMap.cleaned?(map) do
+            %{}
+          else
+            %{original_image_path: map.image_path, original_content_type: map.content_type}
+          end
+
+        attrs =
+          Map.merge(original, %{
+            image_path: rel,
+            content_type: info.content_type,
+            width_px: info.width,
+            height_px: info.height,
+            original_width_px: map.original_width_px || map.width_px,
+            original_height_px: map.original_height_px || map.height_px,
+            rotation_deg: (map.rotation_deg || 0.0) + angle
+          })
+          |> Map.merge(@no_calibration)
+
+        result =
+          Repo.transaction(fn ->
+            updated = map |> DungeonMap.straighten_changeset(attrs) |> Repo.update!()
+            move_positions(map, {map.width_px, map.height_px}, {info.width, info.height}, angle)
+            updated
+          end)
+
+        case result do
+          {:ok, updated} ->
+            if DungeonMap.cleaned?(map), do: Storage.delete(map.image_path)
+
+            Logger.info("Image redressée de #{Float.round(angle * 1.0, 2)}° : « #{map.name} »",
+              event: :map_straightened,
+              map_id: map.id
+            )
+
+            {:ok, updated}
+
+          error ->
+            Storage.delete(rel)
+            error
+        end
+      end
+    end
+  end
+
+  # Positions (en fractions du plan) des points d'intérêt et des jetons des
+  # étages qui utilisent cette carte : tournées de `angle` degrés autour du
+  # centre, de l'image {w, h} vers l'image {w2, h2}.
+  defp move_positions(map, {w, h}, {w2, h2}, angle) do
+    t = angle * :math.pi() / 180
+    {c, s} = {:math.cos(t), :math.sin(t)}
+
+    move = fn x, y ->
+      {px, py} = {x * w - w / 2, y * h - h / 2}
+
+      {clamp01((c * px - s * py + w2 / 2) / w2), clamp01((s * px + c * py + h2 / 2) / h2)}
+    end
+
+    levels = from(l in AtelierMj.Dungeons.Level, where: l.map_id == ^map.id, select: l.id)
+
+    for e <-
+          Repo.all(
+            from e in AtelierMj.Dungeons.Event,
+              where: e.level_id in subquery(levels) and not is_nil(e.x) and not is_nil(e.y)
+          ) do
+      {x, y} = move.(e.x, e.y)
+      Repo.update!(AtelierMj.Dungeons.Event.position_changeset(e, x, y))
+    end
+
+    for p <- Repo.all(from p in AtelierMj.Dungeons.Piece, where: p.level_id in subquery(levels)) do
+      {x, y} = move.(p.x, p.y)
+      Repo.update!(Ecto.Changeset.change(p, x: x, y: y))
+    end
+
+    :ok
+  end
+
+  defp clamp01(v), do: v |> max(0.0) |> min(1.0)
+
   @doc "Revient à l'image d'origine (avant effacement des textes)."
   def restore_original(%DungeonMap{original_image_path: nil} = map), do: {:ok, map}
 
   # Agrandie après nettoyage : on revient d'abord à l'image nettoyée, à sa taille.
   def restore_original(%DungeonMap{upscaled_from_path: p} = map) when is_binary(p) do
     with {:ok, map} <- undo_upscale(map), do: restore_original(map)
+  end
+
+  # Redressée : retour à l'image d'origine, à sa taille ; positions remises.
+  def restore_original(%DungeonMap{rotation_deg: deg} = map) when is_number(deg) and deg != 0.0 do
+    {ow, oh} = {map.original_width_px, map.original_height_px}
+
+    attrs =
+      Map.merge(@no_calibration, %{
+        image_path: map.original_image_path,
+        content_type: map.original_content_type,
+        original_image_path: nil,
+        original_content_type: nil,
+        original_width_px: nil,
+        original_height_px: nil,
+        width_px: ow,
+        height_px: oh,
+        rotation_deg: 0.0
+      })
+
+    result =
+      Repo.transaction(fn ->
+        updated = map |> DungeonMap.straighten_changeset(attrs) |> Repo.update!()
+        move_positions(map, {map.width_px, map.height_px}, {ow, oh}, -deg)
+        updated
+      end)
+
+    with {:ok, updated} <- result do
+      Storage.delete(map.image_path)
+
+      Logger.info("Image d'origine restaurée pour « #{map.name} »",
+        event: :map_restored,
+        map_id: map.id
+      )
+
+      {:ok, updated}
+    end
   end
 
   def restore_original(%DungeonMap{} = map) do

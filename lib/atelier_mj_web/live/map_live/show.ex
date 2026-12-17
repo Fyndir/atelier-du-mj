@@ -40,7 +40,16 @@ defmodule AtelierMjWeb.MapLive.Show do
            # Analyse OCR automatique si l'effacement a été demandé à l'import.
            ocr:
              if(map.clean_requested and not DungeonMap.cleaned?(map), do: :pending, else: :idle),
-           erasing: false
+           erasing: false,
+           # Rotation en cours (degrés) : image redressée en route.
+           straightening: nil
+         )
+         |> allow_upload(:straightened,
+           accept: ~w(.png),
+           max_entries: 1,
+           auto_upload: true,
+           max_file_size: 200_000_000,
+           progress: &handle_straightened_progress/3
          )
          |> allow_upload(:cleaned,
            accept: ~w(.png),
@@ -94,6 +103,29 @@ defmodule AtelierMjWeb.MapLive.Show do
     )
 
     {:noreply, assign(socket, detect: :not_found, mode: :manual, proposal: nil)}
+  end
+
+  # --- Grille inclinée : image redressée (rotation en degrés, sens horaire) -----
+
+  def handle_event("straightening", %{"rotation" => r}, socket) when is_number(r) do
+    {:noreply, assign(socket, straightening: r * 1.0, detect: :straightening, proposal: nil)}
+  end
+
+  def handle_event("straighten_failed", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(straightening: nil, detect: :not_found, mode: :manual)
+     |> put_flash(:error, "Impossible de redresser l'image.")}
+  end
+
+  def handle_event("straighten", %{"rotation" => value}, socket) do
+    case Float.parse(to_string(value)) do
+      {r, _} when r != 0.0 and r >= -90 and r <= 90 ->
+        {:noreply, socket |> assign(straightening: r) |> push_event("straighten", %{rotation: r})}
+
+      _ ->
+        {:noreply, put_flash(socket, :error, "Angle invalide (entre -90 et 90°).")}
+    end
   end
 
   def handle_event("detect", _params, socket) do
@@ -376,8 +408,20 @@ defmodule AtelierMjWeb.MapLive.Show do
   def handle_event("validate_cleaned", _params, socket), do: {:noreply, socket}
 
   def handle_event("restore", _params, socket) do
+    # Redressée : calibrage effacé ; pas de détection automatique, qui la
+    # redresserait à nouveau.
+    was_straightened = DungeonMap.straightened?(socket.assigns.map)
     {:ok, map} = Maps.restore_original(socket.assigns.map)
-    {:noreply, socket |> assign(map: map) |> put_flash(:info, "Image d'origine restaurée.")}
+
+    socket =
+      if was_straightened,
+        do:
+          socket
+          |> assign(map: map, proposal: nil, detect: :not_found, mode: :manual)
+          |> assign_plan(),
+        else: assign(socket, map: map)
+
+    {:noreply, put_flash(socket, :info, "Image d'origine restaurée.")}
   end
 
   def handle_event("upscale", _params, socket) do
@@ -450,6 +494,45 @@ defmodule AtelierMjWeb.MapLive.Show do
         _ ->
           {:noreply,
            socket |> assign(erasing: false) |> put_flash(:error, "Image nettoyée refusée.")}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
+  defp handle_straightened_progress(:straightened, entry, socket) do
+    if entry.done? do
+      map = socket.assigns.map
+      rotation = socket.assigns.straightening || 0.0
+
+      result =
+        consume_uploaded_entry(socket, entry, fn %{path: path} ->
+          {:ok, Maps.save_straightened_image(map, path, rotation)}
+        end)
+
+      case result do
+        {:ok, map} ->
+          {:noreply,
+           socket
+           |> assign(map: map, straightening: nil, proposal: nil, detect: :pending, mode: :view)
+           |> assign_plan()
+           |> put_flash(
+             :info,
+             "Grille inclinée : image tournée de #{num(rotation)}°. L'image d'origine reste disponible."
+           )
+           |> push_event("detect", %{})}
+
+        {:error, :upscaled} ->
+          {:noreply,
+           socket
+           |> assign(straightening: nil, detect: :not_found, mode: :manual)
+           |> put_flash(:error, "Image agrandie : revenez à l'image d'origine pour la redresser.")}
+
+        _ ->
+          {:noreply,
+           socket
+           |> assign(straightening: nil, detect: :not_found, mode: :manual)
+           |> put_flash(:error, "Image redressée refusée.")}
       end
     else
       {:noreply, socket}
@@ -590,6 +673,10 @@ defmodule AtelierMjWeb.MapLive.Show do
                 tracez un rectangle sur une case de la map (cliquer-glisser).
                 Pour plus de précision, couvrez un bloc de plusieurs cases et indiquez leur nombre ci-dessous.
               </p>
+            <% @detect == :straightening -> %>
+              <p class="alert alert-info" id="straightening">
+                Grille inclinée : l'image est tournée de {num(@straightening)}° pour remettre les cases droites…
+              </p>
             <% @detect == :pending -> %>
               <p class="alert alert-info">Recherche d'une grille sur la map…</p>
             <% @proposal && @proposal.source == "auto" -> %>
@@ -618,6 +705,7 @@ defmodule AtelierMjWeb.MapLive.Show do
           hidden={@mode == :board}
           phx-hook="GridCalibrator"
           data-detect={detect_flag(assigns)}
+          data-straightened={to_string(DungeonMap.straightened?(@map))}
           data-ocr={ocr_flag(assigns)}
           data-mode={@mode}
           data-width={@map.width_px}
@@ -830,6 +918,9 @@ defmodule AtelierMjWeb.MapLive.Show do
           <form id="cleaned-upload-form" phx-change="validate_cleaned" hidden>
             <.live_file_input upload={@uploads.cleaned} />
           </form>
+          <form id="straightened-upload-form" phx-change="validate_cleaned" hidden>
+            <.live_file_input upload={@uploads.straightened} />
+          </form>
           <%= cond do %>
             <% @erasing -> %>
               <p class="alert alert-info">Effacement en cours…</p>
@@ -868,7 +959,9 @@ defmodule AtelierMjWeb.MapLive.Show do
             <.button phx-click="clear_zones">Tout annuler</.button>
           </div>
           <p :if={DungeonMap.cleaned?(@map)} class="hint">
-            Textes effacés sur cette map.
+            {if DungeonMap.straightened?(@map),
+              do: "Image redressée (cases de travers).",
+              else: "Textes effacés sur cette map."}
             <button type="button" class="btn btn-small" phx-click="restore" id="restore-original">
               Revenir à l'original
             </button>
@@ -898,6 +991,19 @@ defmodule AtelierMjWeb.MapLive.Show do
             </.button>
             <.button phx-click="detect" id="redetect">Détecter automatiquement</.button>
           </div>
+
+          <form :if={!@map.gridless} id="straighten-form" class="field-row" phx-submit="straighten">
+            <label>
+              Cases de travers ? Tourner l'image de (°, sens horaire)
+              <input type="number" name="rotation" step="0.1" min="-90" max="90" value="0" />
+            </label>
+            <.button type="submit" id="straighten-button" disabled={@straightening != nil}>
+              Redresser
+            </.button>
+          </form>
+          <p :if={DungeonMap.straightened?(@map)} class="hint" id="straightened-note">
+            Image redressée de {num(@map.rotation_deg)}° (l'originale reste disponible).
+          </p>
 
           <.form
             :if={!@map.gridless}

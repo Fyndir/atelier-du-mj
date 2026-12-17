@@ -32,6 +32,11 @@ defmodule AtelierMj.Maps.DungeonMap do
     # Plateau commandé : colonnes et lignes de cases écartées.
     field :board_skip_cols, {:array, :integer}, default: []
     field :board_skip_rows, {:array, :integer}, default: []
+    # Image redressée (grille inclinée) : angle appliqué (degrés, sens horaire) et
+    # taille de l'image d'origine.
+    field :rotation_deg, :float, default: 0.0
+    field :original_width_px, :integer
+    field :original_height_px, :integer
 
     belongs_to :user, AtelierMj.Accounts.User
 
@@ -124,6 +129,31 @@ defmodule AtelierMj.Maps.DungeonMap do
       :clean_requested
     ])
   end
+
+  @doc "Image redressée : nouvelle taille, calibrage à refaire."
+  def straighten_changeset(map, attrs) do
+    map
+    |> cast(attrs, [
+      :image_path,
+      :content_type,
+      :original_image_path,
+      :original_content_type,
+      :original_width_px,
+      :original_height_px,
+      :width_px,
+      :height_px,
+      :rotation_deg,
+      :cell_w_px,
+      :cell_h_px,
+      :offset_x,
+      :offset_y,
+      :calibration_source
+    ])
+    |> reset_excluded_tiles([:width_px, :height_px])
+    |> reset_board()
+  end
+
+  def straightened?(%__MODULE__{rotation_deg: deg}), do: is_number(deg) and deg != 0.0
 
   def cleaned?(%__MODULE__{original_image_path: path}), do: is_binary(path)
   def upscaled?(%__MODULE__{upscaled_from_path: path}), do: is_binary(path)
