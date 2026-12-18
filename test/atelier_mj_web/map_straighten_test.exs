@@ -81,6 +81,40 @@ defmodule AtelierMjWeb.MapStraightenTest do
     assert {map.original_width_px, map.original_height_px} == {200, 100}
   end
 
+  test "rotations successives : le canevas suit l'image d'origine, il ne grandit pas",
+       %{user: user} do
+    map = map_fixture(user, width: 1140, height: 1500)
+    {event, _piece} = placed(user, map, {0.25, 0.5})
+    # Jamais tournée : canevas qui contient l'image entière (calculé par le navigateur).
+    assert Maps.straighten_target(map, 45) == nil
+
+    {:ok, map} = Maps.save_straightened_image(map, tmp_png(TestPNG.solid(1867, 1867)), 45)
+    # 45° puis -90° : l'image d'origine tournée de -45°, pas l'image tournée retournée.
+    assert Maps.straighten_target(map, -90) == {1867, 1867}
+    {:ok, map} = Maps.save_straightened_image(map, tmp_png(TestPNG.solid(1867, 1867)), -90)
+    assert map.rotation_deg == -45.0
+    # Retour à 0° : la taille d'origine, pas 2640 × 2640.
+    assert Maps.straighten_target(map, 45) == {1140, 1500}
+    {:ok, map} = Maps.save_straightened_image(map, tmp_png(TestPNG.solid(1140, 1500)), 45)
+    assert map.rotation_deg == 0.0
+    assert_close(position(event), {0.25, 0.5})
+
+    # Toujours restaurable, même revenue à 0°.
+    assert AtelierMj.Maps.DungeonMap.straightened?(map)
+    assert {:ok, map} = Maps.restore_original(map)
+    assert {map.width_px, map.height_px} == {1140, 1500}
+    assert_close(position(event), {0.25, 0.5})
+  end
+
+  test "un demi-tour et plus : angle ramené entre -180 et 180°", %{user: user} do
+    map = map_fixture(user, width: 200, height: 100)
+    {:ok, map} = Maps.save_straightened_image(map, tmp_png(TestPNG.solid(100, 200)), 90)
+    {:ok, map} = Maps.save_straightened_image(map, tmp_png(TestPNG.solid(200, 100)), 90)
+    {:ok, map} = Maps.save_straightened_image(map, tmp_png(TestPNG.solid(100, 200)), 90)
+    assert map.rotation_deg == -90.0
+    assert Maps.straighten_target(map, 90) == {200, 100}
+  end
+
   test "image agrandie par IA : pas de redressement", %{user: user} do
     map = map_fixture(user)
     map = map |> Ecto.Changeset.change(upscaled_from_path: map.image_path) |> Repo.update!()

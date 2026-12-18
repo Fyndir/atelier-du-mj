@@ -203,15 +203,17 @@
     return peaks.sort((p, q) => q.strength - p.strength).slice(0, 3);
   }
 
-  // Image tournée de `deg` degrés (sens horaire) sur un canevas qui la contient entière.
-  function rotatedCanvas(img, deg, maxDim) {
+  // Image tournée de `deg` degrés (sens horaire) sur un canevas qui la contient entière,
+  // ou de taille `target` ({w, h}, centré) : celui de l'image d'origine tournée de
+  // l'angle total, pour qu'une image déjà tournée ne grandisse pas à chaque fois.
+  function rotatedCanvas(img, deg, maxDim, target) {
     const w0 = img.naturalWidth || img.width, h0 = img.naturalHeight || img.height;
     const scale = maxDim ? Math.min(1, maxDim / Math.max(w0, h0)) : 1;
     const w = w0 * scale, h = h0 * scale;
     const t = (deg * Math.PI) / 180, c = Math.abs(Math.cos(t)), s = Math.abs(Math.sin(t));
     const canvas = document.createElement("canvas");
-    canvas.width = Math.round(w * c + h * s);
-    canvas.height = Math.round(w * s + h * c);
+    canvas.width = target ? target.w : Math.round(w * c + h * s);
+    canvas.height = target ? target.h : Math.round(w * s + h * c);
     const ctx = canvas.getContext("2d");
     ctx.translate(canvas.width / 2, canvas.height / 2);
     ctx.rotate(t);
@@ -289,8 +291,8 @@
     return best;
   }
 
-  async function straightenImage(img, deg) {
-    const canvas = rotatedCanvas(img, deg);
+  async function straightenImage(img, deg, target) {
+    const canvas = rotatedCanvas(img, deg, null, target);
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
     if (!blob) throw new Error("export PNG impossible");
     return new File([blob], "carte-redressee.png", { type: "image/png" });
@@ -1119,7 +1121,7 @@
       this.handleEvent("detect", () => this.runDetect());
       this.handleEvent("ocr", () => this.runOcr());
       this.handleEvent("erase", (payload) => this.runErase(payload));
-      this.handleEvent("straighten", ({ rotation }) => this.runStraighten(rotation));
+      this.handleEvent("straighten", ({ rotation, target }) => this.runStraighten(rotation, target));
       const detecting = this.el.dataset.detect === "true" ? this.runDetect() : Promise.resolve();
       if (this.el.dataset.ocr === "true") detecting.then(() => this.runOcr());
 
@@ -1159,10 +1161,10 @@
         });
     },
 
-    runStraighten(rotation) {
+    runStraighten(rotation, target) {
       this.pushEvent("straightening", { rotation });
       return whenLoaded(this.img)
-        .then((img) => straightenImage(img, rotation))
+        .then((img) => straightenImage(img, rotation, target))
         .then((file) => this.upload("straightened", [file]))
         .catch((err) => {
           console.error("[Atelier du MJ] redressement impossible", err);
