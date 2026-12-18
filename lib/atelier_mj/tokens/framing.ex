@@ -317,7 +317,8 @@ defmodule AtelierMj.Tokens.Framing do
 
   defp slide(_, _), do: 0.5
 
-  defp pct(f), do: Float.round(f * 100, 2)
+  # `* 100.0` : un cadrage peut contenir des entiers (0, 1) ou être rogné à 0.
+  defp pct(f), do: Float.round(f * 100.0, 2)
 
   defp median(list), do: list |> Enum.sort() |> Enum.at(div(length(list), 2))
   defp quantile(sorted, q), do: Enum.at(sorted, round((length(sorted) - 1) * q))
