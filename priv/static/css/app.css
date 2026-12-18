@@ -421,3 +421,7 @@ h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
 /* Point d'intérêt présent sur d'autres plans (puits, ascenseur…). */
 .play-also { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin: .4rem 0; }
 .play-also .tag { display: inline-flex; gap: .3rem; align-items: center; padding: .1rem .4rem; border: 1px solid var(--line); border-radius: 999px; font-size: .85rem; }
+/* Ajout d'une carte à un étage : le menu tient dans le panneau, le bouton à côté. */
+.card-add { display: flex; width: 100%; max-width: 100%; }
+.card-add select, .card-add input[type="text"] { flex: 1 1 0; min-width: 0; width: auto; }
+.card-add .btn { flex: none; }
