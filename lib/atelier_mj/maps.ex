@@ -253,7 +253,7 @@ defmodule AtelierMj.Maps do
             height_px: info.height,
             original_width_px: map.original_width_px || map.width_px,
             original_height_px: map.original_height_px || map.height_px,
-            rotation_deg: (map.rotation_deg || 0.0) + angle
+            rotation_deg: normalize_angle((map.rotation_deg || 0.0) + angle)
           })
           |> Map.merge(@no_calibration)
 
@@ -280,6 +280,33 @@ defmodule AtelierMj.Maps do
             error
         end
       end
+    end
+  end
+
+  @doc """
+  Taille (px) de l'image redressée de `angle` degrés de plus. Une image déjà
+  tournée l'est sur un canevas agrandi : la tourner encore l'agrandirait à
+  chaque fois (et le plan rétrécirait dedans). Le canevas est donc celui de
+  l'image d'origine tournée de l'angle total, centré ; `nil` pour une image
+  jamais tournée (canevas qui la contient entière).
+  """
+  def straighten_target(%DungeonMap{original_width_px: ow, original_height_px: oh} = map, angle)
+      when is_integer(ow) and is_integer(oh) do
+    t = normalize_angle((map.rotation_deg || 0.0) + angle) * :math.pi() / 180
+    {c, s} = {abs(:math.cos(t)), abs(:math.sin(t))}
+    {round(ow * c + oh * s), round(ow * s + oh * c)}
+  end
+
+  def straighten_target(_map, _angle), do: nil
+
+  # Angle ramené dans ]-180, 180].
+  defp normalize_angle(a) do
+    a = :math.fmod(a * 1.0, 360.0)
+
+    cond do
+      a > 180 -> a - 360
+      a <= -180 -> a + 360
+      true -> a
     end
   end
 
@@ -336,7 +363,8 @@ defmodule AtelierMj.Maps do
   end
 
   # Redressée : retour à l'image d'origine, à sa taille ; positions remises.
-  def restore_original(%DungeonMap{rotation_deg: deg} = map) when is_number(deg) and deg != 0.0 do
+  def restore_original(%DungeonMap{original_width_px: ow0} = map) when is_integer(ow0) do
+    deg = map.rotation_deg || 0.0
     {ow, oh} = {map.original_width_px, map.original_height_px}
 
     attrs =

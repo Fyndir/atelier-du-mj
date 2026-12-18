@@ -153,7 +153,8 @@ defmodule AtelierMj.Maps.DungeonMap do
     |> reset_board()
   end
 
-  def straightened?(%__MODULE__{rotation_deg: deg}), do: is_number(deg) and deg != 0.0
+  # Taille d'origine gardée : l'image a été tournée (même revenue à 0°).
+  def straightened?(%__MODULE__{original_width_px: ow}), do: is_integer(ow)
 
   def cleaned?(%__MODULE__{original_image_path: path}), do: is_binary(path)
   def upscaled?(%__MODULE__{upscaled_from_path: path}), do: is_binary(path)

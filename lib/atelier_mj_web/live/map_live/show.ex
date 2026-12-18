@@ -121,7 +121,16 @@ defmodule AtelierMjWeb.MapLive.Show do
   def handle_event("straighten", %{"rotation" => value}, socket) do
     case Float.parse(to_string(value)) do
       {r, _} when r != 0.0 and r >= -90 and r <= 90 ->
-        {:noreply, socket |> assign(straightening: r) |> push_event("straighten", %{rotation: r})}
+        target =
+          case Maps.straighten_target(socket.assigns.map, r) do
+            {w, h} -> %{w: w, h: h}
+            nil -> nil
+          end
+
+        {:noreply,
+         socket
+         |> assign(straightening: r)
+         |> push_event("straighten", %{rotation: r, target: target})}
 
       _ ->
         {:noreply, put_flash(socket, :error, "Angle invalide (entre -90 et 90°).")}
