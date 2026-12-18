@@ -38,9 +38,9 @@ defmodule AtelierMj.Orders do
     {"BiFoldMat", 8, 8},
     {"LargeSquareBoard", 10, 10},
     {"BiFoldBoard", 9, 18},
-    {"LargeQuadFoldBoard", 20, 20}
+    {"LargeQuadFoldBoard", 20, 20},
+    {"SixFoldBoard", 27, 18}
   ]
-  @tile_board "LargeSquareBoard"
   @box_identities ~w(LargeStoutBoxTop LargePrototypeBox)
   # Jetons prédécoupés standard : {forme, côté en pouces} → identité TGC.
   @chits %{
@@ -301,7 +301,10 @@ defmodule AtelierMj.Orders do
 
   @doc """
   Support d'un plan : `{:single, identité, rotation?}` pour le plus petit
-  plateau où il tient entier à l'échelle, sinon `{:tiles, identité, colonnes, lignes}`.
+  plateau où il tient entier à l'échelle, sinon
+  `{:tiles, identité, colonnes, lignes, {largeur, hauteur}, rotation?}` : le
+  plan découpé en morceaux de la taille du plateau qui en demande le moins
+  (à nombre égal, celui qui gâche le moins de surface), éventuellement tourné.
   `available` : identités proposées par TGC.
   """
   def board_for({w, h}, boards \\ @default_boards) do
@@ -316,7 +319,19 @@ defmodule AtelierMj.Orders do
         end
       end)
 
-    fits || {:tiles, @tile_board, ceil(w / 10), ceil(h / 10)}
+    fits || tiles_for({w, h}, boards)
+  end
+
+  defp tiles_for({w, h}, boards) do
+    for {id, bw, bh} <- boards,
+        {tw, th, rot} <- [{bw, bh, false}, {bh, bw, true}],
+        cols = ceil((w - 0.01) / tw),
+        rows = ceil((h - 0.01) / th) do
+      {{cols * rows, cols * rows * bw * bh, rot},
+       {:tiles, id, cols, rows, {tw * 1.0, th * 1.0}, rot}}
+    end
+    |> Enum.min_by(&elem(&1, 0))
+    |> elem(1)
   end
 
   @doc """
@@ -379,8 +394,8 @@ defmodule AtelierMj.Orders do
           {:single, id, _} ->
             "#{label} : #{board_label(id, available)} (plan #{fmt_in(size)})"
 
-          {:tiles, _, c, r} ->
-            "#{label} : #{c * r} plateaux 10×10 po (plan #{fmt_in(size)}, trop grand pour une seule pièce)"
+          {:tiles, id, c, r, _, _} ->
+            "#{label} : #{c * r} × #{board_label(id, available)} (plan #{fmt_in(size)}, trop grand pour une seule pièce)"
         end
       end)
 
@@ -413,7 +428,7 @@ defmodule AtelierMj.Orders do
   def board_hint(size) do
     case board_for(size) do
       {:single, id, _} -> board_label(id, @default_boards)
-      {:tiles, _, c, r} -> "#{c * r} plateaux 10×10 po"
+      {:tiles, id, c, r, _, _} -> "#{c * r} × #{board_label(id, @default_boards)}"
     end
   end
 
@@ -686,14 +701,14 @@ defmodule AtelierMj.Orders do
           {:single, identity, rotate} ->
             add_board(st, identity, label, map, rotate: rotate)
 
-          {:tiles, identity, cols, rows} ->
+          {:tiles, identity, cols, rows, tile, rot} ->
             st =
               warn(
                 st,
-                "Plan « #{label} » (#{fmt_in(size)}) trop grand pour une seule pièce : #{cols * rows} plateaux de 10×10 po."
+                "Plan « #{label} » (#{fmt_in(size)}) trop grand pour une seule pièce : #{cols * rows} × #{board_label(identity, available)}."
               )
 
-            add_board(st, identity, label, map, tiles: {cols, rows})
+            add_board(st, identity, label, map, tiles: {cols, rows, tile, rot})
         end
       end)
     end)
@@ -706,8 +721,11 @@ defmodule AtelierMj.Orders do
     query =
       [pw: w, ph: h, rotate: if(opts[:rotate], do: 1, else: 0)] ++
         case opts[:tiles] do
-          {c, r} -> [cols: c, rows: r]
-          nil -> []
+          {c, r, {tw, th}, rot} ->
+            [cols: c, rows: r, tw: tw, th: th, trot: if(rot, do: 1, else: 0)]
+
+          nil ->
+            []
         end
 
     pngs = render!(st, "/export/maps/#{map.id}?" <> URI.encode_query(query), "map-#{map.id}")

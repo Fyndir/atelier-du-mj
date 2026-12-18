@@ -18,8 +18,25 @@ defmodule AtelierMj.OrdersTest do
       assert Orders.board_for({20.0, 14.0}) == {:single, "LargeQuadFoldBoard", false}
     end
 
-    test "trop grand pour une seule pièce : plateaux de 10 po" do
-      assert Orders.board_for({30.0, 12.0}) == {:tiles, "LargeSquareBoard", 3, 2}
+    test "trop grand pour une seule pièce : découpé sur le plateau qui en demande le moins" do
+      boards = [
+        {"LargeSquareBoard", 10, 10},
+        {"LargeQuadFoldBoard", 20, 20},
+        {"SixFoldBoard", 27, 18}
+      ]
+
+      # Mines de mithral : 46,5 × 58,2 po. En 10 × 10 : 30 ; en 20 × 20 : 9 ;
+      # en 27 × 18 posé en largeur : 2 × 4 = 8.
+      assert Orders.board_for({46.5, 58.2}, boards) ==
+               {:tiles, "SixFoldBoard", 2, 4, {27.0, 18.0}, false}
+
+      # 46,5 × 40 : 6 pièces en 20 × 20 comme en 27 × 18 ; la plus petite surface gagne.
+      assert Orders.board_for({46.5, 40.0}, boards) ==
+               {:tiles, "LargeQuadFoldBoard", 3, 2, {20.0, 20.0}, false}
+
+      # 30 × 52 : 27 × 18 tourné (18 × 27) : 2 × 2.
+      assert Orders.board_for({30.0, 52.0}, boards) ==
+               {:tiles, "SixFoldBoard", 2, 2, {18.0, 27.0}, true}
     end
 
     test "seulement parmi les supports proposés par l'imprimeur" do

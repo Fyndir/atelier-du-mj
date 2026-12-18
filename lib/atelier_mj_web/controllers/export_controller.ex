@@ -39,15 +39,21 @@ defmodule AtelierMjWeb.ExportController do
         cols = int(params["cols"], 0)
         rows = int(params["rows"], 0)
 
+        tw = float(params["tw"], 10.0)
+        th = float(params["th"], 10.0)
+        trot = params["trot"] == "1"
+
         pages =
           if cols > 0 and rows > 0 do
-            # Plateaux de 10 po : chaque page montre sa part du plan.
+            # Plan en plusieurs plateaux : chaque page montre sa part du plan
+            # (morceau de tw × th po, tourné si le plateau est posé de travers).
             for r <- 0..(rows - 1),
                 c <- 0..(cols - 1),
                 do: %{
-                  left: -c * 10 + @bleed_in,
-                  top: -r * 10 + @bleed_in,
-                  rotate: false,
+                  left: -c * tw + @bleed_in,
+                  top: -r * th + @bleed_in,
+                  tile: {tw + 2 * @bleed_in, th + 2 * @bleed_in},
+                  rotate: trot,
                   center: false
                 }
           else
@@ -162,6 +168,13 @@ defmodule AtelierMjWeb.ExportController do
     |> put_root_layout(false)
     |> put_view(AtelierMjWeb.ExportHTML)
     |> render(template, assigns)
+  end
+
+  defp float(v, default) do
+    case Float.parse(to_string(v)) do
+      {n, ""} when n > 0 and n < 100 -> n
+      _ -> default
+    end
   end
 
   defp size(params), do: {int(params["pw"], 825), int(params["ph"], 1125)}
