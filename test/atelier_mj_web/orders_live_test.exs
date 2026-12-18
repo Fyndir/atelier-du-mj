@@ -66,6 +66,26 @@ defmodule AtelierMjWeb.OrdersLiveTest do
       assert length(Regex.scan(~r/class="export-page"/, html)) == 1
     end
 
+    test "plan en plusieurs plateaux posés de travers : un morceau par page, tourné", %{
+      user: user
+    } do
+      map = map_fixture(user, calibrated: true)
+
+      url =
+        AtelierMjWeb.Export.url(
+          user,
+          "/export/maps/#{map.id}?pw=8175&ph=5475&cols=1&rows=2&tw=4&th=3&trot=1"
+        )
+
+      %{path: p, query: q} = URI.parse(url)
+      html = build_conn() |> get("#{p}?#{q}") |> html_response(200)
+      assert length(Regex.scan(~r/class="export-page"/, html)) == 2
+      assert length(Regex.scan(~r/class="tile rotated"/, html)) == 2
+      assert html =~ "width: 4.2500in; height: 3.2500in"
+      # Second morceau : 3 po plus bas dans le plan.
+      assert html =~ "left: 0.1250in; top: -2.8750in"
+    end
+
     test "plateau recadré : colonnes et lignes écartées, le reste recollé", %{user: user} do
       map = map_fixture(user, calibrated: true)
       # 8 × 6 cases ; on retire la 1re colonne, la 4e et la dernière ligne.
