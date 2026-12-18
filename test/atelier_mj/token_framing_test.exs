@@ -62,5 +62,9 @@ defmodule AtelierMj.TokenFramingTest do
     # Image deux fois plus haute que large : cadrage en haut → position 0 %.
     assert style =~ "object-position: 50.0% 0.0%"
     assert Framing.style(nil) == nil
+
+    # Bords entiers ou qui débordent (rognés à l'entier 0) : pas de plantage.
+    assert Framing.style(%{"x" => 0, "y" => -0.05, "w" => 1, "h" => 0.5}) =~
+             "inset(0.0% 0.0% 55.0% 0.0%)"
   end
 end
