@@ -50,11 +50,13 @@ defmodule AtelierMj.Orders.GameCrafter do
       )
 
   @impl true
-  def upload(s, folder_id, file_path, name) do
+  # `fields` : paramètres en plus (`size` d'un tracé de découpe SVG, en pixels
+  # à 300 ppp de la pièce qu'il découpe, ex. « 2475x3150 »).
+  def upload(s, folder_id, file_path, name, fields \\ []) do
     boundary = "----atelier" <> Base.encode16(:crypto.strong_rand_bytes(12))
 
     fields =
-      for {k, v} <- [session_id: s.session_id, folder_id: folder_id, name: name] do
+      for {k, v} <- [session_id: s.session_id, folder_id: folder_id, name: name] ++ fields do
         "--#{boundary}\r\nContent-Disposition: form-data; name=\"#{k}\"\r\n\r\n#{v}\r\n"
       end
 

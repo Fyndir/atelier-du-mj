@@ -177,6 +177,7 @@ defmodule AtelierMj.OrdersTest do
     assert sheet.identity == "CustomLargePunchout" and sheet.quantity == 1
     assert sheet.cut_id && sheet.face_id && sheet.back_id
     assert Enum.any?(calls, &match?({:upload, _, "punchout-1.svg", _}, &1))
+    assert {:upload_fields, "punchout-1.svg", %{size: "2475x3150"}} in calls
     assert [{_, chit}] = Enum.filter(creates, fn {p, _} -> p == "/api/twosidedslugged" end)
     assert chit.name == goblin.name and chit.quantity == 4
     # Dos des decks et du lot de jetons validés (sinon « not proofed » chez TGC).
@@ -264,7 +265,8 @@ defmodule AtelierMj.OrdersTest do
       assert_in_delta Punchout.mirrored(p).x, sw - p.x - p.w, 1.0e-9
 
       svg = Punchout.cut_svg([p])
-      assert svg =~ ~s(width="8.2500in")
+      assert svg =~ ~s(width="2475" height="3150")
+      assert svg =~ ~s{transform="scale(300)"}
       # Un tracé par jeton, en 4 arcs séparés par les attaches.
       assert length(Regex.scan(~r/<path /, svg)) == 1
       assert length(Regex.scan(~r/ A /, svg)) == 4

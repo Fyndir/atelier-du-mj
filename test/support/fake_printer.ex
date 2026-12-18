@@ -118,8 +118,9 @@ defmodule AtelierMj.FakePrinter do
   end
 
   @impl true
-  def upload(_s, folder, path, name) do
+  def upload(_s, folder, path, name, fields \\ []) do
     record({:upload, folder, Path.basename(path), name})
+    if fields != [], do: record({:upload_fields, Path.basename(path), Map.new(fields)})
     {:ok, %{"id" => "file-#{System.unique_integer([:positive])}"}}
   end
 
