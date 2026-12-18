@@ -956,7 +956,7 @@ defmodule AtelierMjWeb.DungeonLive.Show do
           </button>
         </li>
       </ul>
-      <form phx-submit="add_card" class="inline-form" id={"#{@id}-add"}>
+      <form phx-submit="add_card" class="inline-form card-add" id={"#{@id}-add"}>
         <input type="hidden" name="role" value={@role} />
         <select name="card_id" aria-label="Carte de la bibliothèque">
           <option value="">Depuis vos cartes…</option>
@@ -964,7 +964,7 @@ defmodule AtelierMjWeb.DungeonLive.Show do
         </select>
         <button type="submit" class="btn btn-small">Ajouter</button>
       </form>
-      <form :if={@import} phx-submit="import_card" class="inline-form" id={"#{@id}-import"}>
+      <form :if={@import} phx-submit="import_card" class="inline-form card-add" id={"#{@id}-import"}>
         <input type="hidden" name="role" value={@role} />
         <input type="text" name="url" placeholder="Lien d'une fiche AideDD" aria-label="Lien AideDD" />
         <button type="submit" class="btn btn-small" disabled={@importing}>
