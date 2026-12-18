@@ -9,7 +9,16 @@ defmodule AtelierMj.Dungeons do
   require Logger
 
   alias AtelierMj.{Cards, Maps, Repo, Storage, Tokens}
-  alias AtelierMj.Dungeons.{Dungeon, Event, EventCreature, EventItem, Level, Piece}
+
+  alias AtelierMj.Dungeons.{
+    Dungeon,
+    Event,
+    EventCreature,
+    EventItem,
+    EventPlacement,
+    Level,
+    Piece
+  }
 
   @max_levels 20
 
@@ -345,6 +354,9 @@ defmodule AtelierMj.Dungeons do
       end
 
     with {:ok, updated} <- event |> Event.changeset(attrs) |> moved_level(event) |> Repo.update() do
+      # Passé sur un étage où il figurait déjà en plus : il n'y est plus « en plus ».
+      if updated.level_id, do: remove_event_level(updated, updated.level_id)
+
       # Ses créatures changent d'étage avec lui.
       if updated.level_id != event.level_id do
         user = owner(event)
@@ -614,6 +626,79 @@ defmodule AtelierMj.Dungeons do
         if e.number != i, do: Repo.update!(Event.changeset(e, %{number: i}))
       end)
     end)
+  end
+
+  # --- Points d'intérêt sur plusieurs plans ----------------------------------------
+
+  @doc """
+  Étages où le point d'intérêt figure aussi (puits, ascenseur…), hors le sien :
+  `[%EventPlacement{}]` du donjon, par point : `%{event_id => [placement]}`.
+  """
+  def placements_by_event(%Dungeon{id: id}) do
+    from(p in EventPlacement,
+      join: e in Event,
+      on: e.id == p.event_id,
+      where: e.dungeon_id == ^id,
+      order_by: [asc: p.level_id]
+    )
+    |> Repo.all()
+    |> Enum.group_by(& &1.event_id)
+  end
+
+  @doc """
+  Points d'intérêt sur le plan d'un étage : les siens, puis ceux d'autres
+  étages qui y figurent aussi, à leur position sur ce plan (`shown_on` : l'étage).
+  """
+  def events_on_level(events, placements, level_id) do
+    own = Enum.filter(events, &(&1.level_id == level_id))
+
+    shared =
+      for e <- events,
+          e.level_id != level_id,
+          p <- Map.get(placements, e.id, []),
+          p.level_id == level_id,
+          do: %{e | x: p.x, y: p.y, shown_on: level_id}
+
+    Enum.sort_by(own ++ shared, &{&1.number, &1.id})
+  end
+
+  @doc "Le point d'intérêt figure aussi sur le plan de cet étage (sans position)."
+  def add_event_level(%Event{} = event, level_id) do
+    if level_id == event.level_id do
+      {:error, :own_level}
+    else
+      %EventPlacement{event_id: event.id, level_id: level_id}
+      |> Repo.insert(on_conflict: :nothing, conflict_target: [:event_id, :level_id])
+    end
+  end
+
+  @doc "Le point d'intérêt ne figure plus sur le plan de cet étage."
+  def remove_event_level(%Event{} = event, level_id) do
+    from(p in EventPlacement, where: p.event_id == ^event.id and p.level_id == ^level_id)
+    |> Repo.delete_all()
+
+    :ok
+  end
+
+  @doc """
+  Place le point d'intérêt sur le plan d'un étage : le sien, ou un autre où il
+  figure aussi. Rend le point tel qu'il s'affiche sur cet étage.
+  """
+  def place_event_on(%Event{} = event, level_id, x, y) do
+    if level_id == event.level_id do
+      place_event(%{event | shown_on: nil}, x, y)
+    else
+      {x, y} = if x == nil, do: {nil, nil}, else: {clamp01(x), clamp01(y)}
+
+      case Repo.get_by(EventPlacement, event_id: event.id, level_id: level_id) do
+        nil ->
+          {:error, :not_found}
+
+        p ->
+          p |> Ecto.Changeset.change(x: x, y: y) |> Repo.update!()
+          {:ok, %{event | x: x, y: y, shown_on: level_id}}
+      end
+    end
   end
 
   # --- Mode interactif ---------------------------------------------------------------

@@ -312,6 +312,16 @@ defmodule AtelierMj.Maps do
       Repo.update!(Ecto.Changeset.change(p, x: x, y: y))
     end
 
+    # Points d'intérêt d'autres étages qui figurent aussi sur ce plan.
+    for p <-
+          Repo.all(
+            from p in AtelierMj.Dungeons.EventPlacement,
+              where: p.level_id in subquery(levels) and not is_nil(p.x) and not is_nil(p.y)
+          ) do
+      {x, y} = move.(p.x, p.y)
+      Repo.update!(Ecto.Changeset.change(p, x: x, y: y))
+    end
+
     :ok
   end
 

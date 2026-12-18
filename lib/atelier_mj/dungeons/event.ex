@@ -14,6 +14,9 @@ defmodule AtelierMj.Dungeons.Event do
     belongs_to :level, AtelierMj.Dungeons.Level
     has_many :creatures, AtelierMj.Dungeons.EventCreature
     has_many :items, AtelierMj.Dungeons.EventItem
+    has_many :placements, AtelierMj.Dungeons.EventPlacement
+    # Affiché sur le plan d'un autre étage que le sien (position de cet étage).
+    field :shown_on, :integer, virtual: true
 
     timestamps(type: :utc_datetime)
   end
