@@ -62,8 +62,10 @@ defmodule AtelierMjWeb.OrdersLiveTest do
       %{path: p, query: q} = URI.parse(url)
       html = build_conn() |> get("#{p}?#{q}") |> html_response(200)
       # 400 × 300 px à 50 px la case : 8 × 6 po.
-      assert html =~ "width: 8.0000in; height: 6.0000in"
       assert length(Regex.scan(~r/class="export-page"/, html)) == 1
+      # Centré sur la page de 8,25 po.
+      assert html =~ ~s{transform="translate(0.1250 1.1250)"}
+      assert html =~ ~s(width="8.0" height="6.0")
     end
 
     test "plan en plusieurs plateaux posés de travers : un morceau par page, tourné", %{
@@ -80,10 +82,12 @@ defmodule AtelierMjWeb.OrdersLiveTest do
       %{path: p, query: q} = URI.parse(url)
       html = build_conn() |> get("#{p}?#{q}") |> html_response(200)
       assert length(Regex.scan(~r/class="export-page"/, html)) == 2
-      assert length(Regex.scan(~r/class="tile rotated"/, html)) == 2
-      assert html =~ "width: 4.2500in; height: 3.2500in"
+      # Chaque morceau est un dessin SVG tourné (un bloc HTML tourné était
+      # coupé à la hauteur de la page par Chromium).
+      assert length(Regex.scan(~r/rotate\(90\)/, html)) == 2
+      assert html =~ "translate(-2.1250 -1.6250) translate(0.1250 0.1250)"
       # Second morceau : 3 po plus bas dans le plan.
-      assert html =~ "left: 0.1250in; top: -2.8750in"
+      assert html =~ "translate(-2.1250 -1.6250) translate(0.1250 -2.8750)"
     end
 
     test "plateau recadré : colonnes et lignes écartées, le reste recollé", %{user: user} do
@@ -97,13 +101,14 @@ defmodule AtelierMjWeb.OrdersLiveTest do
       url = AtelierMjWeb.Export.url(user, "/export/maps/#{map.id}?pw=2475&ph=2475")
       %{path: p, query: q} = URI.parse(url)
       html = build_conn() |> get("#{p}?#{q}") |> html_response(200)
-      assert html =~ "width: 6.0000in; height: 5.0000in"
+      # Plateau 6 × 5 po centré sur la page de 8,25 po.
+      assert html =~ ~s{transform="translate(1.1250 1.6250)"}
       # Deux morceaux : colonnes 2-3 puis 5-8, image entière dessous.
       assert length(Regex.scan(~r/class="block"/, html)) == 2
-      assert html =~ "left: 0.0000in; top: 0.0000in; width: 2.0000in; height: 5.0000in"
-      assert html =~ "left: 2.0000in; top: 0.0000in; width: 4.0000in; height: 5.0000in"
-      assert html =~ "left: -1.0000in; top: 0.0000in"
-      assert html =~ "left: -4.0000in; top: 0.0000in"
+      assert html =~ ~s(class="block" x="0.0" y="0.0" width="2.0" height="5.0")
+      assert html =~ ~s(class="block" x="2.0" y="0.0" width="4.0" height="5.0")
+      assert html =~ ~s(x="-1.0" y="0.0" width="8.0" height="6.0")
+      assert html =~ ~s(x="-4.0" y="0.0" width="8.0" height="6.0")
     end
   end
 end

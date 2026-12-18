@@ -606,8 +606,8 @@ defmodule AtelierMj.Orders do
     end
   end
 
-  defp upload!(st, png, name) do
-    case st.p.upload(st.s, st.folder, png, name) do
+  defp upload!(st, png, name, fields \\ []) do
+    case st.p.upload(st.s, st.folder, png, name, fields) do
       {:ok, %{"id" => id}} -> id
       {:error, reason} -> throw({:upload, reason})
     end
@@ -941,7 +941,8 @@ defmodule AtelierMj.Orders do
         svg = Path.join(st.work, "punchout-#{n}.svg")
         File.write!(svg, Punchout.cut_svg(pieces))
 
-        cut_id = upload!(st, svg, name <> " découpe")
+        # L'imprimeur veut la taille de la pièce découpée, en pixels à 300 ppp.
+        cut_id = upload!(st, svg, name <> " découpe", size: "#{w}x#{h}")
         face_id = upload!(st, face, name)
         back_id = upload!(st, back, name <> " dos")
 

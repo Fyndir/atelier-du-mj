@@ -110,7 +110,10 @@ defmodule AtelierMj.Orders.Punchout do
     %{piece | x: sw - x - w}
   end
 
-  @doc "Tracé de découpe d'une planche (SVG, unités en pouces)."
+  @doc """
+  Tracé de découpe d'une planche (SVG en pixels à 300 ppp, comme la taille
+  « size » demandée par l'imprimeur ; tracés écrits en pouces, mis à l'échelle).
+  """
   def cut_svg(pieces) do
     {w, h} = @sheet
 
@@ -124,8 +127,10 @@ defmodule AtelierMj.Orders.Punchout do
 
     """
     <?xml version="1.0" encoding="UTF-8"?>
-    <svg xmlns="http://www.w3.org/2000/svg" width="#{n(w)}in" height="#{n(h)}in" viewBox="0 0 #{n(w)} #{n(h)}">
+    <svg xmlns="http://www.w3.org/2000/svg" width="#{round(w * 300)}" height="#{round(h * 300)}" viewBox="0 0 #{round(w * 300)} #{round(h * 300)}">
+    <g transform="scale(300)">
     #{paths}
+    </g>
     </svg>
     """
   end

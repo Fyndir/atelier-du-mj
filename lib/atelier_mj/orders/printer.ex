@@ -9,7 +9,8 @@ defmodule AtelierMj.Orders.Printer do
   @callback products() :: {:ok, [map]} | {:error, term}
   @callback create(session, String.t(), keyword) :: {:ok, map} | {:error, term}
   @callback update(session, String.t(), keyword) :: {:ok, map} | {:error, term}
-  @callback upload(session, String.t(), Path.t(), String.t()) :: {:ok, map} | {:error, term}
+  @callback upload(session, String.t(), Path.t(), String.t(), keyword) ::
+              {:ok, map} | {:error, term}
   @callback find_part(session, String.t()) :: {:ok, map | nil} | {:error, term}
   @callback delete_game(session, String.t()) :: :ok | {:error, term}
 end

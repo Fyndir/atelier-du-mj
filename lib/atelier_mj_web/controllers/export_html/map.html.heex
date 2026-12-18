@@ -10,34 +10,39 @@
         width: <%= inch(elem(@page_in, 0)) %>; height: <%= inch(elem(@page_in, 1)) %>;
         break-after: page; page-break-after: always; }
       .export-page:last-child { break-after: auto; page-break-after: auto; }
-      /* Le plateau : les morceaux gardés de la map, recollés. */
-      .board { position: absolute;
-        width: <%= inch(elem(@map_in, 0)) %>; height: <%= inch(elem(@map_in, 1)) %>; }
-      .board.centered { left: 50%; top: 50%; transform: translate(-50%, -50%); }
-      .board.rotated { transform: translate(-50%, -50%) rotate(90deg); }
-      /* Morceau du plan sur un plateau, tourné si le plateau est posé de travers. */
-      .tile { position: absolute; left: 50%; top: 50%; overflow: hidden;
-        transform: translate(-50%, -50%); }
-      .tile.rotated { transform: translate(-50%, -50%) rotate(90deg); }
-      .block { position: absolute; overflow: hidden; }
-      .block img { position: absolute; display: block; max-width: none;
-        width: <%= inch(elem(@image_in, 0)) %>; height: <%= inch(elem(@image_in, 1)) %>; }
+      /* Une page = un dessin SVG d'un seul tenant : le navigateur ne le coupe
+         pas à l'impression, même tourné (un bloc HTML tourné l'était). */
+      .export-page svg { display: block; }
     </style>
   </head>
   <body>
-    <section :for={p <- @pages} class="export-page">
-      <div :if={p.center} class={["board", "centered", p.rotate && "rotated"]}>
-        <.blocks blocks={@blocks} map={@map} />
-      </div>
-      <div
-        :if={!p.center}
-        class={["tile", p.rotate && "rotated"]}
-        style={"width: #{inch(elem(p.tile, 0))}; height: #{inch(elem(p.tile, 1))};"}
+    <section :for={t <- @transforms} class="export-page">
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        width={inch(elem(@page_in, 0))}
+        height={inch(elem(@page_in, 1))}
+        viewBox={"0 0 #{elem(@page_in, 0)} #{elem(@page_in, 1)}"}
       >
-        <div class="board" style={"left: #{inch(p.left)}; top: #{inch(p.top)};"}>
-          <.blocks blocks={@blocks} map={@map} />
-        </div>
-      </div>
+        <g transform={t}>
+          <svg
+            :for={b <- @blocks}
+            class="block"
+            x={b.left}
+            y={b.top}
+            width={b.width}
+            height={b.height}
+          >
+            <image
+              href={AtelierMjWeb.ImageURL.map_src(@map)}
+              x={b.src_left}
+              y={b.src_top}
+              width={elem(@image_in, 0)}
+              height={elem(@image_in, 1)}
+              preserveAspectRatio="none"
+            />
+          </svg>
+        </g>
+      </svg>
     </section>
   </body>
 </html>

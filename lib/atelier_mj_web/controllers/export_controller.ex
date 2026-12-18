@@ -43,21 +43,32 @@ defmodule AtelierMjWeb.ExportController do
         th = float(params["th"], 10.0)
         trot = params["trot"] == "1"
 
-        pages =
-          if cols > 0 and rows > 0 do
-            # Plan en plusieurs plateaux : chaque page montre sa part du plan
-            # (morceau de tw × th po, tourné si le plateau est posé de travers).
-            for r <- 0..(rows - 1),
-                c <- 0..(cols - 1),
-                do: %{
-                  left: -c * tw + @bleed_in,
-                  top: -r * th + @bleed_in,
-                  tile: {tw + 2 * @bleed_in, th + 2 * @bleed_in},
-                  rotate: trot,
-                  center: false
-                }
-          else
-            [%{rotate: params["rotate"] == "1", center: true}]
+        {w, h} = {pw / @dpi, ph / @dpi}
+        b = @bleed_in
+
+        # Transformation (SVG, en pouces) qui pose le plateau sur chaque page.
+        transforms =
+          cond do
+            cols > 0 and rows > 0 and trot ->
+              # Morceau de tw × th po tourné d'un quart de tour sur la page.
+              for r <- 0..(rows - 1), c <- 0..(cols - 1) do
+                "translate(#{n(w / 2)} #{n(h / 2)}) rotate(90) " <>
+                  "translate(#{n(-(tw + 2 * b) / 2)} #{n(-(th + 2 * b) / 2)}) " <>
+                  "translate(#{n(-c * tw + b)} #{n(-r * th + b)})"
+              end
+
+            cols > 0 and rows > 0 ->
+              for r <- 0..(rows - 1),
+                  c <- 0..(cols - 1),
+                  do: "translate(#{n(-c * tw + b)} #{n(-r * th + b)})"
+
+            params["rotate"] == "1" ->
+              [
+                "translate(#{n(w / 2)} #{n(h / 2)}) rotate(90) translate(#{n(-mw / 2)} #{n(-mh / 2)})"
+              ]
+
+            true ->
+              ["translate(#{n((w - mw) / 2)} #{n((h - mh) / 2)})"]
           end
 
         # Morceaux de l'image recollés sans les colonnes et lignes écartées.
@@ -88,7 +99,7 @@ defmodule AtelierMjWeb.ExportController do
           map_in: {mw, mh},
           image_in: {map.width_px * fx, map.height_px * fy},
           blocks: blocks,
-          pages: pages,
+          transforms: transforms,
           page_in: {pw / @dpi, ph / @dpi}
         )
 
@@ -169,6 +180,8 @@ defmodule AtelierMjWeb.ExportController do
     |> put_view(AtelierMjWeb.ExportHTML)
     |> render(template, assigns)
   end
+
+  defp n(v), do: :erlang.float_to_binary(v * 1.0, decimals: 4)
 
   defp float(v, default) do
     case Float.parse(to_string(v)) do
