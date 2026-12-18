@@ -417,3 +417,7 @@ h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
 .board-head-off { fill: #5a5246; }
 .board-head-text { fill: #2b2418; text-anchor: middle; dominant-baseline: central; pointer-events: none; font-family: sans-serif; }
 .board-head-off + .board-head-text { fill: #e8e2d4; text-decoration: line-through; }
+
+/* Point d'intérêt présent sur d'autres plans (puits, ascenseur…). */
+.play-also { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin: .4rem 0; }
+.play-also .tag { display: inline-flex; gap: .3rem; align-items: center; padding: .1rem .4rem; border: 1px solid var(--line); border-radius: 999px; font-size: .85rem; }

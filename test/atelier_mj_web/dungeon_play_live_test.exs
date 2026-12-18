@@ -159,4 +159,38 @@ defmodule AtelierMjWeb.DungeonPlayLiveTest do
     assert is_nil(moved.x) and is_nil(moved.y)
     assert moved.trigger == "Marqueur 7 du plan « #{bas.name} »"
   end
+
+  test "point d'intérêt sur deux plans : le puits des mines", %{conn: conn, user: user} do
+    {:ok, d} = Dungeons.create_dungeon(user, %{"name" => "Mines", "levels" => "2"})
+    [haut, bas] = d.levels
+    {:ok, _} = Dungeons.set_map(user, bas, map_fixture(user, calibrated: true).id)
+
+    {:ok, f17} =
+      Dungeons.add_event(d, %{"title" => "F17. Le puits profond", "level_id" => haut.id})
+
+    {:ok, f17} = Dungeons.place_event(f17, 0.3, 0.2)
+
+    {:ok, view, _html} = live(conn, ~p"/dungeons/#{d.id}/play?level=#{haut.id}")
+    view |> element("#poi-#{f17.id} button") |> render_click()
+    html = view |> form("#poi-also-form", level_id: bas.id) |> render_submit()
+    assert html =~ "figure aussi sur"
+    assert has_element?(view, "#poi-also-#{bas.id}")
+
+    # Sur le plan du bas : présent, à placer, à sa propre position.
+    {:ok, view, _html} = live(conn, ~p"/dungeons/#{d.id}/play?level=#{bas.id}")
+    assert has_element?(view, "#poi-#{f17.id}")
+    view |> element("#poi-#{f17.id} button") |> render_click()
+    view |> element("#place-poi") |> render_click()
+    view |> element("#play-board") |> render_hook("board_click", %{"x" => 0.26, "y" => 0.21})
+
+    # Sa position sur son étage ne bouge pas.
+    assert %{x: 0.3, y: 0.2, level_id: lid} = Dungeons.get_event(d, f17.id)
+    assert lid == haut.id
+    assert [%{level_id: bid, x: 0.26, y: 0.21}] = Dungeons.placements_by_event(d)[f17.id]
+    assert bid == bas.id
+
+    # Changé d'étage vers le bas : il n'y figure plus « en plus ».
+    {:ok, _} = Dungeons.update_event(Dungeons.get_event(d, f17.id), %{"level_id" => bas.id})
+    assert Dungeons.placements_by_event(d) == %{}
+  end
 end

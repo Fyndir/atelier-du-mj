@@ -63,16 +63,20 @@ defmodule AtelierMjWeb.DungeonLive.Play do
     level = Enum.find(dungeon.levels, &(&1.id == level_id)) || List.first(dungeon.levels)
     all_events = Dungeons.list_events(dungeon)
     single = length(dungeon.levels) <= 1
+    placements = Dungeons.placements_by_event(dungeon)
 
     events =
-      Enum.filter(all_events, fn e ->
-        level && (e.level_id == level.id or (single and e.level_id == nil))
-      end)
+      cond do
+        level == nil -> []
+        single -> Enum.filter(all_events, &(&1.level_id in [level.id, nil]))
+        true -> Dungeons.events_on_level(all_events, placements, level.id)
+      end
 
     assign(socket,
       level: level,
       all_events: all_events,
       events: events,
+      placements: placements,
       event_creatures: Dungeons.creatures_by_event(dungeon),
       event_items: Dungeons.items_by_event(dungeon),
       monsters: if(level, do: Dungeons.level_cards(user, level, :npc), else: []),
@@ -115,8 +119,10 @@ defmodule AtelierMjWeb.DungeonLive.Play do
         {:noreply, socket}
 
       %{level_id: lid} = event when lid != nil ->
-        if lid == level_id(socket) do
-          {:noreply, assign(socket, selected: event, placing: nil)}
+        here = Enum.find(socket.assigns.events, &(&1.id == id))
+
+        if here do
+          {:noreply, assign(socket, selected: here, placing: nil)}
         else
           {:noreply, push_patch(socket, to: play_path(socket, level: lid, poi: event.id))}
         end
@@ -141,6 +147,34 @@ defmodule AtelierMjWeb.DungeonLive.Play do
     end
   end
 
+  # Point visible aussi sur le plan d'un autre étage (puits, ascenseur…).
+  def handle_event("add_event_level", %{"event_id" => id, "level_id" => lid}, socket) do
+    with %{} = event <- Enum.find(socket.assigns.all_events, &(&1.id == to_int(id))),
+         %{} = level <- Enum.find(socket.assigns.dungeon.levels, &(&1.id == to_int(lid))),
+         {:ok, _} <- Dungeons.add_event_level(event, level.id) do
+      {:noreply,
+       socket
+       |> reload_events(event.id)
+       |> put_flash(
+         :info,
+         "« #{event.title} » figure aussi sur « #{level.name} » : placez-le sur ce plan."
+       )}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("remove_event_level", %{"event_id" => id, "level_id" => lid}, socket) do
+    with %{} = event <- Enum.find(socket.assigns.all_events, &(&1.id == to_int(id))) do
+      :ok = Dungeons.remove_event_level(event, to_int(lid))
+
+      {:noreply,
+       reload_events(socket, if(to_int(lid) == level_id(socket), do: nil, else: event.id))}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
   def handle_event("close_event", _params, socket), do: {:noreply, assign(socket, selected: nil)}
 
   def handle_event("start_placing", %{"id" => id}, socket) do
@@ -158,7 +192,7 @@ defmodule AtelierMjWeb.DungeonLive.Play do
         %{assigns: %{placing: %{} = event}} = socket
       )
       when is_number(x) and is_number(y) do
-    {:ok, event} = Dungeons.place_event(event, x, y)
+    {:ok, event} = Dungeons.place_event_on(event, level_id(socket), x, y)
     {:noreply, socket |> replace_event(event) |> assign(placing: nil)}
   end
 
@@ -166,7 +200,7 @@ defmodule AtelierMjWeb.DungeonLive.Play do
 
   def handle_event("unplace_event", %{"id" => id}, socket) do
     with %{} = event <- Enum.find(socket.assigns.events, &(&1.id == to_int(id))),
-         {:ok, event} <- Dungeons.place_event(event, nil, nil) do
+         {:ok, event} <- Dungeons.place_event_on(event, level_id(socket), nil, nil) do
       {:noreply, socket |> replace_event(event) |> assign(selected: event)}
     else
       _ -> {:noreply, socket}
@@ -282,13 +316,36 @@ defmodule AtelierMjWeb.DungeonLive.Play do
     end
   end
 
+  # Points d'intérêt relus (étages partagés changés) ; garde la fiche ouverte.
+  defp reload_events(socket, selected_id) do
+    %{dungeon: dungeon, level: level} = socket.assigns
+    all = Dungeons.list_events(dungeon)
+    placements = Dungeons.placements_by_event(dungeon)
+
+    events =
+      if length(dungeon.levels) <= 1,
+        do: Enum.filter(all, &(&1.level_id in [level.id, nil])),
+        else: Dungeons.events_on_level(all, placements, level.id)
+
+    assign(socket,
+      all_events: all,
+      events: events,
+      placements: placements,
+      selected: selected_id && Enum.find(events, &(&1.id == selected_id))
+    )
+  end
+
   defp replace_event(socket, event) do
     swap = fn list -> Enum.map(list, &if(&1.id == event.id, do: event, else: &1)) end
 
-    assign(socket,
-      events: swap.(socket.assigns.events),
-      all_events: swap.(socket.assigns.all_events)
-    )
+    # Position sur un autre étage que le sien : la liste du donjon garde la sienne.
+    if event.shown_on,
+      do: assign(socket, events: swap.(socket.assigns.events)),
+      else:
+        assign(socket,
+          events: swap.(socket.assigns.events),
+          all_events: swap.(socket.assigns.all_events)
+        )
   end
 
   defp to_int(v) when is_integer(v), do: v
@@ -489,6 +546,7 @@ defmodule AtelierMjWeb.DungeonLive.Play do
       linked_items={@event_items[@selected.id] || []}
       has_map={@level.map != nil}
       levels={@dungeon.levels}
+      also={@placements[@selected.id] || []}
     />
     """
   end
@@ -542,7 +600,40 @@ defmodule AtelierMjWeb.DungeonLive.Play do
           </select>
         </form>
 
+        <div :if={length(@levels) > 1} class="play-also" id="poi-also">
+          <span class="small">Figure aussi sur :</span>
+          <span :for={p <- @also} class="tag" id={"poi-also-#{p.level_id}"}>
+            {level_name(@levels, p.level_id)}
+            <span :if={p.x == nil} class="muted">(à placer)</span>
+            <button
+              type="button"
+              class="btn btn-small"
+              phx-click="remove_event_level"
+              phx-value-event_id={@event.id}
+              phx-value-level_id={p.level_id}
+              aria-label={"Retirer de #{level_name(@levels, p.level_id)}"}
+            >
+              ×
+            </button>
+          </span>
+          <form
+            :if={other_levels(@levels, @event, @also) != []}
+            id="poi-also-form"
+            class="inline-form"
+            phx-submit="add_event_level"
+          >
+            <input type="hidden" name="event_id" value={@event.id} />
+            <select name="level_id" aria-label="Autre étage">
+              <option :for={l <- other_levels(@levels, @event, @also)} value={l.id}>
+                {l.name}
+              </option>
+            </select>
+            <button type="submit" class="btn btn-small">Ajouter</button>
+          </form>
+        </div>
+
         <div class="play-modal-text" id="poi-text">
+          )
           <p :for={para <- paragraphs(@event.text)}>
             <%= for seg <- Links.segments(para, @all_events) do %>
               <%= case seg do %>
@@ -639,6 +730,14 @@ defmodule AtelierMjWeb.DungeonLive.Play do
       </div>
     </div>
     """
+  end
+
+  defp level_name(levels, id), do: Enum.find_value(levels, "?", &(&1.id == id && &1.name))
+
+  # Étages où le point pourrait figurer en plus : ni le sien, ni ceux déjà ajoutés.
+  defp other_levels(levels, event, also) do
+    taken = MapSet.new([event.level_id | Enum.map(also, & &1.level_id)])
+    Enum.reject(levels, &MapSet.member?(taken, &1.id))
   end
 
   defp paragraphs(text),
