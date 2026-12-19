@@ -62,4 +62,51 @@ defmodule AtelierMj.AnalyzerPlacesTest do
     assert overviews["img-indigo"] == "L'île indigo"
     assert overviews["img-roc"] == "L'aire du roc"
   end
+
+  # L'île de Feu a ses lieux codés (V1…) ; l'île Indigo la précède dans le même
+  # chapitre, sous un titre plus grand que le sien (comme dans le livre).
+  @neighbours [
+    {1, 40, "LE PÉRIPLE"},
+    {1, 20, "Le navire parcourt le golfe pendant des semaines."},
+    {1, 43, "POINTS D'INTÉRÊT"},
+    {1, 26, "1. ÎLE INDIGO"},
+    {1, 20, "Une île couverte de forêts."},
+    {1, 26, "2. ÎLE DE FEU"},
+    {1, 20, "Un volcan fumant."},
+    {3, 43, "L'ÎLE INDIGO"},
+    {3, 20, "L'île abrite plusieurs tribus de barbares."},
+    {3, 26, "TRIBU DU REQUIN"},
+    {3, 20, "Les héros sont attaqués par huit gobelins sur la plage."},
+    {5, 38, "ÎLE DE FEU"},
+    {5, 20, "Le volcan domine l'île, gardé par deux ogres."},
+    {6, 26, "V1. ENTRÉE PRINCIPALE"},
+    {6, 20, "Deux ogres montent la garde devant la porte."},
+    {6, 26, "V2. LES ÉCURIES"},
+    {6, 20, "Les stalles sont vides."},
+    {7, 26, "V3. SALLE DU TRÔNE"},
+    {7, 20, "Le trône est taillé dans l'obsidienne."}
+  ]
+
+  test "un donjon commence à son grand titre : pas les créatures de l'île d'avant" do
+    images = [
+      %{key: "img-perip", page: 1, width: 1100, height: 1500, role: "map"},
+      %{key: "img-indigo", page: 3, width: 1080, height: 720, role: "art"},
+      %{key: "img-feu", page: 6, width: 1140, height: 1500, role: "map", title: "ÎLE DE FEU"}
+    ]
+
+    a =
+      Analyzer.analyze(lines(@neighbours), images,
+        creature_names: ["Gobelin", "Ogre"],
+        outline: [%{title: "Le périple", page: 1}, %{title: "Les îles", page: 3}]
+      )
+
+    creatures = fn d -> for l <- d["levels"], c <- l["creatures"], do: c["name"] end
+
+    feu = Enum.find(a["dungeons"], &(&1["name"] =~ ~r/feu/i))
+    assert feu["pages"] == [5, 7]
+    assert Enum.map(creatures.(feu), &String.downcase/1) == ["ogre"]
+
+    indigo = Enum.find(a["dungeons"], &(&1["name"] =~ ~r/indigo/i))
+    assert Enum.map(creatures.(indigo), &String.downcase/1) |> Enum.any?(&(&1 =~ "gobelin"))
+  end
 end
