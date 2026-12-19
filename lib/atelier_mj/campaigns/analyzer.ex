@@ -164,13 +164,28 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
     # Second passage : le grand titre d'un autre donjon (« LA NÉCROPOLE DE
     # TELAMOK ») termine le dernier lieu du précédent (pas de liche au temple Moussu).
-    titles = build.(by_name, 1) |> Enum.map(&normalize_name(&1["name"])) |> MapSet.new()
-    by_name = Map.put(by_name, :stop_titles, titles)
+    first = build.(by_name, 1)
+    titles = MapSet.new(first, &normalize_name(&1["name"]))
+
+    # Lieux d'une carte décrits sous leur grand titre (« ÎLE DE FEU », « ÎLE DU TEMPS ») :
+    # ce titre commence le lieu, les pages d'avant sont celles des voisins.
+    places =
+      lines
+      |> Enum.map(&elem(&1, 0))
+      |> List.to_tuple()
+      |> described_sections(
+        add_islands(first, lines, levels, statblocks, items, images, by_name),
+        caps
+      )
+      |> Enum.group_by(& &1.core, & &1.from)
+
+    by_name = by_name |> Map.put(:stop_titles, titles) |> Map.put(:place_titles, places)
 
     dungeons =
       build.(by_name, 2)
       |> tap(fn _ -> step.(0.82, "Îles, cartes manquantes et numéros des plans…") end)
       |> drop_borrowed_levels()
+      |> drop_place_levels(places)
       |> add_islands(lines, levels, statblocks, items, images, by_name)
       |> add_described_places(lines, levels, statblocks, items, images, by_name)
       |> fill_missing_maps(images, statblocks, items)
@@ -352,6 +367,22 @@ defmodule AtelierMj.Campaigns.Analyzer do
       end
     end)
     |> then(fn {islands, _} -> dungeons ++ Enum.reverse(islands) end)
+  end
+
+  # Niveau d'un donjon qui est en fait un autre lieu de la carte, décrit sous son
+  # propre titre (« Île du temps » dans l'île du Dragon) : il a son propre donjon.
+  defp drop_place_levels(dungeons, places) do
+    Enum.map(dungeons, fn d ->
+      own = place_core(d["name"])
+
+      levels =
+        Enum.reject(d["levels"], fn l ->
+          core = place_core(l["name"])
+          core != own and Map.has_key?(places, core)
+        end)
+
+      if levels == [], do: d, else: %{d | "levels" => levels}
+    end)
   end
 
   # --- Lieux d'une carte décrits sous leur propre titre ----------------------------------
@@ -1406,7 +1437,38 @@ defmodule AtelierMj.Campaigns.Analyzer do
       end
 
     first_loc = locs |> Enum.map(&Map.get(&1, :seen, &1.index)) |> Enum.min()
-    ch = %{ch | name: pick_name(from_map, ch.name, lines, first_loc, by_name)}
+    name = pick_name(from_map, ch.name, lines, first_loc, by_name)
+    own = place_start(name, ch.from, first_loc, by_name)
+
+    if own > ch.from do
+      # Les pages d'avant le grand titre du lieu sont celles d'autres lieux.
+      zone_dungeon(
+        %{ch | from: own},
+        lines,
+        zone,
+        locs,
+        statblocks,
+        items,
+        images,
+        by_name,
+        chapter_pages
+      )
+    else
+      zone_levels(%{ch | name: name}, lines, ch_lines, locs, maps, statblocks, items, by_name)
+    end
+  end
+
+  # Début d'un lieu nommé sur une carte : son premier grand titre avant ses lieux.
+  defp place_start(name, from, first_loc, by_name) do
+    by_name
+    |> Map.get(:place_titles, %{})
+    |> Map.get(place_core(name), [])
+    |> Enum.filter(&(&1 >= from and &1 < first_loc))
+    |> Enum.min(fn -> from end)
+  end
+
+  defp zone_levels(ch, lines, ch_lines, locs, maps, statblocks, items, by_name) do
+    {first_page, last_page} = page_span(ch_lines)
 
     groups =
       case maps do
