@@ -142,6 +142,30 @@ defmodule AtelierMj.DungeonsTest do
     refute token.image_path == card.image_path
   end
 
+  test "nouvelle illustration : le jeton qui montrait l'ancienne la suit", %{user: user} do
+    {:ok, card} = Cards.create_card(user, %{kind: "npc", name: "Graxis", data: %{}})
+    {:ok, card} = Cards.set_image(card, tmp_png(AtelierMj.TestPNG.solid(30, 30)))
+    {:ok, token} = Tokens.create_token_from_card(user, card)
+
+    {:ok, card} = Cards.set_image(card, tmp_png(AtelierMj.TestPNG.solid(40, 40)))
+    suivi = Tokens.token_for_card(card)
+    refute suivi.image_path == token.image_path
+    {:ok, abs} = AtelierMj.Storage.absolute_path(suivi.image_path)
+    assert {:ok, %{width: 40}} = AtelierMj.ImageInfo.read(abs)
+
+    # Image du jeton choisie à la main : elle reste.
+    {:ok, autre, _} =
+      AtelierMj.Storage.store_image(
+        tmp_png(AtelierMj.TestPNG.solid(50, 50)),
+        user.id,
+        :tokens
+      )
+
+    suivi |> Ecto.Changeset.change(image_path: autre) |> AtelierMj.Repo.update!()
+    {:ok, card} = Cards.set_image(card, tmp_png(AtelierMj.TestPNG.solid(60, 60)))
+    assert Tokens.token_for_card(card).image_path == autre
+  end
+
   test "points d'intérêt numérotés, renumérotés à la suppression", %{user: user} do
     {:ok, d} = Dungeons.create_dungeon(user, %{"name" => "Crypte", "levels" => "2"})
     {:ok, e1} = Dungeons.add_event(d, %{"title" => "Éboulement"})

@@ -16,7 +16,8 @@ defmodule AtelierMj.Campaigns do
 
   alias AtelierMj.{Cards, Dungeons, Maps, Repo, Storage, Tokens}
   alias AtelierMj.Cards.{AideDD, Parser}
-  alias AtelierMj.Campaigns.{Analyzer, Campaign, Ocr, OcrCache, PdfExtractor, PdfImport}
+  alias AtelierMj.Campaigns.{Analyzer, Campaign, Corrections, Ocr, OcrCache}
+  alias AtelierMj.Campaigns.{PdfExtractor, PdfImport}
   alias AtelierMj.Dungeons.Dungeon
 
   # --- Campagnes ----------------------------------------------------------------------
@@ -183,6 +184,8 @@ defmodule AtelierMj.Campaigns do
            {:ok, lines, images, mode, offset} <- extract(import, pdf, pages, dir),
            _ = progress(import, %{progress: 88, message: "Lecture des numéros sur les plans…"}),
            images = with_markers(images),
+           _ = progress(import, %{progress: 89, message: "Lecture des légendes des portraits…"}),
+           images = with_captions(images),
            # Couverture (page 1) : image de la boîte quand la campagne est commandée.
            _ = PdfExtractor.render_cover(pdf, Path.join(dir, "cover.png")),
            import =
@@ -313,6 +316,9 @@ defmodule AtelierMj.Campaigns do
   def generate(_user, _import, _opts), do: {:error, :not_ready}
 
   defp do_generate(user, import, opts) do
+    # Les plans déjà réglés gardent leurs réglages, pour ceux qui vont être créés.
+    Maps.Memory.save_all(user)
+
     a = import.analysis
     selected = MapSet.new(opts["dungeons"] || [])
     dungeons = Enum.filter(a["dungeons"], &(&1["id"] in selected))
@@ -422,7 +428,17 @@ defmodule AtelierMj.Campaigns do
     )
 
     {:ok, _} = update_campaign(campaign, %{card_ids: loose_ids, overview_map_ids: overview_ids})
-    warnings = Enum.reverse(state.warnings) |> Enum.uniq()
+
+    progress(import, %{progress: 95, message: "Calibrage des plans…"})
+    calibrate_maps(user, Map.values(state.map_keys) ++ overview_ids)
+
+    # Ce que le scan ne laisse pas lire, corrigé une fois pour toutes.
+    progress(import, %{progress: 98, message: "Corrections du livre…"})
+
+    unfixed =
+      Corrections.apply_to(user, campaign, Corrections.dir(user, pdf_path(import)))
+
+    warnings = (Enum.reverse(state.warnings) |> Enum.uniq()) ++ unfixed
 
     progress(import, %{
       status: "generated",
@@ -632,6 +648,37 @@ defmodule AtelierMj.Campaigns do
         Logger.warning("Numéros du plan non lus (délai dépassé) : #{Map.get(img, :key)}")
         img
     end)
+  end
+
+  # Légendes manuscrites des illustrations, que l'OCR des pages lit mal.
+  defp with_captions(images) do
+    paths = for img <- images, Map.get(img, :role) == "art", path = Map.get(img, :path), do: path
+    readings = AtelierMj.Captions.read(paths)
+    Enum.map(images, &Map.put(&1, :readings, readings[Map.get(&1, :path)] || []))
+  end
+
+  # Plans importés : réglages gardés d'un import précédent (calibrage, grille
+  # redressée, lignes écartées…), sinon la grille si elle ressort nettement.
+  # Après les points d'intérêt : un plan redressé les fait tourner avec lui.
+  defp calibrate_maps(user, ids) do
+    ids
+    |> Enum.uniq()
+    |> Task.async_stream(
+      fn id ->
+        map = Maps.get_map(user, id)
+
+        with :none <- Maps.Memory.restore(map),
+             false <- map.gridless,
+             {:ok, path} <- Storage.absolute_path(map.image_path),
+             %{} = grid <- AtelierMj.Grid.detect(path) do
+          Maps.calibrate(map, grid)
+        end
+      end,
+      max_concurrency: System.schedulers_online(),
+      timeout: 300_000,
+      on_timeout: :kill_task
+    )
+    |> Stream.run()
   end
 
   defp place_imported_event({:ok, event}, %{"x" => x, "y" => y})

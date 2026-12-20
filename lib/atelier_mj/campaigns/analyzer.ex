@@ -99,7 +99,9 @@ defmodule AtelierMj.Campaigns.Analyzer do
           "markers" => Map.get(img, :markers) || [],
           # Grands mots lus sur la carte (son titre), en morceaux.
           "title_words" => Map.get(img, :title_words) || [],
-          "box" => Map.get(img, :box)
+          "box" => Map.get(img, :box),
+          # Seconde lecture de l'illustration seule (légende manuscrite).
+          "readings" => Map.get(img, :readings) || []
         }
       end)
       |> stray_pictures_as_art()
@@ -249,9 +251,9 @@ defmodule AtelierMj.Campaigns.Analyzer do
       "notes" => character_notes(lines, levels, statblocks, dungeons, caps),
       "items" => items,
       "tables" => tables,
-      "images" => images,
+      "images" => Enum.map(images, &Map.delete(&1, "readings")),
       # Portraits légendés des personnages nommés sans fiche : %{nom => image}.
-      "portraits" => named_portraits(images, dungeons, art_used),
+      "portraits" => named_portraits(images, dungeons, art_used, lines),
       # Cartes d'ensemble (continent, îles, cité), sans grille : celles que
       # l'OCR reconnaît comme telles, même si un niveau s'en sert aussi, et
       # les plans qui ne sont celui d'aucun niveau.
@@ -4690,6 +4692,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
             Enum.to_list(start..(stop - 1)//1) ++ next_column(arr, levels, start, stop, limit)
           end
 
+        indexes = framed_block(arr, levels, starts, start, meta_i, indexes)
         meta = elem(arr, meta_i).text
         name = statblock_name(arr, start)
 
@@ -4734,6 +4737,15 @@ defmodule AtelierMj.Campaigns.Analyzer do
     Enum.any?((meta_i + 1)..(anchor - 1)//1, &(abs(elem(arr, &1).x - x) >= @column_gap))
   end
 
+  # Bout du tableau des caractéristiques, lu à part à droite du bloc (« CHA »,
+  # « 24 (+7) »).
+  defp ability_cell?(text) do
+    t = String.trim(text)
+
+    t =~ ~r/^((FOR|DEX|CON|INT|SAG|CHA)\s*)+$/u or
+      t =~ ~r/^(\d{1,2}\s*\(\s*[+\-−–]?\s*\d+\s*\)\s*)+$/u
+  end
+
   defp side_by_side?(arr, starts, start, anchor) do
     page = elem(arr, start).page
     x = elem(arr, anchor).x
@@ -4752,7 +4764,10 @@ defmodule AtelierMj.Campaigns.Analyzer do
       0..(tuple_size(arr) - 1)
       |> Enum.filter(fn j ->
         l = elem(arr, j)
-        l.page == page and l.y >= y0 and abs(l.x - x) < @column_gap
+
+        l.page == page and l.y >= y0 and
+          (abs(l.x - x) < @column_gap or
+             (l.x > x and l.x < x + 2 * @column_gap and ability_cell?(l.text)))
       end)
       |> Kernel.++([start, meta_i])
       |> Enum.uniq()
@@ -4784,6 +4799,10 @@ defmodule AtelierMj.Campaigns.Analyzer do
         l.page == head.page and l.x > head.x + 300 and l.y < head.y - 3 * head.h ->
           true
 
+        # Ligne de texte que l'OCR a grossie (« blessures », fin d'une phrase).
+        lvl in [1, 2, 3] and body_text?(l.text) ->
+          false
+
         lvl in [1, 2] ->
           true
 
@@ -4805,6 +4824,12 @@ defmodule AtelierMj.Campaigns.Analyzer do
           false
       end
     end)
+  end
+
+  # Un titre ne commence pas par une minuscule et ne parle pas de dégâts.
+  defp body_text?(text) do
+    text =~ ~r/^\s*\p{Ll}/u or
+      text =~ ~r/Touché\s*:|\bdégâts\b|pour toucher|jets? de sauvegarde (de|d['’])/u
   end
 
   # Ligne un peu plus haute que le texte, mais qui est bien un titre : l'OCR
@@ -4847,6 +4872,127 @@ defmodule AtelierMj.Campaigns.Analyzer do
       end)
     else
       []
+    end
+  end
+
+  # Dans le cadre, seul un titre en capitales arrête la suite : une phrase
+  # grossie par l'OCR (« L'empyréen peut effectuer 2 actions légendaires ») non.
+  defp capitals_heading?(text), do: heading_line?(text) and String.upcase(text) == text
+
+  # Encadré sur deux colonnes : ses lignes de gauche s'arrêtent au grand blanc
+  # qui suit le cadre (le texte d'ambiance est dessous), et sa suite est en face,
+  # à la hauteur du nom. Les lignes de l'autre colonne qui ne sont pas cette
+  # suite (histoire, note manuscrite) sortent du bloc.
+  defp framed_block(arr, levels, starts, start, meta_i, indexes) do
+    first = elem(arr, start)
+    x0 = elem(arr, meta_i).x
+    page = for j <- 0..(tuple_size(arr) - 1), elem(arr, j).page == first.page, do: j
+    {min_x, max_x} = page |> Enum.map(&elem(arr, &1).x) |> Enum.min_max()
+    beside_x = x0 + (max_x - min_x) * 0.4
+    right_x = right_column(arr, page, beside_x)
+
+    {here, elsewhere} = Enum.split_with(indexes, &(elem(arr, &1).page == first.page))
+    # Ni la colonne de droite, ni celle de gauche pour une fiche à droite.
+    left = Enum.filter(here, &(elem(arr, &1).x < right_x and elem(arr, &1).x > x0 - @column_gap))
+    {kept, cut} = cut_at_gap(arr, left)
+
+    others = for {s, _, _} <- starts, s != start, do: s
+
+    # Ce qui suit sur la page d'après n'est à lui que s'il n'a pas été coupé
+    # dans sa colonne, et si cela ressemble encore à une fiche.
+    elsewhere =
+      if cut == [] and Enum.any?(elsewhere, &stat_line?(elem(arr, &1).text)),
+        do: elsewhere,
+        else: []
+
+    case frame_tail(arr, levels, others, page, first, {beside_x, right_x}) do
+      [] -> kept ++ elsewhere
+      tail -> kept ++ tail
+    end
+  end
+
+  # Abscisse de la colonne voisine : la plus fréquente au-delà de `from`.
+  defp right_column(arr, page, from) do
+    page
+    |> Enum.map(&elem(arr, &1).x)
+    |> Enum.filter(&(&1 > from))
+    |> Enum.frequencies_by(&div(round(&1), 20))
+    |> Enum.max_by(fn {_, n} -> n end, fn -> nil end)
+    |> case do
+      {bucket, n} when n >= 3 -> bucket * 20 - 40
+      _ -> :infinity
+    end
+  end
+
+  # Premier blanc de deux interlignes et demi après lequel plus rien ne
+  # ressemble à une fiche (une ligne perdue par l'OCR laisse aussi un blanc).
+  defp cut_at_gap(_arr, indexes) when length(indexes) < 4, do: {indexes, []}
+
+  defp cut_at_gap(arr, indexes) do
+    ys = Enum.map(indexes, &elem(arr, &1).y)
+    steps = Enum.zip_with(tl(ys), ys, &-/2)
+
+    pitch =
+      steps |> Enum.filter(&(&1 > 5)) |> Enum.sort() |> then(&Enum.at(&1, div(length(&1), 2)))
+
+    at =
+      pitch &&
+        steps
+        |> Enum.with_index(1)
+        |> Enum.find_value(fn {step, k} ->
+          step > 2.5 * pitch and
+            not Enum.any?(Enum.drop(indexes, k), &stat_line?(elem(arr, &1).text)) and k
+        end)
+
+    if at, do: Enum.split(indexes, at), else: {indexes, []}
+  end
+
+  defp stat_line?(text),
+    do: in_block?(text) or text =~ ~r/Attaque (d['’]arme|de sort) |Touché\s*:/u
+
+  defp stat_text?(text),
+    do: stat_line?(text) or text =~ ~r/jets? de sauvegarde de|\bDD \d|points? de vie/u
+
+  # Suite de l'encadré dans la colonne voisine : elle commence à la hauteur du
+  # nom, sans titre, et contient bien des lignes de fiche.
+  defp frame_tail(_arr, _levels, _others, _page, _first, {_, :infinity}), do: []
+
+  defp frame_tail(arr, levels, others, page, first, {beside_x, right_x}) do
+    # Une autre fiche commence plus haut dans la colonne voisine : la suite de la
+    # colonne est à elle. Une autre fiche plus bas dans la même colonne borne le
+    # cadre (deux encadrés l'un sous l'autre).
+    blocks = others |> Enum.map(&elem(arr, &1)) |> Enum.filter(&(&1.page == first.page))
+    taken? = Enum.any?(blocks, &(&1.x >= beside_x and &1.y <= first.y + 2 * first.h))
+
+    floor =
+      blocks
+      |> Enum.filter(&(&1.x < beside_x and &1.y > first.y))
+      |> Enum.map(&(&1.y - &1.h / 2))
+      |> Enum.min(fn -> :infinity end)
+
+    column =
+      page
+      |> Enum.filter(fn j ->
+        l = elem(arr, j)
+        l.x >= right_x and l.y >= first.y - first.h and l.y < floor
+      end)
+      |> Enum.sort_by(&elem(arr, &1).y)
+      |> Enum.take_while(fn j ->
+        l = elem(arr, j)
+
+        j not in others and
+          (body_text?(l.text) or
+             (levels[j] not in [1, 2] and not (levels[j] == 3 and capitals_heading?(l.text))))
+      end)
+
+    with false <- taken?,
+         [top | _] <- column,
+         true <- elem(arr, top).y <= first.y + 2 * first.h,
+         {tail, _} = cut_at_gap(arr, column),
+         true <- Enum.any?(tail, &stat_text?(elem(arr, &1).text)) do
+      tail
+    else
+      _ -> []
     end
   end
 
@@ -4945,6 +5091,8 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
   defp join_block(texts) do
     texts
+    # Pied de page (« APPENDICE D | DRAMATIS PERSONAE »).
+    |> Enum.reject(&(&1 =~ ~r/^\s*APPENDICE\s+\p{Lu}\s*[|:]/u))
     |> Enum.join("\n")
     |> String.replace(~r/(\p{L})-\n(\p{Ll})/u, "\\1\\2")
   end
@@ -5352,7 +5500,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
   # Portraits légendés des personnages nommés sans fiche dans le livre
   # (« Le Maître des Ombres ») : %{nom => clé de l'image}.
-  defp named_portraits(images, dungeons, used) do
+  defp named_portraits(images, dungeons, used, lines) do
     named =
       for d <- dungeons,
           l <- d["levels"],
@@ -5361,14 +5509,111 @@ defmodule AtelierMj.Campaigns.Analyzer do
           uniq: true,
           do: {c["named"], c["named"]}
 
-    for img <- images,
-        img["role"] == "art",
-        img["key"] not in used,
-        (img["captions"] || []) != [],
-        name = best_caption_match(img["captions"], named),
-        name != nil,
-        into: %{},
-        do: {name, img["key"]}
+    free = Enum.filter(images, &(&1["role"] == "art" and &1["key"] not in used))
+
+    by_caption =
+      for img <- free,
+          (img["captions"] || []) != [],
+          name = best_caption_match(img["captions"], named),
+          name != nil,
+          into: %{},
+          do: {name, img["key"]}
+
+    taken = Map.values(by_caption)
+
+    # Légende que seule la seconde lecture a vue, déformée (« Hoggébal le ») :
+    # la meilleure image de chaque nom, la meilleure d'abord.
+    pages = words_by_page(lines)
+
+    scored =
+      for img <- free,
+          img["key"] not in taken,
+          {name, _} <- named,
+          not is_map_key(by_caption, name),
+          score = reading_score(img["readings"] || [], name, cited_near?(pages, img, name)),
+          score > 0,
+          do: {score, name, img["key"]}
+
+    scored
+    |> Enum.sort(:desc)
+    |> Enum.reduce(by_caption, fn {_, name, key}, acc ->
+      if is_map_key(acc, name) or key in Map.values(acc), do: acc, else: Map.put(acc, name, key)
+    end)
+  end
+
+  defp words_by_page(lines) do
+    lines
+    |> Enum.group_by(fn {l, _} -> l.page end, fn {l, _} -> l.text end)
+    |> Map.new(fn {page, texts} ->
+      {page, texts |> Enum.join(" ") |> normalize_name() |> String.split() |> MapSet.new()}
+    end)
+  end
+
+  # Le texte parle de lui sur la page du portrait ou une page voisine.
+  defp cited_near?(pages, img, name) do
+    words = caption_words(name)
+
+    Enum.any?((img["page"] - 1)..(img["page"] + 1), fn page ->
+      on_page = Map.get(pages, page, MapSet.new())
+      words != [] and Enum.all?(words, &MapSet.member?(on_page, &1))
+    end)
+  end
+
+  # Ressemblance entre un nom et la seconde lecture d'une image : une ligne
+  # courte, commencée par une capitale, dont les premiers mots sont ce nom. Les
+  # lettres déformées ne passent que si le texte voisin parle de lui, et pour un
+  # nom assez long (« Théo » se lit partout). Un titre gravé, tout en
+  # capitales (« ÎLE DU SCORPION »), n'est pas une légende.
+  defp reading_score(readings, name, cited?) do
+    wanted = caption_words(name)
+
+    readings
+    |> Enum.filter(
+      &(length(String.split(&1)) <= 5 and &1 =~ ~r/^\p{Lu}/u and String.upcase(&1) != &1)
+    )
+    |> Enum.map(fn line ->
+      read = line |> caption_words() |> Enum.take(length(wanted) + 1)
+
+      likeness =
+        for w <- wanted do
+          floor = if cited? and String.length(w) >= 6, do: 0.8, else: 0.93
+
+          read
+          |> Enum.filter(
+            &(abs(String.length(&1) - String.length(w)) <= 2 and
+                String.jaro_distance(&1, w) >= floor)
+          )
+          |> Enum.map(&(1 - edits(&1, w) / max(String.length(&1), String.length(w))))
+          |> Enum.max(fn -> 0 end)
+        end
+
+      score = Enum.sum(likeness) / max(length(likeness), 1)
+
+      if Enum.any?(wanted, &(String.length(&1) >= 5)) and Enum.all?(likeness, &(&1 > 0)) and
+           score >= 0.75,
+         do: score,
+         else: 0
+    end)
+    |> Enum.max(fn -> 0 end)
+  end
+
+  # Lettres à changer, ajouter ou ôter pour passer d'un mot à l'autre.
+  defp edits(a, b) do
+    b = String.graphemes(b)
+
+    a
+    |> String.graphemes()
+    |> Enum.reduce(Enum.to_list(0..length(b)), fn x, [corner | above] ->
+      {line, _, _} =
+        Enum.zip(b, above)
+        |> Enum.reduce({[corner + 1], corner, corner + 1}, fn {y, up}, {acc, diagonal, left} ->
+          cost = min(min(up, left) + 1, diagonal + if(x == y, do: 0, else: 1))
+          {[cost | acc], up, cost}
+        end)
+
+      Enum.reverse(line)
+    end)
+    |> List.last()
   end
 
   # Légende courte dont les mots ressemblent à ceux du nom (erreurs d'OCR comprises).

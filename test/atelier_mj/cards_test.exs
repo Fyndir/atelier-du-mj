@@ -101,6 +101,16 @@ defmodule AtelierMj.CardsTest do
       assert AideDD.kind_from_url("https://www.aidedd.org/magic-item/fr/x") == "item"
     end
 
+    test "la présentation du monstre ne suit pas sa dernière attaque" do
+      html =
+        "<body><h1>Centaure</h1><div><p>Arc long. 6 dégâts perforants.</p></div>" <>
+          "<div class='description'>Un centaure a le corps d'un cheval.</div></body>"
+
+      refute AideDD.html_to_text(html, "monster") =~ "corps d'un cheval"
+      # Pour un sort, c'est le texte même de la fiche.
+      assert AideDD.html_to_text(html, "spell") =~ "corps d'un cheval"
+    end
+
     test "page HTML convertie en texte à partir du titre, menus et scripts ignorés" do
       text = AideDD.html_to_text(StatBlocks.monster_html())
       assert String.starts_with?(text, "Rôdeur des tourbières\n")

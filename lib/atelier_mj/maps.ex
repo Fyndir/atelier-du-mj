@@ -568,6 +568,9 @@ defmodule AtelierMj.Maps do
   end
 
   def delete_map(%DungeonMap{} = map) do
+    # Réimporté, ce plan retrouvera son calibrage.
+    AtelierMj.Maps.Memory.save(map)
+
     with {:ok, map} <- Repo.delete(map) do
       Storage.delete(map.image_path)
       if map.original_image_path, do: Storage.delete(map.original_image_path)

@@ -43,7 +43,7 @@ defmodule AtelierMj.Cards.AideDD do
 
     with true <- valid_url?(url) || {:error, :invalid_url},
          {:ok, html} <- fetcher().fetch(url),
-         text when text != "" <- html_to_text(html) || {:error, :empty} do
+         text when text != "" <- html_to_text(html, kind_from_url(url)) || {:error, :empty} do
       parsed = Parser.parse(text, kind_from_url(url))
 
       cond do
@@ -373,8 +373,11 @@ defmodule AtelierMj.Cards.AideDD do
   de la fiche. Les blocs (div, p, titres, lignes de tableau…) deviennent des
   retours à la ligne.
   """
-  def html_to_text(html) do
+  def html_to_text(html, kind \\ nil) do
     with {:ok, doc} <- Floki.parse_document(html) do
+      # Présentation d'un monstre (fiches 2014), sous son bloc de stats : elle
+      # serait lue comme la suite de sa dernière attaque.
+      doc = if kind == "monster", do: Floki.filter_out(doc, "div.description"), else: doc
       title = doc |> Floki.find("h1") |> List.first()
       title_text = if title, do: title |> Floki.text() |> String.trim(), else: nil
 

@@ -275,4 +275,51 @@ defmodule AtelierMj.AnalyzerStatblocksTest do
     assert hero["text"] =~ "Dangerosité 3"
     refute hero["text"] =~ "seigneur"
   end
+
+  # Deux encadrés l'un sous l'autre, chacun sur deux colonnes : la suite de
+  # chaque fiche est en face d'elle, et le texte sous le cadre n'est pas à elle.
+  test "encadrés sur deux colonnes, l'un sous l'autre" do
+    box = fn name, y ->
+      left = [
+        {14, name},
+        {10, "Céleste de Grande taille, non aligné"},
+        {10, "Classe d'armure 15"},
+        {10, "Points de vie 50 (5d10 + 23)"},
+        {10, "Vitesse 12 m"},
+        {10, "FOR DEX CON INT SAG CHA"},
+        {10, "20(+5) 14(+2) 18(+4) 10(+0) 14(+2) 14(+2)"},
+        {10, "Dangerosité 3 (700 PX)"},
+        {10, "Charge. La créature #{name} se déplace d'au moins 6 m vers une cible contre"}
+      ]
+
+      right = [
+        {10, "laquelle elle réussit une attaque de #{name}, puis la renverse."},
+        {10, "ACTIONS"},
+        {10, "Coup de #{name}. Attaque d'arme au corps à corps : +8 pour toucher,"},
+        {10, "une cible. Touché : 9 (2d4 + 4) dégâts"},
+        # Mot isolé, grossi par l'OCR : pas un titre.
+        {20, "contondants."}
+      ]
+
+      for {x, part} <- [{50, left}, {700, right}], {{h, t}, i} <- Enum.with_index(part) do
+        %Line{page: 1, x: x, y: y + i * 30, h: h * 1.0, text: t}
+      end
+    end
+
+    prose =
+      for {t, i} <-
+            Enum.with_index(["Les bêtes d'or vivent loin des hommes.", "Nul ne les voit."]) do
+        %Line{page: 1, x: 50, y: 1200 + i * 30, h: 10.0, text: t}
+      end
+
+    lines = Enum.sort_by(box.("LION", 100) ++ box.("BÉLIER", 700) ++ prose, &{&1.x, &1.y})
+    texts = Map.new(Analyzer.analyze(lines, [])["statblocks"], &{&1["name"], &1["text"]})
+
+    for {name, other} <- [{"Lion", "BÉLIER"}, {"Bélier", "LION"}] do
+      assert texts[name] =~ "puis la renverse"
+      assert texts[name] =~ "2d4 + 4) dégâts\ncontondants."
+      refute texts[name] =~ other
+      refute texts[name] =~ "loin des hommes"
+    end
+  end
 end
