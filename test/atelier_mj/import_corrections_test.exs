@@ -133,6 +133,7 @@ defmodule AtelierMj.ImportCorrectionsTest do
             "dungeon" => "La Tour Effondrée",
             "level" => "Étage",
             "rename" => "Sommet",
+            "play_cell" => 0.05,
             "creatures" => %{"Gobelours brumeux" => 3}
           }
         ],
@@ -140,7 +141,15 @@ defmodule AtelierMj.ImportCorrectionsTest do
           %{
             "dungeon" => "La Crypte des Tisserands",
             "title" => "C1. Entrée",
-            "creatures" => %{"Tisserande spectrale" => 2}
+            "creatures" => %{"Tisserande spectrale" => 2},
+            "x" => 0.25,
+            "y" => 0.75
+          },
+          %{
+            "dungeon" => "La Tour Effondrée",
+            "title" => "T1. Porte brisée",
+            "level" => "Sommet",
+            "places" => [%{"level" => "Rez-de-chaussée", "x" => 0.5, "y" => 0.5}]
           }
         ]
       })
@@ -148,6 +157,7 @@ defmodule AtelierMj.ImportCorrectionsTest do
 
     {import, campaign} = import_book(user)
     assert "Correction sans fiche : « Inconnu au bataillon »." in import.warnings
+    refute Enum.any?(import.warnings, &(&1 =~ "point d'intérêt")), inspect(import.warnings)
 
     card = Repo.one!(from c in Cards.Card, where: c.name == "Gobelours brumeux")
     assert card.data["hp"] == "99 (18d8 + 18)"
@@ -168,8 +178,16 @@ defmodule AtelierMj.ImportCorrectionsTest do
                do: i.quantity
              )
 
+    assert sommet.play_cell == 0.05
+    hall = Enum.find(Dungeons.list_events(tower), &(&1.title == "T1. Porte brisée"))
+    assert hall.level_id == sommet.id
+    rdc = Enum.find(tower.levels, &(&1.name == "Rez-de-chaussée"))
+    assert [%{level_id: rdc_id, x: 0.5}] = Dungeons.placements_by_event(tower)[hall.id]
+    assert rdc_id == rdc.id
+
     crypt = Enum.find(campaign.dungeons, &(&1.name == "La Crypte des Tisserands"))
     event = Enum.find(Dungeons.list_events(crypt), &(&1.title == "C1. Entrée"))
+    assert {event.x, event.y} == {0.25, 0.75}
 
     assert [2] =
              for(
