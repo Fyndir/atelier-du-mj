@@ -14,8 +14,12 @@ defmodule AtelierMjWeb.ExportController do
   def cards(conn, params) do
     user = conn.assigns.current_user
     {pw, ph} = size(params)
-    cards = Cards.get_cards(user, ids(params["ids"]))
-    events = Orders.event_cards(user, ids(params["events"]), :events)
+    dungeon_ids = ids(params["events"])
+
+    cards =
+      user |> Cards.get_cards(ids(params["ids"])) |> AtelierMj.Dungeons.put_places(dungeon_ids)
+
+    events = Orders.event_cards(user, dungeon_ids, :events)
     gm = Orders.event_cards(user, ids(params["gm"]), :gm)
     # Taille finie de la carte = page moins le fond perdu, en mm.
     w = (pw / @dpi - 2 * @bleed_in) * 25.4

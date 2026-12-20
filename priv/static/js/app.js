@@ -690,7 +690,7 @@
       if (!overflows(card)) return true;
     }
     card.style.fontSize = min + "pt";
-    return false;
+    return !overflows(card);
   }
 
   function newCard(source, wMm, hMm, continued) {
@@ -709,26 +709,54 @@
     return card;
   }
 
-  // Coupe le dernier bloc trop long : les derniers mots passent sur la carte suivante.
+  // Coupe le dernier bloc trop long : les derniers mots passent sur la carte
+  // suivante, avec leur mise en forme (gras des dégâts, des DD…).
   function splitBlock(card, block, nextBody) {
-    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-    let last = null;
-    while (walker.nextNode()) if (walker.currentNode.textContent.trim()) last = walker.currentNode;
-    if (!last) return false;
-    const words = last.textContent.split(/(\s+)/);
-    let lo = 1, hi = words.length, best = 0;
-    const original = last.textContent;
+    const textNodes = (root) => {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      const nodes = [];
+      while (walker.nextNode()) nodes.push(walker.currentNode);
+      return nodes;
+    };
+    const original = block.cloneNode(true);
+    // Coupes possibles : après chaque espace, dans l'ordre du texte.
+    const cuts = [];
+    let words = false;
+    textNodes(original).forEach((node, n) => {
+      for (const m of node.textContent.matchAll(/\s+|[^\s]+/g)) {
+        if (/\S/.test(m[0])) words = true;
+        else if (words) cuts.push([n, m.index + m[0].length]);
+      }
+    });
+    // Garde le texte jusqu'à la coupe ; renvoie la suite.
+    const cutAt = (i) => {
+      block.replaceChildren(...original.cloneNode(true).childNodes);
+      const [n, offset] = cuts[i];
+      const range = document.createRange();
+      range.setStart(textNodes(block)[n], offset);
+      range.setEnd(block, block.childNodes.length);
+      const rest = range.extractContents();
+      block.append("…");
+      return rest;
+    };
+    let lo = 0, hi = cuts.length - 1, best = -1;
     while (lo <= hi) {
       const mid = (lo + hi) >> 1;
-      last.textContent = words.slice(0, mid).join("");
+      cutAt(mid);
       if (overflows(card)) hi = mid - 1; else { best = mid; lo = mid + 1; }
     }
-    if (best === 0 || best >= words.length) { last.textContent = original; return false; }
-    last.textContent = words.slice(0, best).join("").trimEnd() + "…";
+    // Une coupe qui ne laisserait que des blancs ne sert à rien.
+    while (best >= 0 && !cutAt(best).textContent.trim()) best--;
+    if (best < 0) {
+      block.replaceChildren(...original.childNodes);
+      return false;
+    }
+    const tail = cutAt(best);
     const rest = document.createElement(block.tagName);
     rest.className = block.className;
+    rest.classList.add("dc-continued");
     rest.setAttribute("data-block", "");
-    rest.textContent = "… " + words.slice(best).join("").trimStart();
+    rest.append("… ", tail);
     nextBody.prepend(rest);
     return true;
   }

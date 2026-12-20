@@ -7,6 +7,8 @@ defmodule AtelierMjWeb.CardComponents do
   """
   use Phoenix.Component
 
+  alias AtelierMj.Cards.Entry
+
   @formats %{
     "poker" => %{label: "Poker 63 × 88 mm", w: 63, h: 88},
     "tarot" => %{label: "Tarot 70 × 120 mm", w: 70, h: 120},
@@ -35,12 +37,17 @@ defmodule AtelierMjWeb.CardComponents do
     if count.(landscape) > count.(portrait), do: landscape, else: portrait
   end
 
-  # 3 lignes de 2 caractéristiques, comme dans les livres 2024.
   @ability_labels [
-    [{"for", "FOR"}, {"int", "INT"}],
-    [{"dex", "DEX"}, {"sag", "SAG"}],
-    [{"con", "CON"}, {"cha", "CHA"}]
+    {"for", "FOR"},
+    {"dex", "DEX"},
+    {"con", "CON"},
+    {"int", "INT"},
+    {"sag", "SAG"},
+    {"cha", "CHA"}
   ]
+
+  # Valeurs en gros sous le nom.
+  @tiles [{"ac", "CA"}, {"hp", "PV"}, {"speed", "Vitesse"}, {"initiative", "Initiative"}]
 
   @monster_lines [
     {"skills", "Compétences"},
@@ -49,8 +56,7 @@ defmodule AtelierMjWeb.CardComponents do
     {"immunities", "Immunités"},
     {"gear", "Équipement"},
     {"senses", "Sens"},
-    {"languages", "Langues"},
-    {"cr", "FP"}
+    {"languages", "Langues"}
   ]
 
   @spell_lines [
@@ -65,7 +71,10 @@ defmodule AtelierMjWeb.CardComponents do
 
   @doc "Source (non découpée) d'une carte ; `CardLayout` en tire les cartes finales."
   def card_source(assigns) do
-    assigns = assign(assigns, :d, assigns.card.data || %{})
+    d = assigns.card.data || %{}
+    stat_block? = AtelierMj.Cards.Card.stat_block?(assigns.card.kind)
+    {cr, _} = if stat_block?, do: Entry.split_cr(d["cr"]), else: {nil, nil}
+    assigns = assign(assigns, d: d, cr: cr)
 
     ~H"""
     <article
@@ -76,7 +85,10 @@ defmodule AtelierMjWeb.CardComponents do
       data-name={@card.name}
     >
       <header class="dc-head">
-        <h3 class="dc-name">{@card.name}</h3>
+        <div class="dc-title">
+          <h3 class="dc-name">{@card.name}</h3>
+          <span :if={@cr} class="dc-cr">FP {@cr}</span>
+        </div>
         <p :if={present?(@d["meta"])} class="dc-meta">{@d["meta"]}</p>
       </header>
       <div class="dc-body">
@@ -93,7 +105,9 @@ defmodule AtelierMjWeb.CardComponents do
         <% end %>
       </div>
       <footer class="dc-foot">
-        <span class="dc-source">{@d["source"]}</span>
+        <span class="dc-source">
+          <b :if={present?(@d["place"])} class="dc-place">{@d["place"]}</b> {@d["source"]}
+        </span>
         <span class="dc-page"></span>
       </footer>
     </article>
@@ -225,51 +239,97 @@ defmodule AtelierMjWeb.CardComponents do
   attr :d, :map, required: true
 
   defp monster(assigns) do
+    d = assigns.d
+
+    tiles =
+      for {key, label} <- @tiles, present?(d[key]) do
+        {main, detail} = Entry.split_value(d[key])
+        %{label: label, main: main, detail: detail}
+      end
+
+    # Le FP est dans le bandeau ; ses points d'expérience restent sur la carte.
+    {cr, cr_detail} = Entry.split_cr(d["cr"])
+
     assigns =
-      assigns
-      |> assign(:abilities, @ability_labels)
-      |> assign(:lines, Enum.filter(@monster_lines, fn {k, _} -> present?(assigns.d[k]) end))
+      assign(assigns,
+        tiles: tiles,
+        abilities: @ability_labels,
+        saves?: Enum.any?(@ability_labels, fn {key, _} -> own_save(d, key) != nil end),
+        lines: Enum.filter(@monster_lines, fn {k, _} -> present?(d[k]) end),
+        cr: cr,
+        cr_detail: cr_detail
+      )
 
     ~H"""
-    <div class="dc-core" data-block>
-      <span :if={present?(@d["ac"])}><b>CA</b> {@d["ac"]}</span>
-      <span :if={present?(@d["initiative"])}><b>Initiative</b> {@d["initiative"]}</span>
-      <span :if={present?(@d["hp"])}><b>PV</b> {@d["hp"]}</span>
-      <span :if={present?(@d["speed"])} class="dc-wide"><b>Vitesse</b> {@d["speed"]}</span>
+    <div :if={@tiles != []} class="dc-tiles" data-block>
+      <div :for={t <- @tiles} class="dc-tile">
+        <span class="dc-tile-label">{t.label}</span>
+        <strong :if={t.main}>{t.main}</strong>
+        <small :if={present?(t.detail)}>{t.detail}</small>
+      </div>
     </div>
     <table :if={has_abilities?(@d)} class="dc-abilities" data-block>
       <tr>
-        <th></th>
-        <th>Val.</th>
-        <th>Mod</th>
-        <th>JdS</th>
-        <th></th>
-        <th>Val.</th>
-        <th>Mod</th>
-        <th>JdS</th>
+        <th :for={{_, label} <- @abilities}>{label}</th>
       </tr>
-      <tr :for={pair <- @abilities}>
-        <%= for {key, label} <- pair do %>
-          <th>{label}</th>
-          <td>{ability(@d, key, "score")}</td>
-          <td>{ability(@d, key, "mod")}</td>
-          <td>{ability(@d, key, "save")}</td>
-        <% end %>
+      <tr class="dc-mods">
+        <td :for={{key, _} <- @abilities}>{ability(@d, key, "mod")}</td>
+      </tr>
+      <tr class="dc-scores">
+        <td :for={{key, _} <- @abilities}>{ability(@d, key, "score")}</td>
+      </tr>
+      <tr :if={@saves?} class="dc-saves">
+        <td :for={{key, _} <- @abilities}>
+          <span :if={own_save(@d, key)}>JdS {own_save(@d, key)}</span>
+        </td>
       </tr>
     </table>
     <p :for={{key, label} <- @lines} class="dc-line" data-block>
       <b>{label}</b> {@d[key]}
     </p>
+    <p :if={present?(@cr_detail)} class="dc-line dc-xp" data-block>
+      <b :if={is_nil(@cr)}>FP</b> {@cr_detail}
+    </p>
     <%= for section <- @d["sections"] || [] do %>
       <h4 :if={present?(section["title"])} class="dc-section" data-block data-keep-next>
         {section["title"]}
       </h4>
-      <p :for={entry <- entries(section["text"])} class="dc-entry" data-block>
-        <b :if={entry.name}><i>{entry.name}.</i></b> {entry.text}
-      </p>
+      <.entry :for={entry <- entries(section["text"])} entry={entry} />
     <% end %>
     """
   end
+
+  attr :entry, :map, required: true
+
+  # Une entrée : nom, limite d'usage (« recharge 5–6 »), en-tête d'attaque, texte.
+  defp entry(assigns) do
+    {name, limit} = Entry.split_name(assigns.entry.name)
+    parsed = Entry.parse(assigns.entry.text)
+    assigns = assign(assigns, name: name, limit: limit, parsed: parsed)
+
+    ~H"""
+    <p class={["dc-entry", @parsed.type != :text && "dc-attack"]} data-block phx-no-format><b :if={@name} class="dc-entry-name">{@name}{if @parsed.type == :text and is_nil(@limit), do: "."}</b> <span :if={@limit} class="dc-limit">{@limit}</span> <span :if={@parsed.chips != []} class="dc-chips"><%= for {chip, i} <- Enum.with_index(@parsed.chips) do %><span class={i == 0 && "dc-hit"}>{chip}</span> <% end %></span><.rich text={@parsed.text} /></p>
+    """
+  end
+
+  attr :text, :string, required: true
+
+  # Sur une seule ligne : un retour à la ligne du modèle ajouterait une espace
+  # avant la ponctuation (« DD 9 ) »).
+  defp rich(assigns) do
+    ~H"""
+    <span class="dc-rich" phx-no-format><%= for {type, part} <- Entry.segments(@text) do %><%= if type == :text do %>{part}<% else %><b class={"dc-#{type}"}>{part}</b><% end %><% end %></span>
+    """
+  end
+
+  # Jet de sauvegarde, seulement s'il diffère du modificateur.
+  defp own_save(d, key) do
+    save = ability(d, key, "save")
+    if present?(save) and sign(save) != sign(ability(d, key, "mod")), do: save
+  end
+
+  defp sign(v),
+    do: v |> to_string() |> String.replace(~r/[−–]/u, "-") |> String.replace(~r/\s/, "")
 
   attr :d, :map, required: true
 
