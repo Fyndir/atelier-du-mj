@@ -208,6 +208,7 @@ defmodule AtelierMj.Cards do
            )
            |> Repo.update() do
       Logger.info("Profil de « #{card.name} » : #{base.name}", event: :card_base_set)
+      AtelierMj.Tokens.resize_card_token(updated, card.data["meta"])
       if updated.plain_back, do: inherit_image(updated, base), else: {:ok, updated}
     end
   end

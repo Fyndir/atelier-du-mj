@@ -141,12 +141,33 @@ defmodule AtelierMj.Tokens do
     end
   end
 
-  @doc "Taille du jeton (pouces) d'après « de taille G », « taille TG »…"
+  @doc """
+  Remet le jeton d'une fiche à la taille de sa créature quand la description de
+  la fiche change (`old_meta` : l'ancienne). Un jeton que l'utilisateur a
+  redimensionné garde sa taille.
+  """
+  def resize_card_token(card, old_meta) do
+    old = size_from_meta(old_meta)
+    new = size_from_meta(get_in(card.data || %{}, ["meta"]))
+
+    with true <- new != old,
+         %Token{width_in: ^old, height_in: ^old} = token <-
+           Repo.get_by(Token, user_id: card.user_id, card_id: card.id) do
+      update_token(token, %{width_in: new, height_in: new})
+    else
+      _ -> :ok
+    end
+  end
+
+  @doc """
+  Taille du jeton (pouces) d'après « de taille G », « taille TG »… Le nom du
+  monstre qui précède (« Crabe gigantesque — Bête de taille G ») ne compte pas.
+  """
   def size_from_meta(meta) do
-    m = String.downcase(meta || "")
+    m = (meta || "") |> String.split(" — ") |> List.last() |> String.downcase()
 
     cond do
-      m =~ ~r/\btaille\s+gig\b|gigantesque/u -> 4.0
+      m =~ ~r/\btaille\s+gig?\b|gigantesque/u -> 4.0
       m =~ ~r/\btaille\s+tg\b|tr[eè]s\s+grande/u -> 3.0
       m =~ ~r/\btaille\s+g\b|\bgrande\s+taille|taille\s+grande/u -> 2.0
       true -> 1.0

@@ -98,6 +98,40 @@ defmodule AtelierMj.DungeonsTest do
     assert Tokens.size_from_meta("Dragon de taille Gig, Chaotique mauvais") == 4.0
     assert Tokens.size_from_meta("Bête de taille TG, Sans alignement") == 3.0
     assert Tokens.size_from_meta("Humanoïde de taille M ou P, Neutre") == 1.0
+    assert Tokens.size_from_meta("Féé céleste de taille GI, neutre") == 4.0
+    # Le nom du monstre de base n'est pas sa taille.
+    assert Tokens.size_from_meta("Crabe gigantesque — Bête de taille G, non aligné") == 2.0
+    assert Tokens.size_from_meta(nil) == 1.0
+  end
+
+  test "un PNJ qui reçoit un profil a un jeton à la taille de sa créature", %{user: user} do
+    monster = fn name, meta ->
+      {:ok, c} = Cards.create_card(user, %{kind: "monster", name: name, data: %{"meta" => meta}})
+      c
+    end
+
+    width = fn card ->
+      {:ok, token} = Tokens.create_token_from_card(user, card)
+      {token.width_in, token.height_in}
+    end
+
+    dragon =
+      monster.("Dragon d'airain, adulte", "Dragon (Métallique) de taille TG, Chaotique Bon")
+
+    centaure = monster.("Centaure", "Monstruosité de taille G, neutre bon")
+
+    {:ok, pnj} = Cards.create_card(user, %{kind: "minor_npc", name: "Hezzébal", data: %{}})
+    assert width.(pnj) == {1.0, 1.0}
+    {:ok, pnj} = Cards.set_base(pnj, dragon)
+    assert width.(pnj) == {3.0, 3.0}
+    {:ok, pnj} = Cards.set_base(pnj, centaure)
+    assert width.(pnj) == {2.0, 2.0}
+
+    # Redimensionné à la main : le jeton garde sa taille.
+    {:ok, token} = Tokens.create_token_from_card(user, pnj)
+    {:ok, _} = Tokens.update_token(token, %{width_in: 1.5, height_in: 1.5})
+    {:ok, pnj} = Cards.set_base(pnj, dragon)
+    assert width.(pnj) == {1.5, 1.5}
   end
 
   test "jeton depuis une fiche illustrée : l'illustration est reprise", %{user: user} do
