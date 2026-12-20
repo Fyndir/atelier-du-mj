@@ -62,10 +62,13 @@ defmodule AtelierMj.Tokens do
 
   @doc """
   La carte reçoit une illustration : son jeton générique (initiales) la prend,
-  cadré sur le sujet. Un jeton déjà illustré ou modifié reste tel quel.
+  cadré sur le sujet. Un jeton qui montrait son ancienne illustration
+  (`old_image`) suit la nouvelle ; une image choisie à la main reste.
   """
-  def refresh_from_card(card) do
-    with %Token{content_type: "image/svg+xml"} = token <- token_for_card(card),
+  def refresh_from_card(card, old_image \\ nil) do
+    with %Token{} = token <- token_for_card(card),
+         true <-
+           token.content_type == "image/svg+xml" or same_image?(token.image_path, old_image),
          path when is_binary(path) <- card.image_path,
          {:ok, rel} <- Storage.copy(path, card.user_id, :tokens) do
       crop =
@@ -86,6 +89,22 @@ defmodule AtelierMj.Tokens do
       _ -> :ok
     end
   end
+
+  # L'image du jeton est-elle la copie de cette illustration ? (sinon elle a été
+  # choisie à la main : on n'y touche pas)
+  defp same_image?(token_path, card_path)
+       when is_binary(token_path) and is_binary(card_path) do
+    with {:ok, a} <- Storage.absolute_path(token_path),
+         {:ok, b} <- Storage.absolute_path(card_path),
+         {:ok, bytes} <- File.read(a),
+         {:ok, ^bytes} <- File.read(b) do
+      true
+    else
+      _ -> false
+    end
+  end
+
+  defp same_image?(_, _), do: false
 
   @doc """
   Jeton d'une fiche de PNJ / monstre : son illustration si elle existe, sinon un

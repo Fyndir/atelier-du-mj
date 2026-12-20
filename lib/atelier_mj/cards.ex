@@ -109,9 +109,10 @@ defmodule AtelierMj.Cards do
              image_focus: nil
            })
            |> Repo.update() do
+      # Le jeton d'abord : il se compare à l'ancienne illustration.
+      AtelierMj.Tokens.refresh_from_card(updated, card.image_path)
       if card.image_path, do: Storage.delete(card.image_path)
       Logger.info("Illustration ajoutée à « #{card.name} »", event: :card_image_set)
-      AtelierMj.Tokens.refresh_from_card(updated)
       auto_focus(updated)
     end
   end
