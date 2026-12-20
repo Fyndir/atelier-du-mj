@@ -342,7 +342,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
         level = %{
           "name" => name,
           "map" => key,
-          "locations" => Enum.map(locs, &"#{&1.code}. #{&1.name}"),
+          "locations" => place_labels(locs),
           "creatures" => creatures(lines, s, statblocks, by_name),
           "items" => level_items(lines, s, by_name),
           :section => s,
@@ -416,7 +416,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
       level = %{
         "name" => s.name,
         "map" => map,
-        "locations" => Enum.map(locs, &"#{&1.code}. #{&1.name}"),
+        "locations" => place_labels(locs),
         "creatures" => creatures(lines, section, statblocks, by_name),
         "items" => level_items(lines, section, by_name),
         :section => section,
@@ -1275,7 +1275,9 @@ defmodule AtelierMj.Campaigns.Analyzer do
     heading =
       Enum.find((first_loc - 1)..from//-1, fn i ->
         {l, _} = elem(arr, i)
-        levels[i] == 1 and zone_title?(l.text) and not (l.text =~ @generic_heading)
+
+        levels[i] == 1 and zone_title?(l.text) and not (l.text =~ @generic_heading) and
+          not floor_title?(l.text)
       end)
 
     case heading do
@@ -1497,12 +1499,16 @@ defmodule AtelierMj.Campaigns.Analyzer do
           end)
       end
 
+    floors = floor_sections(groups, ch, ch_lines, locs, Map.get(by_name, :levels, %{}))
+
     level_list =
-      Enum.map(groups, fn {name, map, glocs} ->
+      groups
+      |> Enum.with_index()
+      |> Enum.map(fn {{name, map, glocs}, n} ->
         section =
           case glocs do
             [] ->
-              %{from: ch.from, to: ch.from - 1, locations: []}
+              Map.get(floors, n, %{from: ch.from, to: ch.from - 1, locations: []})
 
             _ ->
               first = Enum.min_by(glocs, & &1.index)
@@ -1522,9 +1528,10 @@ defmodule AtelierMj.Campaigns.Analyzer do
         %{
           "name" => name,
           "map" => map,
-          "locations" => Enum.map(glocs, &"#{&1.code}. #{&1.name}"),
-          "creatures" => creatures(lines, section, statblocks, by_name),
-          "items" => level_items(lines, section, by_name),
+          "locations" => place_labels(glocs),
+          "creatures" =>
+            lines |> without_floors(section, floors) |> creatures(section, statblocks, by_name),
+          "items" => lines |> without_floors(section, floors) |> level_items(section, by_name),
           :section => section,
           "events" => location_events(lines, by_name[:levels], glocs, section.to)
         }
@@ -1541,6 +1548,61 @@ defmodule AtelierMj.Campaigns.Analyzer do
       "statblocks" =>
         for(sb <- statblocks, sb["index"] >= ch.from and sb["index"] <= ch.to, do: sb["id"])
     }
+  end
+
+  # Étages sans lieu numéroté (« LE SOUS-SOL », « REZ-DE-CHAUSSÉE », « ÉTAGES
+  # INTERMÉDIAIRES » de Praxys), chacun avec son plan avant celui des premiers
+  # lieux : leur texte, sous leur titre, est à eux et pas au premier niveau
+  # numéroté. Il faut autant de titres d'étage que de plans sans lieu.
+  # → %{rang du plan => section}
+  # (« sous » se lit « sou » une fois normalisé.)
+  @floor_title ~r/^(?:l[ea]?s? )?(?:sou sol|cave|rez de chaussee|(?:premier |deuxieme |second |troisieme |quatrieme |dernier )?etage(?: intermediaire| superieur| inferieur)?|grenier|comble|toit)s?$/
+
+  defp floor_title?(text), do: normalize_name(text) =~ @floor_title
+
+  defp floor_sections(groups, ch, ch_lines, locs, levels) do
+    empty = groups |> Enum.take_while(fn {_, _, glocs} -> glocs == [] end) |> length()
+    first_loc = locs |> Enum.map(& &1.index) |> Enum.min(fn -> ch.from end)
+
+    {titles, others} =
+      ch_lines
+      |> Enum.filter(fn {l, i} -> i < first_loc and section_opener?(l, levels[i]) end)
+      |> Enum.split_with(fn {l, _} -> floor_title?(l.text) end)
+
+    # Le titre est répété dans la légende du plan.
+    starts =
+      titles |> Enum.uniq_by(fn {l, _} -> normalize_name(l.text) end) |> Enum.map(&elem(&1, 1))
+
+    if empty > 0 and length(starts) == empty do
+      # Le dernier étage va jusqu'au titre du niveau numéroté (« LA FORGE »).
+      stop =
+        others
+        |> Enum.map(&elem(&1, 1))
+        |> Enum.filter(&(&1 > List.last(starts)))
+        |> Enum.max(fn -> first_loc end)
+
+      starts
+      |> Enum.zip(Enum.drop(starts, 1) ++ [stop])
+      |> Enum.with_index()
+      |> Map.new(fn {{from, next}, n} -> {n, %{from: from, to: next - 1, locations: []}} end)
+    else
+      %{}
+    end
+  end
+
+  # Le niveau numéroté garde l'introduction, sans le texte des étages. Les lignes
+  # sont vidées, pas retirées : leur rang est leur adresse.
+  defp without_floors(lines, %{locations: []}, _floors), do: lines
+
+  defp without_floors(lines, _section, floors) do
+    spans = for {_, s} <- floors, do: s.from..s.to//1
+
+    if spans == [],
+      do: lines,
+      else:
+        Enum.map(lines, fn {l, i} ->
+          if Enum.any?(spans, &(i in &1)), do: {%{l | text: ""}, i}, else: {l, i}
+        end)
   end
 
   # --- Nom d'un donjon d'après le titre de son plan ---------------------------------------
@@ -1931,7 +1993,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
             %{
               "name" => level_title(s.name, name, n, length(sections), by_name),
               "map" => s.map,
-              "locations" => Enum.map(s.locations, &"#{&1.code}. #{&1.name}"),
+              "locations" => place_labels(s.locations),
               "creatures" => creatures(lines, s, statblocks, by_name),
               "items" => level_items(lines, s, by_name),
               :section => s,
@@ -2223,10 +2285,13 @@ defmodule AtelierMj.Campaigns.Analyzer do
           end
 
         proper = proper_names(text)
+        # Une introduction raconte aussi le passé : ces bêtes-là ne sont plus là.
+        present = if location, do: text, else: without_tales(text)
 
         named =
           for {n, entry, key} <-
-                scan_known(text, Map.get(by_name, :known, %{})) ++
+                scan_known(present, Map.get(by_name, :known, %{})) ++
+                  confronted(text, Map.get(by_name, :known, %{})) ++
                   lead_ins(text, Map.get(by_name, :known, %{})) do
             %{"name" => entry.name, "count" => n, "location" => location}
             |> Map.put("page", page_at.(name_position(text, entry.name)))
@@ -2560,6 +2625,36 @@ defmodule AtelierMj.Campaigns.Analyzer do
       |> Map.put("creatures", Enum.sort_by(kept ++ arrived, & &1["name"]))
       |> Map.delete(:section)
     end)
+    |> drop_repeats()
+  end
+
+  # L'introduction d'un donjon annonce ses habitants (« Habitants de Praxys »),
+  # que les lieux d'un autre niveau placent ensuite : ils ne sont que là. Une
+  # troupe plus nombreuse que celles des lieux (24 minotaures en marche) reste.
+  defp drop_repeats(level_list) do
+    for level <- level_list do
+      elsewhere =
+        for other <- level_list,
+            other != level,
+            c <- other["creatures"],
+            c["locations"] not in [nil, []] or other["locations"] == [],
+            do: c
+
+      count = fn name ->
+        elsewhere
+        |> Enum.filter(&(normalize_name(&1["name"]) == normalize_name(name)))
+        |> Enum.map(& &1["count"])
+        |> Enum.sum()
+      end
+
+      repeat? = fn c ->
+        c["locations"] in [nil, []] and c["named"] == nil and count.(c["name"]) >= c["count"]
+      end
+
+      if level["locations"] in [nil, []],
+        do: level,
+        else: Map.put(level, "creatures", Enum.reject(level["creatures"], repeat?))
+    end
   end
 
   # Nom sous lequel le texte parle du personnage : « Versi » pour la fiche
@@ -2775,6 +2870,37 @@ defmodule AtelierMj.Campaigns.Analyzer do
         do: {1, entry, words |> Tuple.to_list() |> Enum.take(len)}
   end
 
+  # « AFFRONTER L'ANDROSPHINX » : l'adversaire d'un combat annoncé par un titre,
+  # même si le texte ne le dit jamais « un » androsphinx.
+  @confronted ~r/(?<!\p{L})(?:AFFRONTER|COMBATTRE|VAINCRE)\s+(?:LE\s+|LA\s+|L['’]\s*)((?:\p{Lu}[\p{Lu}'’-]+(?!\p{Ll})\s*){1,4})/u
+
+  defp confronted(_text, known) when map_size(known) == 0, do: []
+
+  defp confronted(text, known) do
+    longest = known |> Map.keys() |> Enum.map(&length/1) |> Enum.max()
+
+    for [rest] <- Regex.scan(@confronted, text, capture: :all_but_first),
+        words = rest |> normalize_name() |> String.split() |> List.to_tuple(),
+        {0, len, entry} <- [known_at(words, 0, known, longest)],
+        do: {1, entry, words |> Tuple.to_list() |> Enum.take(len)}
+  end
+
+  # Passé simple : « il proposa un concours dont le but était de tuer un cerf
+  # blanc », « ils capturèrent un lion ». Pas « cela », ni les présents en
+  # « -èrent » (« gèrent », « préfèrent »).
+  @past ~r/(?<!\p{L})(?!(?:cela|agora|naga|villa|lava)(?!\p{L}))(?!\p{Ll}*(?:gèr|opèr|spèr|préfèr|diffèr|libèr|sidèr|vénèr|dhèr|génèr|cupèr|xagèr|nsèr|ltèr|lifèr|tolèr|digèr|célèr|lacèr|repèr|odèr)ent)\p{Ll}{2,}(?:èrent|[^\W\dr]a)(?!\p{L})/u
+
+  # « Le personnage est métamorphosé en arbre. Il possède les caractéristiques
+  # d'un sylvanien » (table d'effets) : pas de sylvanien non plus.
+  @borrowed ~r/caractéristiques\s+d['’]une?\s/iu
+
+  defp without_tales(text) do
+    text
+    |> String.split(~r/(?<=[.!?])\s+/u)
+    |> Enum.reject(&(&1 =~ @past or &1 =~ @borrowed))
+    |> Enum.join(" ")
+  end
+
   # Pas « seigneur » : « le Seigneur Dragon » est un héros, pas un dragon.
   @titles ~w(roi reine chef cheffe prince princesse matriarche patriarche chaman chamane)
 
@@ -2859,8 +2985,13 @@ defmodule AtelierMj.Campaigns.Analyzer do
   # Mots déjà mis au singulier : « plus » se lit « plu ».
   @comparatives ~w(plu moin aussi autant si meme davantage mieu pire moindre)
 
+  # « assez larges pour une créature de la taille d'un centaure » : une mesure.
+  # « Un homme de la taille d'un ogre », lui, est là, avec le profil d'un ogre.
   defp compared?(words, i) when i > 0 do
     case elem(words, i - 1) do
+      "d" when i > 4 ->
+        Enum.map((i - 5)..(i - 2), &elem(words, &1)) == ~w(creature de la taille)
+
       w when w in ~w(qu que) ->
         Enum.any?(max(i - 7, 0)..(i - 2)//1, &(elem(words, &1) in @comparatives))
 
@@ -2960,6 +3091,11 @@ defmodule AtelierMj.Campaigns.Analyzer do
     cond do
       count && @collectives[at.(start)] && at.(start + 1) in ["de", "d"] ->
         {count * @collectives[at.(start)], start + 2}
+
+      # « une demi-douzaine de babéliens ».
+      count == 1 && at.(start) == "demi" && at.(start + 1) == "douzaine" &&
+          at.(start + 2) in ["de", "d"] ->
+        {6, start + 3}
 
       count && at.(start) in ["seul", "seule"] ->
         {count, start + 1}
@@ -4079,6 +4215,19 @@ defmodule AtelierMj.Campaigns.Analyzer do
     end
   end
 
+  # « A11. Temple de l'épée » : le nom d'un lieu, avec le même code réparé que
+  # son événement, sans quoi ses créatures ne le retrouvent pas.
+  defp place_labels(locations) do
+    places = sorted_places(locations)
+
+    places
+    |> Enum.map(&%{"code" => &1.code, "marker" => nil})
+    |> repair_codes()
+    |> Enum.zip_with(places, fn repaired, loc -> "#{repaired["code"]}. #{loc.name}" end)
+  end
+
+  defp sorted_places(locations), do: Enum.sort_by(locations, & &1.index)
+
   defp split_code(code) do
     case Regex.run(~r/^(\D*)(\d+)$/u, code || "") do
       [_, p, n] -> {p, String.to_integer(n)}
@@ -4143,9 +4292,11 @@ defmodule AtelierMj.Campaigns.Analyzer do
   defp hd_text([t | _]), do: t
 
   # Un chapitre qui s'ouvre sous un grand titre au milieu d'une page : la colonne
-  # voisine, au-dessus du titre, termine encore le chapitre précédent.
+  # voisine, au-dessus du titre, termine encore le chapitre précédent. Un titre de
+  # la colonne de gauche ne coupe que la sienne : le haut de la colonne de droite
+  # est sa suite (« E1. Amphithéâtre public », à côté de « RENCONTRES ALÉATOIRES »).
   defp below_title([{start, i} | rest] = section_lines, levels) do
-    if levels[i] == 1 do
+    if levels[i] == 1 and start.x > 260 do
       [
         {start, i}
         | Enum.reject(rest, fn {l, _} -> l.page == start.page and l.y < start.y - 5 end)
@@ -4325,6 +4476,8 @@ defmodule AtelierMj.Campaigns.Analyzer do
       |> below_title(levels)
       |> above_first(opener?)
 
+    labels = Map.new(Enum.zip(sorted_places(section.locations), place_labels(section.locations)))
+
     # {lieu, texte, [{position dans le texte, page du PDF}]} : la page de chaque
     # ligne, pour situer une mention.
     {acc, current, buf} =
@@ -4338,7 +4491,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
             end
 
           loc ->
-            {[chunk(cur, buf) | acc], "#{loc.code}. #{loc.name}", []}
+            {[chunk(cur, buf) | acc], labels[loc], []}
         end
       end)
 
