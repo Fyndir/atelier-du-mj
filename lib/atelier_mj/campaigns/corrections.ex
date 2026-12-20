@@ -22,7 +22,9 @@ defmodule AtelierMj.Campaigns.Corrections do
   créatures sont les totaux voulus (0 les retire). Un point d'intérêt peut
   changer d'étage (`level`, ses créatures le suivent), de position (`x`, `y`,
   `null` pour le retirer du plan) et figurer sur d'autres plans (`places`).
-  Un niveau peut avoir un plan sans grille et sa taille de case en jeu.
+  Un niveau peut avoir un plan sans grille et sa taille de case en jeu ; ses
+  nombres de créatures, appliqués après les points d'intérêt, sont ceux de sa
+  planche de jetons.
   """
   import Ecto.Query
   require Logger
@@ -53,8 +55,8 @@ defmodule AtelierMj.Campaigns.Corrections do
          {:ok, %{} = fixes} <- Jason.decode(json) do
       warnings =
         cards(user, fixes["cards"] || [], dir) ++
-          each(fixes["levels"], &level(user, campaign, &1)) ++
-          each(fixes["events"], &event(user, campaign, &1))
+          each(fixes["events"], &event(user, campaign, &1)) ++
+          each(fixes["levels"], &level(user, campaign, &1))
 
       Logger.info("Corrections du livre appliquées (#{length(warnings)} non appliquée(s))",
         event: :corrections_applied
