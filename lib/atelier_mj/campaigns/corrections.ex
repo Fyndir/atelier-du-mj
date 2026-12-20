@@ -55,6 +55,7 @@ defmodule AtelierMj.Campaigns.Corrections do
          {:ok, %{} = fixes} <- Jason.decode(json) do
       warnings =
         cards(user, fixes["cards"] || [], dir) ++
+          each(fixes["levels"], &rename_level(user, campaign, &1)) ++
           each(fixes["events"], &event(user, campaign, &1)) ++
           each(fixes["levels"], &level(user, campaign, &1))
 
@@ -150,10 +151,22 @@ defmodule AtelierMj.Campaigns.Corrections do
     end)
   end
 
+  # Les niveaux prennent leur nom avant que les points d'intérêt ne les
+  # désignent ; leurs créatures attendent que ceux-ci soient placés.
+  defp rename_level(user, campaign, %{"rename" => name} = fix) when is_binary(name) do
+    with %{} = dungeon <- find_dungeon(user, campaign, fix["dungeon"]),
+         %{} = level <- Enum.find(dungeon.levels, &(&1.name == fix["level"])) do
+      {:ok, _} = Dungeons.rename_level(level, name)
+    end
+  end
+
+  defp rename_level(_user, _campaign, _fix), do: :ok
+
   defp level(user, campaign, fix) do
     with %{} = dungeon <- find_dungeon(user, campaign, fix["dungeon"]),
          %{} = level <- Enum.find(dungeon.levels, &(&1.name in [fix["level"], fix["rename"]])) do
-      if fix["rename"], do: {:ok, _} = Dungeons.rename_level(level, fix["rename"])
+      if fix["rename"] && level.name != fix["rename"],
+        do: {:ok, _} = Dungeons.rename_level(level, fix["rename"])
 
       if is_number(fix["play_cell"]),
         do: {:ok, _} = Dungeons.set_play_cell(level, fix["play_cell"])
