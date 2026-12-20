@@ -493,6 +493,47 @@ defmodule AtelierMj.Dungeons do
     |> Enum.group_by(& &1.event_id)
   end
 
+  @doc """
+  Inscrit sur chaque carte (`data["place"]`, non enregistré) le point d'intérêt
+  où elle se trouve dans ces donjons : « F21. Le haut-fourneau », ou les codes
+  seuls s'il y en a plusieurs (« F3, F21 »).
+  """
+  def put_places(cards, dungeon_ids) do
+    ids = Enum.map(cards, & &1.id)
+
+    places =
+      for schema <- [EventCreature, EventItem],
+          row <-
+            Repo.all(
+              from x in schema,
+                join: e in assoc(x, :event),
+                where: e.dungeon_id in ^dungeon_ids and x.card_id in ^ids,
+                order_by: [e.dungeon_id, e.number, e.id],
+                select: {x.card_id, {e.number, e.title}}
+            ) do
+        row
+      end
+      |> Enum.group_by(&elem(&1, 0), fn {_, {number, title}} -> place(number, title) end)
+
+    Enum.map(cards, fn card ->
+      case places[card.id] do
+        nil -> card
+        [{code, name}] -> put_place(card, "#{code}. #{name}")
+        many -> put_place(card, many |> Enum.map(&elem(&1, 0)) |> Enum.uniq() |> Enum.join(", "))
+      end
+    end)
+  end
+
+  defp put_place(card, place), do: %{card | data: Map.put(card.data || %{}, "place", place)}
+
+  # Code du livre (« F21. Le haut-fourneau »), sinon le numéro du point.
+  defp place(number, title) do
+    case Regex.run(~r/^(\p{Lu}{0,3}\d+\p{Ll}?)\.\s+(.+)$/su, title || "") do
+      [_, code, name] -> {code, name}
+      _ -> {"#{number}", title}
+    end
+  end
+
   @doc "Objets d'un point d'intérêt, avec leur carte."
   def list_event_items(%Event{id: id}) do
     Repo.all(

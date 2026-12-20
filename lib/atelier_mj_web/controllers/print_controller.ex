@@ -259,7 +259,7 @@ defmodule AtelierMjWeb.PrintController do
       plan: plan,
       selected: plan && selected_tiles(level.map, plan, level_tiles(tiles, level.id)),
       arrangement: arrangement,
-      cards: npcs ++ items ++ tables,
+      cards: Dungeons.put_places(npcs ++ items ++ tables, [level.dungeon_id]),
       npcs: npcs,
       items: items,
       cover_page: Paper.dimensions("a4", "portrait")

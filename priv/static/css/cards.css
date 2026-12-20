@@ -8,7 +8,7 @@
   box-sizing: border-box;
   display: flex; flex-direction: column;
   background: var(--dc-paper); color: var(--dc-ink);
-  font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
+  font-family: "Palatino Linotype", Palatino, P052, "Iowan Old Style", Georgia, "Times New Roman", serif;
   line-height: 1.18; padding: 3mm 3mm 2mm; overflow: hidden;
   border: 0.35mm solid var(--dc-accent); border-radius: 2.5mm;
   -webkit-print-color-adjust: exact; print-color-adjust: exact;
@@ -16,25 +16,45 @@
 .dnd-card-spell { --dc-accent: #1f4b7a; }
 .dnd-card-item { --dc-accent: #5b3d8a; }
 
-.dc-head { flex: none; border-bottom: 0.4mm solid var(--dc-accent); margin-bottom: 1mm; padding-bottom: 0.6mm; }
-.dc-name { margin: 0; font-size: 1.55em; line-height: 1.05; color: var(--dc-accent); font-variant: small-caps; letter-spacing: 0.02em; }
-.dc-meta { margin: 0.3mm 0 0; font-style: italic; font-size: 0.95em; }
+/* Bandeau : nom, FP, type. Il reste dans les marges de la carte, loin du trait
+   de coupe. */
+.dc-head { flex: none; margin-bottom: 1.2mm; padding: 1mm 1.8mm 1.1mm; border-radius: 1.2mm; background: var(--dc-accent); color: #fff; }
+.dc-title { display: flex; align-items: baseline; justify-content: space-between; gap: 2mm; }
+.dc-name { margin: 0; min-width: 0; font-size: 1.55em; line-height: 1.05; color: inherit; font-variant: small-caps; letter-spacing: 0.02em; overflow-wrap: anywhere; }
+.dc-cr { flex: none; font-weight: bold; font-size: 1.15em; white-space: nowrap; }
+.dc-meta { margin: 0.3mm 0 0; font-style: italic; font-size: 0.92em; color: inherit; }
 .dc-body { flex: 1 1 auto; min-height: 0; overflow: hidden; }
 .dc-body > * { margin: 0 0 0.6mm; }
 .dc-foot { flex: none; display: flex; justify-content: space-between; gap: 2mm; font-size: 0.75em; color: #6b5d50; border-top: 0.2mm solid #cbb9a3; padding-top: 0.5mm; margin-top: 0.5mm; }
 .dc-source { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
-.dc-core { display: flex; flex-wrap: wrap; gap: 0 2.5mm; }
-.dc-core .dc-wide { flex-basis: 100%; }
-.dc-core b, .dc-line b { color: var(--dc-accent); }
-.dc-abilities { width: 100%; border-collapse: collapse; font-size: 0.92em; text-align: center; }
-.dc-abilities th, .dc-abilities td { padding: 0.1mm 0.4mm; }
-.dc-abilities tr:first-child th { font-size: 0.8em; font-weight: normal; color: #6b5d50; }
-.dc-abilities th { color: var(--dc-accent); }
-.dc-abilities tr:nth-child(even) td, .dc-abilities tr:nth-child(even) th:not(:empty) { background: rgba(122, 32, 13, 0.07); }
+/* Valeurs en gros : CA, PV, vitesse, initiative. */
+.dc-tiles { display: flex; gap: 1mm; }
+.dc-tile { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 0.4mm 0.6mm 0.6mm; border: 0.25mm solid color-mix(in srgb, var(--dc-accent) 45%, var(--dc-paper)); border-radius: 1mm; background: #fff; }
+.dc-tile-label { font-size: 0.78em; color: var(--dc-accent); }
+.dc-tile strong { font-size: 1.65em; line-height: 1; white-space: nowrap; }
+.dc-tile small { font-size: 0.76em; line-height: 1.1; color: #57493d; overflow-wrap: anywhere; }
+.dc-line b { color: var(--dc-accent); }
+.dc-abilities { width: 100%; table-layout: fixed; border-collapse: collapse; text-align: center; background: color-mix(in srgb, var(--dc-accent) 8%, var(--dc-paper)); border-radius: 1mm; }
+.dc-abilities th, .dc-abilities td { padding: 0 0.2mm; line-height: 1.1; }
+.dc-abilities th { padding-top: 0.5mm; font-size: 0.78em; color: var(--dc-accent); }
+.dc-mods td { font-weight: bold; font-size: 1.25em; }
+.dc-scores td { font-size: 0.8em; color: #57493d; padding-bottom: 0.4mm; }
+.dc-saves td { font-size: 0.76em; font-weight: bold; color: var(--dc-accent); padding-bottom: 0.5mm; white-space: nowrap; }
 .dc-section { font-size: 1.12em; color: var(--dc-accent); font-variant: small-caps; border-bottom: 0.2mm solid var(--dc-accent); margin-top: 1mm !important; }
 .dc-entry, .dc-text, .dc-line { text-align: left; hyphens: auto; }
-.dc-entry b i { color: var(--dc-ink); }
+/* Attaques et pouvoirs à jet de sauvegarde : repérables d'un coup d'œil. */
+.dc-attack { border-left: 0.7mm solid var(--dc-accent); padding-left: 1.3mm; }
+.dc-attack .dc-entry-name { color: var(--dc-accent); }
+.dc-attack .dc-chips { font-size: 0.95em; }
+.dc-attack .dc-rich { display: block; }
+.dc-chips > span:not(:first-child)::before { content: "· "; }
+.dc-hit, .dc-limit { padding: 0 0.9mm; border-radius: 0.8mm; white-space: nowrap; }
+.dc-hit { font-weight: bold; background: color-mix(in srgb, var(--dc-accent) 16%, var(--dc-paper)); }
+.dc-limit { font-size: 0.85em; border: 0.2mm solid var(--dc-accent); color: var(--dc-accent); }
+.dc-dc { color: var(--dc-accent); }
+.dc-label { font-style: italic; }
+.dc-place { color: var(--dc-accent); }
 .dc-spell-lines .dc-line { margin: 0; }
 .dc-higher { font-style: italic; }
 
