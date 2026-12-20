@@ -22,7 +22,11 @@ images =
   file.("images.json")
   |> File.read!()
   |> Jason.decode!()
-  |> Enum.map(fn i -> struct(PdfExtractor.Image, Map.new(i, fn {k, v} -> {String.to_atom(k), v} end)) end)
+  |> Enum.map(fn i ->
+    PdfExtractor.Image
+    |> struct(Map.new(i, fn {k, v} -> {String.to_atom(k), v} end))
+    |> Map.put(:readings, i["readings"] || [])
+  end)
 
 names = file.("creatures.txt") |> File.read!() |> String.split("\n", trim: true)
 items = file.("items.txt") |> File.read!() |> String.split("\n", trim: true)
@@ -52,6 +56,8 @@ report =
     end,
     "## Cartes d'ensemble",
     for(o <- a["overviews"], do: "  O #{o["image"]} p#{o["page"]} #{o["name"]}"),
+    "## Portraits légendés",
+    for({name, key} <- Enum.sort(a["portraits"]), do: "  P #{name} #{key}"),
     "## Fiches hors donjon : #{length(a["loose"]["statblocks"])}"
   ]
   |> List.flatten()

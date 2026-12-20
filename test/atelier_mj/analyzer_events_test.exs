@@ -632,4 +632,25 @@ defmodule AtelierMj.AnalyzerEventsTest do
     a = Analyzer.analyze(lines(book), [portrait], creature_names: @names)
     assert a["portraits"] == %{"Héléka" => "img-4"}
   end
+
+  test "portrait dont seule la seconde lecture voit la légende, déformée" do
+    portrait = fn key, page, readings ->
+      %{key: key, page: page, width: 600, height: 600, role: "art", readings: readings}
+    end
+
+    images = [
+      portrait.("img-4", 4, ["Ps", "Hèlèka lz", "Fr —"]),
+      # Le nom au milieu d'un bout de texte du livre : pas une légende.
+      portrait.("img-5", 5, ["salle où Héléka attend", "de Héléka"])
+    ]
+
+    book = @temple ++ [{4, 10, "Galerie de portraits."}, {5, 10, "La suite."}]
+    a = Analyzer.analyze(lines(book), images, creature_names: @names)
+    assert a["portraits"] == %{"Héléka" => "img-4"}
+    refute Enum.any?(a["images"], &Map.has_key?(&1, "readings"))
+
+    # Trop loin du nom, et le texte voisin ne parle pas de lui.
+    loin = [portrait.("img-40", 40, ["Melka"])]
+    assert Analyzer.analyze(lines(book), loin, creature_names: @names)["portraits"] == %{}
+  end
 end

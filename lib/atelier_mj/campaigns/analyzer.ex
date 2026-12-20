@@ -99,7 +99,9 @@ defmodule AtelierMj.Campaigns.Analyzer do
           "markers" => Map.get(img, :markers) || [],
           # Grands mots lus sur la carte (son titre), en morceaux.
           "title_words" => Map.get(img, :title_words) || [],
-          "box" => Map.get(img, :box)
+          "box" => Map.get(img, :box),
+          # Seconde lecture de l'illustration seule (légende manuscrite).
+          "readings" => Map.get(img, :readings) || []
         }
       end)
       |> stray_pictures_as_art()
@@ -249,9 +251,9 @@ defmodule AtelierMj.Campaigns.Analyzer do
       "notes" => character_notes(lines, levels, statblocks, dungeons, caps),
       "items" => items,
       "tables" => tables,
-      "images" => images,
+      "images" => Enum.map(images, &Map.delete(&1, "readings")),
       # Portraits légendés des personnages nommés sans fiche : %{nom => image}.
-      "portraits" => named_portraits(images, dungeons, art_used),
+      "portraits" => named_portraits(images, dungeons, art_used, lines),
       # Cartes d'ensemble (continent, îles, cité), sans grille : celles que
       # l'OCR reconnaît comme telles, même si un niveau s'en sert aussi, et
       # les plans qui ne sont celui d'aucun niveau.
@@ -5498,7 +5500,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
   # Portraits légendés des personnages nommés sans fiche dans le livre
   # (« Le Maître des Ombres ») : %{nom => clé de l'image}.
-  defp named_portraits(images, dungeons, used) do
+  defp named_portraits(images, dungeons, used, lines) do
     named =
       for d <- dungeons,
           l <- d["levels"],
@@ -5507,14 +5509,111 @@ defmodule AtelierMj.Campaigns.Analyzer do
           uniq: true,
           do: {c["named"], c["named"]}
 
-    for img <- images,
-        img["role"] == "art",
-        img["key"] not in used,
-        (img["captions"] || []) != [],
-        name = best_caption_match(img["captions"], named),
-        name != nil,
-        into: %{},
-        do: {name, img["key"]}
+    free = Enum.filter(images, &(&1["role"] == "art" and &1["key"] not in used))
+
+    by_caption =
+      for img <- free,
+          (img["captions"] || []) != [],
+          name = best_caption_match(img["captions"], named),
+          name != nil,
+          into: %{},
+          do: {name, img["key"]}
+
+    taken = Map.values(by_caption)
+
+    # Légende que seule la seconde lecture a vue, déformée (« Hoggébal le ») :
+    # la meilleure image de chaque nom, la meilleure d'abord.
+    pages = words_by_page(lines)
+
+    scored =
+      for img <- free,
+          img["key"] not in taken,
+          {name, _} <- named,
+          not is_map_key(by_caption, name),
+          score = reading_score(img["readings"] || [], name, cited_near?(pages, img, name)),
+          score > 0,
+          do: {score, name, img["key"]}
+
+    scored
+    |> Enum.sort(:desc)
+    |> Enum.reduce(by_caption, fn {_, name, key}, acc ->
+      if is_map_key(acc, name) or key in Map.values(acc), do: acc, else: Map.put(acc, name, key)
+    end)
+  end
+
+  defp words_by_page(lines) do
+    lines
+    |> Enum.group_by(fn {l, _} -> l.page end, fn {l, _} -> l.text end)
+    |> Map.new(fn {page, texts} ->
+      {page, texts |> Enum.join(" ") |> normalize_name() |> String.split() |> MapSet.new()}
+    end)
+  end
+
+  # Le texte parle de lui sur la page du portrait ou une page voisine.
+  defp cited_near?(pages, img, name) do
+    words = caption_words(name)
+
+    Enum.any?((img["page"] - 1)..(img["page"] + 1), fn page ->
+      on_page = Map.get(pages, page, MapSet.new())
+      words != [] and Enum.all?(words, &MapSet.member?(on_page, &1))
+    end)
+  end
+
+  # Ressemblance entre un nom et la seconde lecture d'une image : une ligne
+  # courte, commencée par une capitale, dont les premiers mots sont ce nom. Les
+  # lettres déformées ne passent que si le texte voisin parle de lui, et pour un
+  # nom assez long (« Théo » se lit partout). Un titre gravé, tout en
+  # capitales (« ÎLE DU SCORPION »), n'est pas une légende.
+  defp reading_score(readings, name, cited?) do
+    wanted = caption_words(name)
+
+    readings
+    |> Enum.filter(
+      &(length(String.split(&1)) <= 5 and &1 =~ ~r/^\p{Lu}/u and String.upcase(&1) != &1)
+    )
+    |> Enum.map(fn line ->
+      read = line |> caption_words() |> Enum.take(length(wanted) + 1)
+
+      likeness =
+        for w <- wanted do
+          floor = if cited? and String.length(w) >= 6, do: 0.8, else: 0.93
+
+          read
+          |> Enum.filter(
+            &(abs(String.length(&1) - String.length(w)) <= 2 and
+                String.jaro_distance(&1, w) >= floor)
+          )
+          |> Enum.map(&(1 - edits(&1, w) / max(String.length(&1), String.length(w))))
+          |> Enum.max(fn -> 0 end)
+        end
+
+      score = Enum.sum(likeness) / max(length(likeness), 1)
+
+      if Enum.any?(wanted, &(String.length(&1) >= 5)) and Enum.all?(likeness, &(&1 > 0)) and
+           score >= 0.75,
+         do: score,
+         else: 0
+    end)
+    |> Enum.max(fn -> 0 end)
+  end
+
+  # Lettres à changer, ajouter ou ôter pour passer d'un mot à l'autre.
+  defp edits(a, b) do
+    b = String.graphemes(b)
+
+    a
+    |> String.graphemes()
+    |> Enum.reduce(Enum.to_list(0..length(b)), fn x, [corner | above] ->
+      {line, _, _} =
+        Enum.zip(b, above)
+        |> Enum.reduce({[corner + 1], corner, corner + 1}, fn {y, up}, {acc, diagonal, left} ->
+          cost = min(min(up, left) + 1, diagonal + if(x == y, do: 0, else: 1))
+          {[cost | acc], up, cost}
+        end)
+
+      Enum.reverse(line)
+    end)
+    |> List.last()
   end
 
   # Légende courte dont les mots ressemblent à ceux du nom (erreurs d'OCR comprises).
