@@ -11,19 +11,23 @@ defmodule AtelierMj.Campaigns.Corrections do
                     "rename": "…", "base": "Minotaure", "image": "scylla.png",
                     "credit": "…", "source_url": "…", "plain_back": false}],
         "levels": [{"dungeon": "Praxys", "level": "niveau 1", "rename": "…",
-                    "creatures": {"Gygan": 6}}],
+                    "creatures": {"Gygan": 6}, "gridless": true, "play_cell": 0.02}],
         "events": [{"dungeon": "Praxys", "title": "S3. Cuisines",
-                    "creatures": {"Cyclope": 0}}]
+                    "creatures": {"Cyclope": 0}, "level": "niveau 2", "x": 0.4, "y": 0.2,
+                    "places": [{"level": "niveau 1", "x": 0.5, "y": 0.9}]}]
       }
 
   Tout est facultatif sauf le nom qui désigne la fiche, le niveau ou le point
   d'intérêt. `data` remplace les champs cités de la fiche ; les nombres de
-  créatures sont les totaux voulus (0 les retire).
+  créatures sont les totaux voulus (0 les retire). Un point d'intérêt peut
+  changer d'étage (`level`, ses créatures le suivent), de position (`x`, `y`,
+  `null` pour le retirer du plan) et figurer sur d'autres plans (`places`).
+  Un niveau peut avoir un plan sans grille et sa taille de case en jeu.
   """
   import Ecto.Query
   require Logger
 
-  alias AtelierMj.{Cards, Dungeons, Repo, Storage, Tokens}
+  alias AtelierMj.{Cards, Dungeons, Maps, Repo, Storage, Tokens}
   alias AtelierMj.Campaigns.Analyzer
   alias AtelierMj.Cards.Card
 
@@ -149,6 +153,12 @@ defmodule AtelierMj.Campaigns.Corrections do
          %{} = level <- Enum.find(dungeon.levels, &(&1.name in [fix["level"], fix["rename"]])) do
       if fix["rename"], do: {:ok, _} = Dungeons.rename_level(level, fix["rename"])
 
+      if is_number(fix["play_cell"]),
+        do: {:ok, _} = Dungeons.set_play_cell(level, fix["play_cell"])
+
+      if is_boolean(fix["gridless"]) and level.map_id,
+        do: {:ok, _} = Maps.set_gridless(Maps.get_map(user, level.map_id), fix["gridless"])
+
       on_sheet = Map.new(Dungeons.level_sheet(user, level).items, &{&1.token_id, &1.quantity})
 
       missing(user, fix, fn card, count ->
@@ -163,12 +173,35 @@ defmodule AtelierMj.Campaigns.Corrections do
 
   defp event(user, campaign, fix) do
     with %{} = dungeon <- find_dungeon(user, campaign, fix["dungeon"]),
-         %{} = event <- Enum.find(Dungeons.list_events(dungeon), &(&1.title == fix["title"])) do
+         %{} = event <- Enum.find(Dungeons.list_events(dungeon), &(&1.title == fix["title"])),
+         {:ok, event} <- move_event(dungeon, event, fix) do
       missing(user, fix, fn card, count ->
         {:ok, _} = Dungeons.set_event_creature(user, event, card.id, count)
       end)
     else
       _ -> {:warn, "Correction sans point d'intérêt : « #{fix["title"]} »."}
+    end
+  end
+
+  defp move_event(dungeon, event, fix) do
+    level = fn name -> Enum.find(dungeon.levels, &(&1.name == name)) end
+
+    with {:ok, event} <-
+           (case fix["level"] && level.(fix["level"]) do
+              %{id: id} -> Dungeons.update_event(event, %{"level_id" => id})
+              _ -> {:ok, event}
+            end),
+         {:ok, event} <-
+           if(Map.has_key?(fix, "x"),
+             do: Dungeons.place_event(event, fix["x"], fix["y"]),
+             else: {:ok, event}
+           ) do
+      for place <- fix["places"] || [], %{id: id} <- [level.(place["level"])] do
+        Dungeons.add_event_level(event, id)
+        Dungeons.place_event_on(event, id, place["x"], place["y"])
+      end
+
+      {:ok, event}
     end
   end
 
