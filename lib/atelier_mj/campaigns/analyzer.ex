@@ -4690,6 +4690,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
             Enum.to_list(start..(stop - 1)//1) ++ next_column(arr, levels, start, stop, limit)
           end
 
+        indexes = framed_block(arr, levels, starts, start, meta_i, indexes)
         meta = elem(arr, meta_i).text
         name = statblock_name(arr, start)
 
@@ -4734,6 +4735,15 @@ defmodule AtelierMj.Campaigns.Analyzer do
     Enum.any?((meta_i + 1)..(anchor - 1)//1, &(abs(elem(arr, &1).x - x) >= @column_gap))
   end
 
+  # Bout du tableau des caractéristiques, lu à part à droite du bloc (« CHA »,
+  # « 24 (+7) »).
+  defp ability_cell?(text) do
+    t = String.trim(text)
+
+    t =~ ~r/^((FOR|DEX|CON|INT|SAG|CHA)\s*)+$/u or
+      t =~ ~r/^(\d{1,2}\s*\(\s*[+\-−–]?\s*\d+\s*\)\s*)+$/u
+  end
+
   defp side_by_side?(arr, starts, start, anchor) do
     page = elem(arr, start).page
     x = elem(arr, anchor).x
@@ -4752,7 +4762,10 @@ defmodule AtelierMj.Campaigns.Analyzer do
       0..(tuple_size(arr) - 1)
       |> Enum.filter(fn j ->
         l = elem(arr, j)
-        l.page == page and l.y >= y0 and abs(l.x - x) < @column_gap
+
+        l.page == page and l.y >= y0 and
+          (abs(l.x - x) < @column_gap or
+             (l.x > x and l.x < x + 2 * @column_gap and ability_cell?(l.text)))
       end)
       |> Kernel.++([start, meta_i])
       |> Enum.uniq()
@@ -4784,6 +4797,10 @@ defmodule AtelierMj.Campaigns.Analyzer do
         l.page == head.page and l.x > head.x + 300 and l.y < head.y - 3 * head.h ->
           true
 
+        # Ligne de texte que l'OCR a grossie (« blessures », fin d'une phrase).
+        lvl in [1, 2, 3] and body_text?(l.text) ->
+          false
+
         lvl in [1, 2] ->
           true
 
@@ -4805,6 +4822,12 @@ defmodule AtelierMj.Campaigns.Analyzer do
           false
       end
     end)
+  end
+
+  # Un titre ne commence pas par une minuscule et ne parle pas de dégâts.
+  defp body_text?(text) do
+    text =~ ~r/^\s*\p{Ll}/u or
+      text =~ ~r/Touché\s*:|\bdégâts\b|pour toucher|jets? de sauvegarde (de|d['’])/u
   end
 
   # Ligne un peu plus haute que le texte, mais qui est bien un titre : l'OCR
@@ -4847,6 +4870,127 @@ defmodule AtelierMj.Campaigns.Analyzer do
       end)
     else
       []
+    end
+  end
+
+  # Dans le cadre, seul un titre en capitales arrête la suite : une phrase
+  # grossie par l'OCR (« L'empyréen peut effectuer 2 actions légendaires ») non.
+  defp capitals_heading?(text), do: heading_line?(text) and String.upcase(text) == text
+
+  # Encadré sur deux colonnes : ses lignes de gauche s'arrêtent au grand blanc
+  # qui suit le cadre (le texte d'ambiance est dessous), et sa suite est en face,
+  # à la hauteur du nom. Les lignes de l'autre colonne qui ne sont pas cette
+  # suite (histoire, note manuscrite) sortent du bloc.
+  defp framed_block(arr, levels, starts, start, meta_i, indexes) do
+    first = elem(arr, start)
+    x0 = elem(arr, meta_i).x
+    page = for j <- 0..(tuple_size(arr) - 1), elem(arr, j).page == first.page, do: j
+    {min_x, max_x} = page |> Enum.map(&elem(arr, &1).x) |> Enum.min_max()
+    beside_x = x0 + (max_x - min_x) * 0.4
+    right_x = right_column(arr, page, beside_x)
+
+    {here, elsewhere} = Enum.split_with(indexes, &(elem(arr, &1).page == first.page))
+    # Ni la colonne de droite, ni celle de gauche pour une fiche à droite.
+    left = Enum.filter(here, &(elem(arr, &1).x < right_x and elem(arr, &1).x > x0 - @column_gap))
+    {kept, cut} = cut_at_gap(arr, left)
+
+    others = for {s, _, _} <- starts, s != start, do: s
+
+    # Ce qui suit sur la page d'après n'est à lui que s'il n'a pas été coupé
+    # dans sa colonne, et si cela ressemble encore à une fiche.
+    elsewhere =
+      if cut == [] and Enum.any?(elsewhere, &stat_line?(elem(arr, &1).text)),
+        do: elsewhere,
+        else: []
+
+    case frame_tail(arr, levels, others, page, first, {beside_x, right_x}) do
+      [] -> kept ++ elsewhere
+      tail -> kept ++ tail
+    end
+  end
+
+  # Abscisse de la colonne voisine : la plus fréquente au-delà de `from`.
+  defp right_column(arr, page, from) do
+    page
+    |> Enum.map(&elem(arr, &1).x)
+    |> Enum.filter(&(&1 > from))
+    |> Enum.frequencies_by(&div(round(&1), 20))
+    |> Enum.max_by(fn {_, n} -> n end, fn -> nil end)
+    |> case do
+      {bucket, n} when n >= 3 -> bucket * 20 - 40
+      _ -> :infinity
+    end
+  end
+
+  # Premier blanc de deux interlignes et demi après lequel plus rien ne
+  # ressemble à une fiche (une ligne perdue par l'OCR laisse aussi un blanc).
+  defp cut_at_gap(_arr, indexes) when length(indexes) < 4, do: {indexes, []}
+
+  defp cut_at_gap(arr, indexes) do
+    ys = Enum.map(indexes, &elem(arr, &1).y)
+    steps = Enum.zip_with(tl(ys), ys, &-/2)
+
+    pitch =
+      steps |> Enum.filter(&(&1 > 5)) |> Enum.sort() |> then(&Enum.at(&1, div(length(&1), 2)))
+
+    at =
+      pitch &&
+        steps
+        |> Enum.with_index(1)
+        |> Enum.find_value(fn {step, k} ->
+          step > 2.5 * pitch and
+            not Enum.any?(Enum.drop(indexes, k), &stat_line?(elem(arr, &1).text)) and k
+        end)
+
+    if at, do: Enum.split(indexes, at), else: {indexes, []}
+  end
+
+  defp stat_line?(text),
+    do: in_block?(text) or text =~ ~r/Attaque (d['’]arme|de sort) |Touché\s*:/u
+
+  defp stat_text?(text),
+    do: stat_line?(text) or text =~ ~r/jets? de sauvegarde de|\bDD \d|points? de vie/u
+
+  # Suite de l'encadré dans la colonne voisine : elle commence à la hauteur du
+  # nom, sans titre, et contient bien des lignes de fiche.
+  defp frame_tail(_arr, _levels, _others, _page, _first, {_, :infinity}), do: []
+
+  defp frame_tail(arr, levels, others, page, first, {beside_x, right_x}) do
+    # Une autre fiche commence plus haut dans la colonne voisine : la suite de la
+    # colonne est à elle. Une autre fiche plus bas dans la même colonne borne le
+    # cadre (deux encadrés l'un sous l'autre).
+    blocks = others |> Enum.map(&elem(arr, &1)) |> Enum.filter(&(&1.page == first.page))
+    taken? = Enum.any?(blocks, &(&1.x >= beside_x and &1.y <= first.y + 2 * first.h))
+
+    floor =
+      blocks
+      |> Enum.filter(&(&1.x < beside_x and &1.y > first.y))
+      |> Enum.map(&(&1.y - &1.h / 2))
+      |> Enum.min(fn -> :infinity end)
+
+    column =
+      page
+      |> Enum.filter(fn j ->
+        l = elem(arr, j)
+        l.x >= right_x and l.y >= first.y - first.h and l.y < floor
+      end)
+      |> Enum.sort_by(&elem(arr, &1).y)
+      |> Enum.take_while(fn j ->
+        l = elem(arr, j)
+
+        j not in others and
+          (body_text?(l.text) or
+             (levels[j] not in [1, 2] and not (levels[j] == 3 and capitals_heading?(l.text))))
+      end)
+
+    with false <- taken?,
+         [top | _] <- column,
+         true <- elem(arr, top).y <= first.y + 2 * first.h,
+         {tail, _} = cut_at_gap(arr, column),
+         true <- Enum.any?(tail, &stat_text?(elem(arr, &1).text)) do
+      tail
+    else
+      _ -> []
     end
   end
 
@@ -4945,6 +5089,8 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
   defp join_block(texts) do
     texts
+    # Pied de page (« APPENDICE D | DRAMATIS PERSONAE »).
+    |> Enum.reject(&(&1 =~ ~r/^\s*APPENDICE\s+\p{Lu}\s*[|:]/u))
     |> Enum.join("\n")
     |> String.replace(~r/(\p{L})-\n(\p{Ll})/u, "\\1\\2")
   end

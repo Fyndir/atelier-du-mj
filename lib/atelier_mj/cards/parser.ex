@@ -74,6 +74,8 @@ defmodule AtelierMj.Cards.Parser do
         ~r/(de taille|^(Aberration|Bête|Céleste|Créature artificielle|Dragon|Élémentaire|Fée|Fiélon|Géant|Humanoïde|Monstruosité|Mort-vivant|Plante|Vase)\b)/iu
       )
 
+    {meta, rest} = wrapped_meta(meta, rest)
+
     {stat_lines, section_lines} = Enum.split_while(rest, &(section_title(&1) == nil))
     stats = Enum.join(stat_lines, "\n")
     flat = String.replace(stats, ~r/\s+/u, " ")
@@ -102,6 +104,15 @@ defmodule AtelierMj.Cards.Parser do
 
     {name, Map.put(data, "sections", sections)}
   end
+
+  # Type sur deux lignes : « … de taille Moyenne, » puis « n'importe quel alignement ».
+  defp wrapped_meta(meta, [next | rest] = lines) do
+    if meta =~ ~r/(,|\bou|-)$/u and not (next =~ ~r/^(CA|PV|Pv|Initiative)\b/u),
+      do: {meta <> " " <> next, rest},
+      else: {meta, lines}
+  end
+
+  defp wrapped_meta(meta, lines), do: {meta, lines}
 
   defp abilities(flat) do
     # « Jets de sauvegarde For +17, Int +12 » : sauvegardes maîtrisées.
@@ -161,6 +172,8 @@ defmodule AtelierMj.Cards.Parser do
 
   defp sections(lines) do
     lines
+    # Chiffre ou lettre isolés lus dans la marge (« 2 », « b 4 »).
+    |> Enum.reject(&(&1 =~ ~r/^(\p{L} )?\d$/u))
     |> Enum.chunk_while(
       nil,
       fn line, acc ->
@@ -202,7 +215,7 @@ defmodule AtelierMj.Cards.Parser do
 
     line =~ ~r/^DD \d/u or
       last =~
-        ~r/\b(de|du|des|d'|le|la|les|l'|à|au|aux|et|ou|un|une|dans|sur|en|pour|avec|contre|par|son|sa|ses)$/iu
+        ~r/\b(taille|de|du|des|d'|le|la|les|l'|à|au|aux|et|ou|un|une|dans|sur|en|pour|avec|contre|par|son|sa|ses)$/iu
   end
 
   defp spell_list?(line),
@@ -355,9 +368,11 @@ defmodule AtelierMj.Cards.Parser do
     lines
     |> Enum.reduce([], fn
       line, [prev | acc] = all ->
-        if prev =~ @wrapping and line =~ ~r/^\s*\p{Ll}/u,
-          do: [prev <> " " <> String.trim(line) | acc],
-          else: [line | all]
+        if prev =~ @wrapping and
+             (line =~ ~r/^\s*\p{Ll}/u or
+                (prev =~ ~r/,\s*$/u and not (line =~ @wrapping) and line =~ ~r/\d/u)),
+           do: [prev <> " " <> String.trim(line) | acc],
+           else: [line | all]
 
       line, [] ->
         [line]
@@ -443,6 +458,53 @@ defmodule AtelierMj.Cards.Parser do
     |> String.replace("ﬂ", "fl")
     # Barre oblique parasite en fin de ligne (bord de colonne lu par l'OCR).
     |> String.replace(~r/\s*\\\s*$/mu, "")
+    |> ocr_noise()
+    |> ocr_dice()
+  end
+
+  # Libellés d'une fiche qu'un trait de cadre ou une lettre isolée peut précéder.
+  @noisy ~r/^(?:\S[ ]+){1,2}(?=(?:Classe d'armure|Points de vie|Vitesse|Jets? de sauvegarde|Sauvegardes|Compétences?|Résistances?|Vulnérabilités?|Immunités?|Sens|Langues?|Dangerosité|Perception passive|Créature)\b)/mu
+
+  # Bruit de l'OCR autour des cadres : « | Points de vie 290 », « À Dangerosité 5 »,
+  # « ? 4 Créature monstrueuse », « || peut » (Il peut), « à O point de vie ».
+  defp ocr_noise(text) do
+    text
+    |> String.replace("||", "Il")
+    |> String.replace(@noisy, "")
+    |> String.replace(~r/ *\| */u, " ")
+    |> String.replace(~r/''/u, "'")
+    |> String.replace(~r/\b[Oo](?=\s+points?\s+de\s+vie\b)/u, "0")
+    |> String.replace(~r/(\d) ?m((?:en|ou)\s+(?:ligne|moins))\b/u, "\\1 m \\2")
+    |> String.replace(~r/\bettranchants\b/u, "et tranchants")
+    |> String.replace(~r/\bHumanoi(ï)?de\b/u, "Humanoïde")
+  end
+
+  # Le « d » des dés lu « 4 » : « 620 (40420 + 200) » → « 620 (40d20 + 200) ».
+  # La moyenne imprimée devant la parenthèse confirme la lecture (à peu près : le
+  # livre se trompe parfois d'un ou deux points). Le 5 de la
+  # moyenne ou du bonus peut être lu « S ».
+  defp ocr_dice(text) do
+    text
+    |> String.replace(~r/\bS(?= ?\(\d+(?:d\d+)?\b)/u, "5")
+    |> String.replace(~r/(\(\d+d?\d* ?[+\-−–] ?)S\)/u, "\\g{1}5)")
+    |> then(
+      &Regex.replace(
+        ~r/(\d+)( ?\()(\d{1,2})4(4|6|8|10|12|20)(?:( ?[+\-−–] ?)(\d+))?\)/u,
+        &1,
+        fn whole, mean, open, n, die, sign, bonus ->
+          if abs(dice_mean(n, die, sign, bonus) - String.to_integer(mean)) <= 3,
+            do: "#{mean}#{open}#{n}d#{die}#{sign}#{bonus})",
+            else: whole
+        end
+      )
+    )
+    |> String.replace(~r/(réduits de \d)4(4|6|8|10|12)\b/u, "\\1d\\2")
+  end
+
+  defp dice_mean(n, die, sign, bonus) do
+    base = div(String.to_integer(n) * (String.to_integer(die) + 1), 2)
+    bonus = if bonus == "", do: 0, else: String.to_integer(bonus)
+    if String.trim(sign) == "+" or bonus == 0, do: base + bonus, else: base - bonus
   end
 
   defp lines(text) do
@@ -489,7 +551,7 @@ defmodule AtelierMj.Cards.Parser do
         )
 
       case Regex.run(re, text) do
-        [_, value] -> String.trim(value)
+        [_, value] -> value |> String.trim() |> String.trim_trailing(",")
         _ -> nil
       end
     end)
