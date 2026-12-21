@@ -4,7 +4,8 @@ Usage : markers.py <image>. Une ligne JSON : [{"n", "x", "y", "r"}], x et y en
 fractions de l'image. Disques blancs isolés (composantes claires et rondes),
 puis cercles de Hough de même taille (disque clair posé sur un sol clair) ; le
 chiffre est lu par Tesseract. Banc d'essai sur les 35 plans du livre : 56 % des
-numéros lus avant, 71 % après.
+numéros lus avant, 71 % après ; lecture par vote (deux
+chiffres) : 64 % → 79 % des numéros des points d'intérêt, doublons 47 → 15.
 """
 import json
 import os
@@ -29,8 +30,8 @@ def prepare(gray, mask_ratio):
 
 # Tesseract lit mieux ces chiffres en ligne libre qu'avec une liste blanche de
 # chiffres (qui rend souvent vide) ; on corrige ensuite les confusions
-# courantes : « l », « I », « | » pour 1, « S » pour 5, ponctuation parasite.
-_GLYPHS = str.maketrans({"I": "1", "l": "1", "|": "1", "i": "1", "S": "5"})
+# courantes : « l », « I », « | », « ! » pour 1, « S » pour 5, ponctuation.
+_GLYPHS = str.maketrans({"I": "1", "l": "1", "|": "1", "i": "1", "!": "1", "S": "5"})
 
 
 def clean(txt):
@@ -38,10 +39,16 @@ def clean(txt):
     return txt if txt.isdigit() and 1 <= len(txt) <= 2 and int(txt) > 0 else ""
 
 
+# Un seul essai perd souvent un chiffre d'un nombre à deux chiffres (« 13 »
+# lu « 3 ») : on lit le disque de plusieurs façons et on garde la lecture la
+# plus fréquente, la plus longue à égalité.
+_READS = ((0.30, ["--psm", "7"]), (0.36, ["--psm", "7"]), (0.42, ["--psm", "7"]),
+          (0.36, ["--psm", "8", "-c", "tessedit_char_whitelist=0123456789"]))
+
+
 def read_number(gray):
-    # Ligne libre (deux masques), puis chiffres seuls en dernier recours.
-    for ratio, args in ((0.30, ["--psm", "7"]), (0.36, ["--psm", "7"]),
-                        (0.36, ["--psm", "8", "-c", "tessedit_char_whitelist=0123456789"])):
+    votes = {}
+    for ratio, args in _READS:
         fd, path = tempfile.mkstemp(suffix=".png")
         os.close(fd)
         try:
@@ -54,8 +61,10 @@ def read_number(gray):
             os.remove(path)
         n = clean(out)
         if n:
-            return n
-    return ""
+            votes[n] = votes.get(n, 0) + 1
+    if not votes:
+        return ""
+    return max(votes, key=lambda n: (votes[n], len(n)))
 
 
 def markers(path):
