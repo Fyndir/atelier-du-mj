@@ -307,7 +307,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
     # Lignes indexées (`{ligne, index}`), comme partout dans l'analyse.
     arr = lines |> Enum.map(&elem(&1, 0)) |> List.to_tuple()
     n = tuple_size(arr)
-    big? = fn l -> l.h >= 38 end
+    big? = &big_title?/1
 
     known =
       for d <- dungeons, l <- d["levels"], loc <- l["locations"] || [], into: MapSet.new() do
@@ -453,7 +453,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
   # (« 8. Île Indigo ») : la section du livre qu'ils ouvrent.
   defp described_sections(arr, dungeons, caps) do
     n = tuple_size(arr)
-    big? = fn l -> l.h >= 38 end
+    big? = &big_title?/1
 
     places =
       for d <- dungeons,
@@ -481,6 +481,16 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
       %{core: core, name: name, from: i, to: stop, page: l.page, last: elem(arr, stop).page}
     end
+  end
+
+  # Grand titre de lieu (« ÎLE DU DRAGON ») : grand et en capitales. Pas le
+  # texte lu en gros dans une illustration (« dragon vert », « 77 »).
+  defp big_title?(l) do
+    letters = String.replace(l.text, ~r/[^\p{L}]/u, "")
+    upper = String.replace(letters, ~r/[^\p{Lu}]/u, "")
+
+    l.h >= 38 and String.length(letters) >= 3 and
+      String.length(upper) >= 0.8 * String.length(letters)
   end
 
   # « L'Île Indigo », « Île Indigo » → « indigo » ; « L'Aire du Roc » → « aire roc ».
@@ -2114,10 +2124,14 @@ defmodule AtelierMj.Campaigns.Analyzer do
   defp sections(ch_lines, levels, locations) do
     location_idx = MapSet.new(locations, & &1.index)
 
+    # « ÉVÉNEMENT : POURCHASSÉS PAR HEXIA » raconte une scène, il n'ouvre pas un
+    # niveau : sinon la présentation de l'île qui précède (Hexia, un dragon
+    # vert adulte, vit ici) serait perdue.
     h2s =
       for {l, i} <- ch_lines,
           levels[i] == 2,
           i not in location_idx,
+          not (l.text =~ ~r/^\s*[ÉE]V[ÉE]NEMENTS?\b/iu),
           do: %{index: i, name: l.text, page: l.page}
 
     {_, last_i} = List.last(ch_lines)
@@ -2172,6 +2186,26 @@ defmodule AtelierMj.Campaigns.Analyzer do
         # Les lieux placés avant la première section rejoignent celle-ci.
         [first | rest] = groups
         early = Enum.filter(locations, &(&1.index < first.from))
+
+        # Présentation sous le grand titre du lieu (« ÎLE DU DRAGON » : Hexia,
+        # un dragon vert adulte, vit ici), avant le premier intertitre et sans
+        # lieu entre les deux : elle ouvre le premier niveau.
+        title =
+          ch_lines
+          |> Enum.filter(fn {l, i} -> i < first.from and big_title?(l) end)
+          |> List.last()
+
+        first =
+          case title do
+            {_, i} when early == [] ->
+              if Enum.any?(locations, &(&1.index > i and &1.index < first.from)),
+                do: first,
+                else: %{first | from: i}
+
+            _ ->
+              first
+          end
+
         merge_roman_series([%{first | locations: early ++ first.locations} | rest])
     end
   end
@@ -4683,11 +4717,25 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
   defp strip_article(name), do: String.replace(name, ~r/^(un|une|le|la|les|l['’]|des)\s+/iu, "")
 
-  # « nuées de rats » → « nuée de rats » ; « squelettes » → « squelette ».
+  # « nuées de rats » → « nuée de rats » ; « squelettes » → « squelette » ;
+  # « guerriers tribaux » → « guerrier tribal » (les adjectifs aussi, jusqu'au
+  # complément).
   defp singularize(name) do
-    case String.split(name, " ", parts: 2) do
-      [first | rest] -> Enum.join([singular_word(first) | rest], " ")
-    end
+    {head, tail} =
+      name
+      |> String.split(" ")
+      |> Enum.split_while(&(String.downcase(&1) not in ~w(de des du d' d’ à au aux en)))
+
+    head
+    |> Enum.with_index()
+    |> Enum.map(fn {w, i} ->
+      # Adjectif au pluriel (« tribaux », « amazones ») ; pas « myrmex ».
+      if i == 0 or (w =~ ~r/^\p{Ll}/u and w =~ ~r/(?:s|aux)$/u),
+        do: singular_word(w),
+        else: w
+    end)
+    |> Kernel.++(tail)
+    |> Enum.join(" ")
   end
 
   defp singular_word(w) do

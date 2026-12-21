@@ -647,13 +647,30 @@ defmodule AtelierMj.Campaigns do
     images
     |> Task.async_stream(
       fn img ->
-        if (Map.get(img, :role) || "map") == "map" and is_binary(Map.get(img, :path)) and
-             (Map.get(img, :width) || 0) * (Map.get(img, :height) || 0) >= 400_000,
-           do:
-             img
-             |> Map.put(:markers, AtelierMj.Markers.detect(img.path))
-             |> put_title_words(),
-           else: img
+        area = (Map.get(img, :width) || 0) * (Map.get(img, :height) || 0)
+        role = Map.get(img, :role) || "map"
+
+        cond do
+          not is_binary(Map.get(img, :path)) ->
+            img
+
+          role == "map" and area >= 400_000 ->
+            img
+            |> Map.put(:markers, AtelierMj.Markers.detect(img.path))
+            |> put_title_words()
+
+          # Plan sombre presque sans texte lisible (le Royaume Englouti) pris
+          # pour une peinture : ses numéros de lieux (1, 2, 3, 4…) le trahissent.
+          role == "art" and area >= 1_200_000 ->
+            markers = AtelierMj.Markers.detect(img.path)
+
+            if numbered_plan?(markers),
+              do: img |> Map.put(:role, "map") |> Map.put(:markers, markers) |> put_title_words(),
+              else: img
+
+          true ->
+            img
+        end
       end,
       max_concurrency: System.schedulers_online(),
       timeout: 600_000,
@@ -708,6 +725,12 @@ defmodule AtelierMj.Campaigns do
   defp place_imported_event(result, _ev), do: result
 
   # Carte d'ensemble possible : les grands mots de son titre.
+  # Lieux numérotés à partir de 1 : au moins 1, 2, 3 et 4 sur l'image.
+  defp numbered_plan?(markers) do
+    found = MapSet.new(markers, & &1["n"])
+    Enum.all?(1..4, &MapSet.member?(found, &1))
+  end
+
   defp put_title_words(img) do
     if Map.get(img, :overview) != false,
       do: Map.put(img, :title_words, AtelierMj.MapTitle.words(img.path, img.width)),
