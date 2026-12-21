@@ -109,6 +109,27 @@ defmodule AtelierMj.ImportCorrectionsTest do
     assert {map.cell_w_px, map.calibration_source} == {12.5, "auto"}
   end
 
+  test "image retirée par correction : la fiche la perd, son jeton revient aux initiales" do
+    user = user_fixture()
+    {:ok, card} = Cards.create_card(user, %{kind: "monster", name: "Taureau", data: %{}})
+    {:ok, card} = Cards.set_image(card, png(40, 40), %{credit: "Le livre"})
+    assert AtelierMj.Tokens.token_for_card(card).content_type == "image/png"
+
+    dir = Path.join(System.tmp_dir!(), "cor-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf(dir) end)
+
+    File.write!(
+      Path.join(dir, "corrections.json"),
+      Jason.encode!(%{"cards" => [%{"name" => "Taureau", "image" => false}]})
+    )
+
+    assert [] = Corrections.apply_to(user, %{dungeons: []}, dir)
+    card = Cards.get_card(user, card.id)
+    assert card.image_path == nil
+    assert AtelierMj.Tokens.token_for_card(card).content_type == "image/svg+xml"
+  end
+
   test "corrections du livre réappliquées à l'import" do
     user = user_fixture()
     dir = Corrections.dir(user, @pdf)

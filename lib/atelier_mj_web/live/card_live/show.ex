@@ -294,10 +294,22 @@ defmodule AtelierMjWeb.CardLive.Show do
         d: assigns.card.data,
         fields:
           case assigns.card.kind do
-            kind when kind in ["monster", "npc", "minor_npc"] -> @monster_fields
-            "spell" -> @spell_fields
-            "table" -> [{"meta", "Sous-titre (ex. : livre, chapitre)"}]
-            _ -> [{"meta", "Type, rareté, harmonisation"}]
+            # Joueur : pas de FP ; sa ligne de description dit qui il est.
+            "player" ->
+              [{"meta", "Espèce, classe et niveau"} | tl(@monster_fields)]
+              |> List.delete({"cr", "FP"})
+
+            kind when kind in ["monster", "npc", "minor_npc"] ->
+              @monster_fields
+
+            "spell" ->
+              @spell_fields
+
+            "table" ->
+              [{"meta", "Sous-titre (ex. : livre, chapitre)"}]
+
+            _ ->
+              [{"meta", "Type, rareté, harmonisation"}]
           end,
         fmt: CardComponents.format(assigns.format)
       )
@@ -475,6 +487,7 @@ defmodule AtelierMjWeb.CardLive.Show do
                   <option value="monster" selected={@card.kind == "monster"}>Monstre</option>
                   <option value="npc" selected={@card.kind == "npc"}>PNJ</option>
                   <option value="minor_npc" selected={@card.kind == "minor_npc"}>PNJ mineur</option>
+                  <option value="player" selected={@card.kind == "player"}>Joueur</option>
                 </select>
               </div>
             <% else %>

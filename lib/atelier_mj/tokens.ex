@@ -90,6 +90,26 @@ defmodule AtelierMj.Tokens do
     end
   end
 
+  @doc """
+  La carte perd son illustration (`old`, son ancienne) : le jeton qui la
+  montrait revient au disque à ses initiales ; une image choisie à la main reste.
+  """
+  def reset_from_card(%{image_path: old} = card) do
+    with %Token{} = token <- token_for_card(card),
+         true <- same_image?(token.image_path, old),
+         {:ok, rel} <- Storage.store_generated(generic_svg(card), card.user_id, :tokens, "svg") do
+      {:ok, updated} =
+        token
+        |> Ecto.Changeset.change(image_path: rel, content_type: "image/svg+xml", crop: nil)
+        |> Repo.update()
+
+      Storage.delete(token.image_path)
+      {:ok, updated}
+    else
+      _ -> :ok
+    end
+  end
+
   # L'image du jeton est-elle la copie de cette illustration ? (sinon elle a été
   # choisie à la main : on n'y touche pas)
   defp same_image?(token_path, card_path)
@@ -197,6 +217,7 @@ defmodule AtelierMj.Tokens do
     "monster" => "#7a200d",
     "npc" => "#2f5d3a",
     "minor_npc" => "#4f7a45",
+    "player" => "#1d4e6b",
     "spell" => "#1f4b7a",
     "item" => "#5b3d8a",
     "table" => "#6b5a2e"

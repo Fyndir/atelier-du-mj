@@ -10,7 +10,7 @@ defmodule AtelierMj.Cards.Card do
   use Ecto.Schema
   import Ecto.Changeset
 
-  @kinds ~w(monster npc minor_npc spell item table)
+  @kinds ~w(monster npc minor_npc player spell item table)
 
   @fields %{
     "monster" =>
@@ -20,6 +20,10 @@ defmodule AtelierMj.Cards.Card do
     # PNJ nommé qui reprend le profil d'un monstre (« Braeca », soldat).
     "minor_npc" =>
       ~w(meta ac initiative hp speed skills vulnerabilities resistances immunities gear senses languages cr source variant_rule),
+    # Personnage d'un joueur : son pion (jeton, toujours créé) et sa fiche,
+    # facultative à l'impression.
+    "player" =>
+      ~w(meta ac initiative hp speed skills vulnerabilities resistances immunities gear senses languages source),
     "spell" => ~w(meta casting_time range components duration text higher_levels source),
     "item" => ~w(meta text source),
     # Tableau de référence du livre (liste de sorts de domaine, table de rencontres…).
@@ -68,16 +72,18 @@ defmodule AtelierMj.Cards.Card do
       {"Monstre", "monster"},
       {"PNJ", "npc"},
       {"PNJ mineur", "minor_npc"},
+      {"Joueur", "player"},
       {"Objet magique", "item"},
       {"Tableau de référence", "table"}
     ]
 
   @doc "Les PNJ utilisent la mise en page d'un monstre."
-  def stat_block?(kind), do: kind in ["monster", "npc", "minor_npc"]
+  def stat_block?(kind), do: kind in ["monster", "npc", "minor_npc", "player"]
 
   def kind_label("monster"), do: "Monstre"
   def kind_label("npc"), do: "PNJ"
   def kind_label("minor_npc"), do: "PNJ mineur"
+  def kind_label("player"), do: "Joueur"
   def kind_label("event"), do: "Point d'intérêt"
   def kind_label("gm"), do: "Aide du MJ"
   def kind_label("spell"), do: "Sort"

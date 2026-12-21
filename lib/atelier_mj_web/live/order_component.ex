@@ -25,7 +25,9 @@ defmodule AtelierMjWeb.OrderComponent do
        summary: nil,
        format: "poker",
        markers: true,
-       replace: nil
+       replace: nil,
+       players: [],
+       chosen: %{}
      )}
   end
 
@@ -50,7 +52,8 @@ defmodule AtelierMjWeb.OrderComponent do
     socket =
       if socket.assigns.open,
         do: assign(socket, open: false),
-        else: open_panel(assign(socket, replace: nil, format: "poker", markers: true))
+        else:
+          open_panel(assign(socket, replace: nil, format: "poker", markers: true, chosen: %{}))
 
     {:noreply, socket}
   end
@@ -66,7 +69,8 @@ defmodule AtelierMjWeb.OrderComponent do
      |> assign(
        replace: order.game_id && order.id,
        format: options["format"] || "poker",
-       markers: options["markers"] != false
+       markers: options["markers"] != false,
+       chosen: Map.new(options["players"] || [], &{&1["id"], &1["card"] == true})
      )
      |> open_panel()}
   end
@@ -92,7 +96,12 @@ defmodule AtelierMjWeb.OrderComponent do
   defp open_panel(socket) do
     a = socket.assigns
     {:ok, contents} = Orders.contents(a.current_user, a.subject, a.subject_id)
-    assign(socket, open: true, summary: Orders.summary(contents, a.format))
+
+    assign(socket,
+      open: true,
+      summary: Orders.summary(contents, a.format),
+      players: AtelierMj.Cards.list_cards(a.current_user, "player")
+    )
   end
 
   @impl true
@@ -181,6 +190,30 @@ defmodule AtelierMjWeb.OrderComponent do
               <option value="mini" selected={@format == "mini"}>Mini (1,75 × 2,5 po)</option>
             </select>
           </div>
+          <fieldset class="order-players" id={"#{@id}-players"}>
+            <legend>Joueurs</legend>
+            <p :if={@players == []} class="muted">
+              Aucune carte « Joueur » : créez-en une dans Cartes D&amp;D pour ajouter son pion.
+            </p>
+            <div :for={p <- @players} class="order-player" id={"#{@id}-player-#{p.id}"}>
+              <label class="checkbox">
+                <input
+                  type="checkbox"
+                  name={"order[players][#{p.id}][pawn]"}
+                  value="true"
+                  checked={Map.has_key?(@chosen, p.id)}
+                /> {p.name} : son pion (jeton)
+              </label>
+              <label class="checkbox">
+                <input
+                  type="checkbox"
+                  name={"order[players][#{p.id}][card]"}
+                  value="true"
+                  checked={@chosen[p.id] == true}
+                /> avec sa carte
+              </label>
+            </div>
+          </fieldset>
           <label class="checkbox">
             <input type="checkbox" name="order[markers]" value="true" checked={@markers} />
             Ajouter des feutres effaçables

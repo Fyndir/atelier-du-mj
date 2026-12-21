@@ -8,7 +8,7 @@ defmodule AtelierMj.Campaigns.Corrections do
 
       {
         "cards":  [{"name": "Scylla", "kind": "monster", "data": {"hp": "…"},
-                    "rename": "…", "base": "Minotaure", "image": "scylla.png",
+                    "rename": "…", "base": "Minotaure", "image": "scylla.png" | false,
                     "credit": "…", "source_url": "…", "plain_back": false}],
         "levels": [{"dungeon": "Praxys", "level": "niveau 1", "rename": "…",
                     "creatures": {"Gygan": 6}, "gridless": true, "play_cell": 0.02}],
@@ -122,7 +122,14 @@ defmodule AtelierMj.Campaigns.Corrections do
             do: card |> Ecto.Changeset.change(plain_back: fix["plain_back"]) |> Repo.update!(),
             else: card
 
-        if fix["image"] do
+        # `false` : l'image rattachée n'est pas la sienne (ornement de la page).
+        if fix["image"] == false do
+          # Le jeton d'abord : il se compare à l'image encore présente.
+          Tokens.reset_from_card(card)
+          {:ok, _} = Cards.remove_image(card)
+        end
+
+        if is_binary(fix["image"]) do
           {:ok, _} =
             Cards.set_image(card, Path.join(dir, Path.basename(fix["image"])), %{
               credit: fix["credit"],
