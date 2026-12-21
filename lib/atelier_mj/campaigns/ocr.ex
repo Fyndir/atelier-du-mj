@@ -378,17 +378,40 @@ defmodule AtelierMj.Campaigns.Ocr do
     # autour d'une légende lue, ou à défaut le plus grand bloc dense de la page.
     first = map_legend(words)
 
+    # Tout ce qui n'est pas du papier, hors des mots du texte : le cadre d'un
+    # plan s'y prolonge, pas sur les lignes du texte courant. Comparé au papier
+    # (les cellules les plus claires) et non au fond médian : sur un plan sombre
+    # qui couvre la page (l'eau de l'Ultros), le fond médian est le dessin.
+    paper =
+      stats
+      |> Map.values()
+      |> Enum.map(&elem(&1, 0))
+      |> Enum.sort()
+      |> then(&Enum.at(&1, trunc(length(&1) * 0.9)))
+
+    ink? = fn i, j ->
+      {mean, std} = Map.get(stats, {i, j}, {255.0, 0.0})
+      (std > 18 or mean < paper - 35) and not MapSet.member?(occupied, {i, j})
+    end
+
     candidate =
       cond do
         full_map? ->
           drawn = for i <- 0..(gh - 1), j <- 0..(gw - 1), drawn?.(i, j), do: {i, j}
           {is, js} = Enum.unzip(drawn)
 
-          {Enum.min(js), Enum.min(is), Enum.max(js) - Enum.min(js) + 1,
-           Enum.max(is) - Enum.min(is) + 1}
+          widen_map(
+            {Enum.min(js), Enum.min(is), Enum.max(js) + 1, Enum.max(is) + 1},
+            ink?,
+            gw,
+            gh
+          )
 
         first.anchor != nil ->
-          map_rect(content, div(trunc(first.anchor.y * scale), @cell), gw, gh)
+          case map_rect(content, div(trunc(first.anchor.y * scale), @cell), gw, gh) do
+            {x, y, w, h} -> widen_map({x, y, x + w, y + h}, ink?, gw, gh)
+            other -> other
+          end
 
         true ->
           dense_block(content, gw, gh)
@@ -434,6 +457,32 @@ defmodule AtelierMj.Campaigns.Ocr do
           crop(pdf, page, rect, dir, role, nil, {w, h}, legend, n)
         end)
     end
+  end
+
+  # Capture d'un plan un peu plus large que le bloc repéré : le dessin dépasse
+  # souvent des bandes du haut et du bas écartées pour les titres courants, ou
+  # du bloc dense (cadre, titre en clair, disque au bord). On prolonge le cadre
+  # tant que les lignes restent dessinées sur au moins 30 % de sa largeur hors
+  # des mots du texte (une ligne de texte ou un numéro de page n'y suffit pas),
+  # puis on laisse une cellule de marge tout autour (≈ 5 mm), dans la page.
+  @doc false
+  def widen_map({x0, y0, x1, y1}, ink?, gw, gh) do
+    dense? = fn i ->
+      Enum.count(x0..(x1 - 1), &ink?.(i, &1)) >= 0.3 * (x1 - x0)
+    end
+
+    y0 =
+      Enum.reduce_while((y0 - 1)..0//-1, y0, &if(dense?.(&1), do: {:cont, &1}, else: {:halt, &2}))
+
+    y1 =
+      Enum.reduce_while(
+        y1..(gh - 1)//1,
+        y1,
+        &if(dense?.(&1), do: {:cont, &1 + 1}, else: {:halt, &2})
+      )
+
+    {x0, y0, x1, y1} = {max(x0 - 1, 0), max(y0 - 1, 0), min(x1 + 1, gw), min(y1 + 1, gh)}
+    {x0, y0, x1 - x0, y1 - y0}
   end
 
   defp words_in(words, {x, y, w, h}, scale) do

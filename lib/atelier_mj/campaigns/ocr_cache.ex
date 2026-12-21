@@ -2,7 +2,11 @@ defmodule AtelierMj.Campaigns.OcrCache do
   @moduledoc """
   OCR d'un livre gardé d'un import à l'autre : la lecture des pages (une
   vingtaine de minutes pour un livre entier) ne change pas tant que le PDF et
-  le code de l'OCR restent les mêmes. Clé : empreinte du PDF et du module OCR.
+  la lecture restent les mêmes. Clé : empreinte du PDF et `@version`, à
+  changer quand la lecture des pages change vraiment. Un changement du découpage
+  des images ne la change pas forcément : recapturer tous les plans d'un livre
+  déjà importé ferait perdre leurs réglages (gardés sous l'empreinte de
+  l'image), on recapture alors seulement les plans concernés.
 
   Le cache contient les lignes lues, les images découpées (PNG) et le décalage
   des numéros de page ; il sert aussi à évaluer l'analyse sur l'OCR exact d'un
@@ -10,8 +14,9 @@ defmodule AtelierMj.Campaigns.OcrCache do
   """
   require Logger
 
-  alias AtelierMj.Campaigns.Ocr
   alias AtelierMj.Storage
+
+  @version "2026-12-21"
 
   @doc "Dossier du cache pour ce PDF."
   def dir(pdf), do: Path.join([Storage.root(), "ocr-cache", key(pdf)])
@@ -22,9 +27,7 @@ defmodule AtelierMj.Campaigns.OcrCache do
       |> File.stream!(65_536)
       |> Enum.reduce(:crypto.hash_init(:sha256), &:crypto.hash_update(&2, &1))
 
-    code = Ocr.module_info(:md5)
-
-    :crypto.hash_update(file, code)
+    :crypto.hash_update(file, @version)
     |> :crypto.hash_final()
     |> Base.encode16(case: :lower)
     |> binary_part(0, 32)
