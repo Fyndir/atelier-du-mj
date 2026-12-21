@@ -157,6 +157,12 @@ defmodule AtelierMjWeb.SheetLive.Show do
                     />
                   </div>
                 <% else %>
+                  <% {ix, iy, iw, ih} =
+                    AtelierMjWeb.TokenRing.photo_box(
+                      p.token,
+                      p.side,
+                      {@arrangement.margin + p.x, @arrangement.margin + p.y, p.width, p.height}
+                    ) %>
                   <img
                     src={token_src(p.token, p.side)}
                     alt={p.token.name}
@@ -165,9 +171,14 @@ defmodule AtelierMjWeb.SheetLive.Show do
                       token_style(
                         p.token,
                         p.side,
-                        "left: #{px(@arrangement.margin + p.x, @ppi)}; top: #{px(@arrangement.margin + p.y, @ppi)}; width: #{px(p.width, @ppi)}; height: #{px(p.height, @ppi)};"
+                        "left: #{px(ix, @ppi)}; top: #{px(iy, @ppi)}; width: #{px(iw, @ppi)}; height: #{px(ih, @ppi)};"
                       )
                     }
+                  />
+                  <AtelierMjWeb.TokenRing.ring
+                    token={p.token}
+                    side={p.side}
+                    style={"position: absolute; left: #{px(@arrangement.margin + p.x, @ppi)}; top: #{px(@arrangement.margin + p.y, @ppi)}; width: #{px(p.width, @ppi)}; height: #{px(p.height, @ppi)}; pointer-events: none; border-radius: 0;"}
                   />
                 <% end %>
               <% end %>

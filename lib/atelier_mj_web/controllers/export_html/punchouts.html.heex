@@ -30,12 +30,14 @@
                   side,
                   if(p.rotated,
                     do:
-                      "position: absolute; left: 50%; top: 50%; width: #{inch(p.h + 2 * @bleed)}; height: #{inch(p.w + 2 * @bleed)}; transform: translate(-50%, -50%) rotate(90deg)"
+                      "position: absolute; left: 50%; top: 50%; width: #{inch(p.h + 2 * @bleed)}; height: #{inch(p.w + 2 * @bleed)}; transform: translate(-50%, -50%) rotate(90deg)",
+                    else: AtelierMjWeb.TokenRing.photo_style(p.token, side, inch(@ring_inset))
                   )
                 )
               }
               alt=""
             />
+            <AtelierMjWeb.TokenRing.ring token={p.token} side={side} inset={inch(@ring_inset)} />
           </div>
         <% end %>
       </section>

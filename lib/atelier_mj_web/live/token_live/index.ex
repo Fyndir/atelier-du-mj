@@ -268,18 +268,21 @@ defmodule AtelierMjWeb.TokenLive.Index do
       <article :for={t <- @tokens} class="card token-card" id={"token-#{t.id}"}>
         <div class="token-preview">
           <figure>
-            <img
-              src={token_src(t)}
-              alt={t.name}
-              class={"token-#{t.shape}"}
-              style={
-                token_style(
-                  t,
-                  :front,
-                  preview_size(t, @preview_px)
-                )
-              }
-            />
+            <span class="token-ringed" style={preview_size(t, @preview_px)}>
+              <img
+                src={token_src(t)}
+                alt={t.name}
+                class={"token-#{t.shape}"}
+                style={
+                  token_style(
+                    t,
+                    :front,
+                    AtelierMjWeb.TokenRing.photo_style(t, :front) || "width: 100%; height: 100%"
+                  )
+                }
+              />
+              <AtelierMjWeb.TokenRing.ring token={t} />
+            </span>
             <figcaption>Recto</figcaption>
           </figure>
           <figure :if={t.back_image_path} class="token-back-preview">
