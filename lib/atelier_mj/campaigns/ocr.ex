@@ -528,11 +528,44 @@ defmodule AtelierMj.Campaigns.Ocr do
 
       if text > rw * rh * 0.15, do: tight_rect(cells), else: rect
     end)
+    |> merge_stacked()
     |> Enum.filter(fn {_, _, rw, rh} -> rw * rh >= gw * gh * @art_min_share end)
     |> Enum.filter(fn {_, _, rw, rh} -> rw >= 6 and rh >= 6 end)
     |> Enum.sort_by(fn {_, _, rw, rh} -> -rw * rh end)
     |> Enum.take(@art_max)
     |> Enum.sort_by(fn {x, y, _, _} -> {y, x} end)
+  end
+
+  @doc """
+  Réunit les rectangles d'un même dessin coupé en deux à l'horizontale : un
+  plan dont le titre en gros (« ÎLE INDIGO », « ÎLE DE YONDER ») est lu comme
+  du texte, ce qui détache la bande du bas. Deux rectangles qui se chevauchent
+  ou se touchent (une cellule d'écart au plus) l'un au-dessus de l'autre, sur
+  au moins 80 % de la largeur du plus large, n'en font qu'un.
+  """
+  def merge_stacked(rects) do
+    case find_stacked(rects) do
+      nil -> rects
+      {a, b} -> merge_stacked([union(a, b) | rects -- [a, b]])
+    end
+  end
+
+  defp find_stacked(rects) do
+    pairs = for a <- rects, b <- rects, a < b, do: {a, b}
+    Enum.find(pairs, fn {a, b} -> stacked?(a, b) or stacked?(b, a) end)
+  end
+
+  # `b` sous `a` (ou le chevauche), sur presque la même largeur que le plus large.
+  defp stacked?({ax, ay, aw, ah}, {bx, by, bw, bh}) do
+    overlap = min(ax + aw, bx + bw) - max(ax, bx)
+
+    overlap >= 0.8 * max(aw, bw) and by >= ay and by <= ay + ah + 1 and
+      by + bh >= ay + ah
+  end
+
+  defp union({ax, ay, aw, ah}, {bx, by, bw, bh}) do
+    {x0, y0} = {min(ax, bx), min(ay, by)}
+    {x0, y0, max(ax + aw, bx + bw) - x0, max(ay + ah, by + bh) - y0}
   end
 
   defp bounding_rect(cells) do
