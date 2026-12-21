@@ -241,10 +241,10 @@ defmodule AtelierMj.Campaigns do
   # Texte du PDF s'il est exploitable, sinon reconnaissance (OCR) page par page.
   defp extract(import, pdf, pages, dir) do
     if PdfExtractor.text_layer_usable?(pdf, pages) do
-      progress(import, %{progress: 15, message: "Extraction du texte (#{pages} pages)…"})
+      progress(import, %{progress: 5, message: "Extraction du texte (#{pages} pages)…"})
 
       with {:ok, lines} <- PdfExtractor.lines(pdf),
-           _ = progress(import, %{progress: 55, message: "Extraction des images…"}),
+           _ = progress(import, %{progress: 12, message: "Extraction des images…"}),
            {:ok, images} <- PdfExtractor.images(pdf, dir) do
         {:ok, lines, images, "text", Ocr.page_offset(lines), :text}
       end
@@ -254,17 +254,17 @@ defmodule AtelierMj.Campaigns do
           event: :pdf_import_ocr
         )
 
-        progress(import, %{
-          progress: 10,
-          message: "Texte du PDF inexploitable : lecture des pages (OCR)…"
-        })
-
         case OcrCache.fetch(pdf, dir) do
           {:ok, lines, images, offset} ->
-            progress(import, %{progress: 5, message: "OCR du livre déjà lu : réutilisé."})
+            progress(import, %{progress: 1, message: "OCR du livre déjà lu : réutilisé."})
             {:ok, lines, images, "ocr", offset, :ocr_cache}
 
           :miss ->
+            progress(import, %{
+              progress: 5,
+              message: "Texte du PDF inexploitable : lecture des pages (OCR)…"
+            })
+
             {:ok, lines, images, offset} = read_pages(import, pdf, pages, dir)
             OcrCache.store(pdf, lines, images, offset)
             {:ok, lines, images, "ocr", offset, :ocr}
@@ -276,18 +276,18 @@ defmodule AtelierMj.Campaigns do
   end
 
   # Début (en %) des étapes qui suivent la lecture du livre, d'après leur durée
-  # mesurée sur un livre de 474 pages : numéros des plans (~2 s), légendes des
-  # portraits (~30 s), analyse (~2 min 30). L'OCR, quand il faut le faire, dure
-  # bien plus que tout le reste (10 → 80 %).
-  defp analysis_spans(:ocr), do: %{markers: 80, captions: 81, analysis: 84}
-  defp analysis_spans(:ocr_cache), do: %{markers: 5, captions: 6, analysis: 22}
-  defp analysis_spans(:text), do: %{markers: 55, captions: 56, analysis: 64}
+  # mesurée dans l'app sur un livre de 474 pages : numéros des plans (~40 s),
+  # légendes des portraits (~70 s), analyse (~2 min 15). L'OCR, quand il faut
+  # le faire, dure bien plus que tout le reste (5 → 85 %).
+  defp analysis_spans(:ocr), do: %{markers: 85, captions: 87, analysis: 91}
+  defp analysis_spans(:ocr_cache), do: %{markers: 1, captions: 18, analysis: 46}
+  defp analysis_spans(:text), do: %{markers: 20, captions: 33, analysis: 55}
 
   defp read_pages(import, pdf, pages, dir) do
     Ocr.run(pdf, 1..pages, dir, fn done, total ->
       if rem(done, 5) == 0 or done == total do
         progress(import, %{
-          progress: 10 + round(done / total * 70),
+          progress: 5 + round(done / total * 80),
           message: "Lecture des pages (OCR) : #{done}/#{total}…"
         })
       end
@@ -374,14 +374,14 @@ defmodule AtelierMj.Campaigns do
       dungeons
       |> Enum.with_index()
       |> Enum.reduce(state, fn {d, i}, st ->
-        progress(import, %{progress: round(i / total * 90), message: "Donjon « #{d["name"]} »…"})
+        progress(import, %{progress: round(i / total * 78), message: "Donjon « #{d["name"]} »…"})
         generate_dungeon(st, campaign, d, items)
       end)
 
     # Fiches hors donjon (PNJ du village, objets…), si demandé.
     {state, loose_ids} =
       if opts["loose"] in [true, "true"] do
-        progress(import, %{progress: 92, message: "Fiches hors donjon…"})
+        progress(import, %{progress: 79, message: "Fiches hors donjon…"})
         sb = for id <- a["loose"]["statblocks"], sbx = statblocks[id], do: {:sb, sbx}
         it = for id <- a["loose"]["items"], itx = items[id], do: {:item, itx}
 
@@ -449,11 +449,11 @@ defmodule AtelierMj.Campaigns do
 
     {:ok, _} = update_campaign(campaign, %{card_ids: loose_ids, overview_map_ids: overview_ids})
 
-    progress(import, %{progress: 95, message: "Calibrage des plans…"})
+    progress(import, %{progress: 81, message: "Calibrage des plans…"})
     calibrate_maps(user, Map.values(state.map_keys) ++ overview_ids)
 
     # Ce que le scan ne laisse pas lire, corrigé une fois pour toutes.
-    progress(import, %{progress: 98, message: "Corrections du livre…"})
+    progress(import, %{progress: 83, message: "Corrections du livre…"})
 
     unfixed =
       Corrections.apply_to(user, campaign, Corrections.dir(user, pdf_path(import)))
