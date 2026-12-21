@@ -181,15 +181,27 @@ defmodule AtelierMj.Campaigns do
 
       with true <- PdfExtractor.available?() || {:error, :poppler_missing},
            {:ok, pages} <- PdfExtractor.page_count(pdf),
-           {:ok, lines, images, mode, offset} <- extract(import, pdf, pages, dir),
-           _ = progress(import, %{progress: 88, message: "Lecture des numéros sur les plans…"}),
+           {:ok, lines, images, mode, offset, origin} <- extract(import, pdf, pages, dir),
+           span = analysis_spans(origin),
+           _ =
+             progress(import, %{
+               progress: span.markers,
+               message: "Lecture des numéros sur les plans…"
+             }),
            images = with_markers(images),
-           _ = progress(import, %{progress: 89, message: "Lecture des légendes des portraits…"}),
+           _ =
+             progress(import, %{
+               progress: span.captions,
+               message: "Lecture des légendes des portraits…"
+             }),
            images = with_captions(images),
            # Couverture (page 1) : image de la boîte quand la campagne est commandée.
            _ = PdfExtractor.render_cover(pdf, Path.join(dir, "cover.png")),
            import =
-             progress(import, %{progress: 90, message: "Analyse des donjons et des fiches…"}) do
+             progress(import, %{
+               progress: span.analysis,
+               message: "Analyse des donjons et des fiches…"
+             }) do
         analysis =
           lines
           |> Analyzer.analyze(images,
@@ -198,7 +210,10 @@ defmodule AtelierMj.Campaigns do
             item_names: aidedd_item_names(),
             page_offset: offset,
             on_step: fn f, message ->
-              progress(import, %{progress: 90 + min(round(f * 9), 9), message: message})
+              progress(import, %{
+                progress: span.analysis + round(min(f, 1) * (99 - span.analysis)),
+                message: message
+              })
             end
           )
           |> Map.put("pages", pages)
@@ -231,7 +246,7 @@ defmodule AtelierMj.Campaigns do
       with {:ok, lines} <- PdfExtractor.lines(pdf),
            _ = progress(import, %{progress: 55, message: "Extraction des images…"}),
            {:ok, images} <- PdfExtractor.images(pdf, dir) do
-        {:ok, lines, images, "text", Ocr.page_offset(lines)}
+        {:ok, lines, images, "text", Ocr.page_offset(lines), :text}
       end
     else
       if Ocr.available?() do
@@ -244,30 +259,35 @@ defmodule AtelierMj.Campaigns do
           message: "Texte du PDF inexploitable : lecture des pages (OCR)…"
         })
 
-        {:ok, lines, images, offset} =
-          case OcrCache.fetch(pdf, dir) do
-            {:ok, _, _, _} = cached ->
-              progress(import, %{progress: 85, message: "OCR du livre déjà lu : réutilisé."})
-              cached
+        case OcrCache.fetch(pdf, dir) do
+          {:ok, lines, images, offset} ->
+            progress(import, %{progress: 5, message: "OCR du livre déjà lu : réutilisé."})
+            {:ok, lines, images, "ocr", offset, :ocr_cache}
 
-            :miss ->
-              {:ok, lines, images, offset} = read_pages(import, pdf, pages, dir)
-              OcrCache.store(pdf, lines, images, offset)
-              {:ok, lines, images, offset}
-          end
-
-        {:ok, lines, images, "ocr", offset}
+          :miss ->
+            {:ok, lines, images, offset} = read_pages(import, pdf, pages, dir)
+            OcrCache.store(pdf, lines, images, offset)
+            {:ok, lines, images, "ocr", offset, :ocr}
+        end
       else
         {:error, :ocr_missing}
       end
     end
   end
 
+  # Début (en %) des étapes qui suivent la lecture du livre, d'après leur durée
+  # mesurée sur un livre de 474 pages : numéros des plans (~2 s), légendes des
+  # portraits (~30 s), analyse (~2 min 30). L'OCR, quand il faut le faire, dure
+  # bien plus que tout le reste (10 → 80 %).
+  defp analysis_spans(:ocr), do: %{markers: 80, captions: 81, analysis: 84}
+  defp analysis_spans(:ocr_cache), do: %{markers: 5, captions: 6, analysis: 22}
+  defp analysis_spans(:text), do: %{markers: 55, captions: 56, analysis: 64}
+
   defp read_pages(import, pdf, pages, dir) do
     Ocr.run(pdf, 1..pages, dir, fn done, total ->
       if rem(done, 5) == 0 or done == total do
         progress(import, %{
-          progress: 10 + round(done / total * 78),
+          progress: 10 + round(done / total * 70),
           message: "Lecture des pages (OCR) : #{done}/#{total}…"
         })
       end

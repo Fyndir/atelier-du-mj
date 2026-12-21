@@ -256,6 +256,33 @@ defmodule AtelierMj.AnalyzerEventsTest do
     refute Enum.any?(creatures, &(&1["name"] =~ ~r/sirène noble/i))
   end
 
+  test "profils sans fiche de ce nom : alias, créature métamorphosée, renvoi à l'appendice" do
+    book =
+      @temple
+      |> List.insert_at(8, {2, 10, "Aketa (marchand tieffeline NB) tient boutique."})
+      |> List.insert_at(9, {2, 10, "Karpathos (vampire combattant NM) dort ici."})
+      |> List.insert_at(10, {2, 10, "Hélios (dragon d’or adulte métamorphosé NM) attend."})
+      |> List.insert_at(
+        11,
+        {2, 10, "Si vous n'avez pas croisé la route de Pholon (cf. appendice), tant pis."}
+      )
+      |> Kernel.++([{4, 18, "PHOLON LE CENTAURE"}, {4, 10, "Pholon est un centaure (LB)."}])
+
+    images = [%{key: "img-2", page: 2, width: 1100, height: 1500, role: "map", zone: "A"}]
+
+    names = ["Roturier", "Vampire", "Dragon d'or adulte", "Centaure" | @names]
+    a = Analyzer.analyze(lines(book), images, creature_names: names)
+    [d] = a["dungeons"]
+    creatures = Enum.flat_map(d["levels"], & &1["creatures"])
+    named = Map.new(creatures, &{&1["named"], &1["name"]})
+
+    assert named["Aketa"] == "Roturier"
+    assert named["Karpathos"] == "Vampire"
+    assert named["Hélios"] =~ ~r/^dragon d.or adulte$/iu
+    assert named["Pholon"] == "Centaure"
+    refute Enum.any?(creatures, &(&1["name"] =~ ~r/croisé|métamorphos|combattant|marchand/i))
+  end
+
   defp ev(code),
     do: %{
       "code" => code,

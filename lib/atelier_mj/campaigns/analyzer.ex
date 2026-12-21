@@ -66,10 +66,10 @@ defmodule AtelierMj.Campaigns.Analyzer do
     body = body_height(lines)
     levels = Map.new(lines, fn {l, i} -> {i, heading_level(l, body)} end)
 
-    step.(0.02, "Repérage des fiches de stats et des objets…")
+    step.(0.0, "Repérage des fiches de stats et des objets…")
     statblocks = find_statblocks(lines, levels)
     items = find_items(lines, levels)
-    step.(0.08, "Classement des illustrations et des plans…")
+    step.(0.04, "Classement des illustrations et des plans…")
 
     chapters =
       case outline_chapters(opts[:outline] || [], lines) do
@@ -137,11 +137,14 @@ defmodule AtelierMj.Campaigns.Analyzer do
         |> Map.update("group", nil, &(&1 && display_name(&1, caps)))
       end)
 
+    known = known_creatures(statblocks, opts[:creature_names] || [])
+
     by_name =
       statblocks
       |> Map.new(&{normalize_name(&1["name"]), &1["id"]})
       |> Map.put(:characters, character_index(statblocks))
-      |> Map.put(:known, known_creatures(statblocks, opts[:creature_names] || []))
+      |> Map.put(:known, known)
+      |> Map.put(:appendix_profiles, appendix_profiles(lines, known, character_index(statblocks)))
       # Contexte du nommage des donjons (titres, noms propres).
       |> Map.put(:caps, caps)
       |> Map.put(:levels, levels)
@@ -150,13 +153,13 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
     total = max(length(chapters), 1)
 
-    # Deux passages sur les chapitres : de 15 % à 80 % de l'analyse.
+    # Deux passages sur les chapitres : de 4 % à 70 % de l'analyse (temps mesuré).
     build = fn by_name, pass ->
       chapters
       |> Enum.with_index(1)
       |> Enum.flat_map(fn {chapter, i} ->
         step.(
-          0.15 + 0.65 * ((pass - 1) * total + i) / (2 * total),
+          0.04 + 0.66 * ((pass - 1) * total + i) / (2 * total),
           "Donjons : chapitre #{i}/#{total}, passage #{pass}/2…"
         )
 
@@ -185,7 +188,7 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
     dungeons =
       build.(by_name, 2)
-      |> tap(fn _ -> step.(0.82, "Îles, cartes manquantes et numéros des plans…") end)
+      |> tap(fn _ -> step.(0.71, "Îles, cartes manquantes et numéros des plans…") end)
       |> drop_borrowed_levels()
       |> drop_place_levels(places)
       |> add_islands(lines, levels, statblocks, items, images, by_name)
@@ -234,7 +237,11 @@ defmodule AtelierMj.Campaigns.Analyzer do
           into: MapSet.new(),
           do: m
 
-    step.(0.9, "Cartes d'ensemble et notes des PNJ…")
+    step.(0.81, "Notes des PNJ…")
+    notes = character_notes(lines, levels, statblocks, dungeons, caps)
+    step.(0.85, "Portraits légendés…")
+    portraits = named_portraits(images, dungeons, art_used, lines)
+    step.(0.99, "Cartes d'ensemble…")
 
     used_items =
       dungeons
@@ -248,12 +255,12 @@ defmodule AtelierMj.Campaigns.Analyzer do
       "dungeons" => dungeons,
       "statblocks" => Enum.map(statblocks, &Map.delete(&1, "line_indexes")),
       # Ce que le livre dit de chaque PNJ, page par page (pour le MJ).
-      "notes" => character_notes(lines, levels, statblocks, dungeons, caps),
+      "notes" => notes,
       "items" => items,
       "tables" => tables,
       "images" => Enum.map(images, &Map.delete(&1, "readings")),
       # Portraits légendés des personnages nommés sans fiche : %{nom => image}.
-      "portraits" => named_portraits(images, dungeons, art_used, lines),
+      "portraits" => portraits,
       # Cartes d'ensemble (continent, îles, cité), sans grille : celles que
       # l'OCR reconnaît comme telles, même si un niveau s'en sert aussi, et
       # les plans qui ne sont celui d'aucun niveau.
@@ -2262,11 +2269,21 @@ defmodule AtelierMj.Campaigns.Analyzer do
         end
 
         refs =
-          for [{start, _}, count, name | _] <- Regex.scan(@mention, text, return: :index) do
+          for [{start, _}, count, name | sources] <- Regex.scan(@mention, text, return: :index) do
             {n, singular} = count_and_name(part.(count), part.(name))
+            before = binary_part(text, 0, start)
 
-            {n, appositive(binary_part(text, 0, start), by_name) || singular, page_at.(start),
-             nil}
+            # « croisé la route de Pholon (cf. appendice) » : le personnage que
+            # l'appendice présente sous son profil (« PHOLON LE CENTAURE »).
+            profiled =
+              if part.(Enum.at(sources, 1, {-1, 0})) =~ ~r/^appendice/iu,
+                do: appendix_character(before <> part.(name), by_name)
+
+            case {appositive(before, by_name), profiled} do
+              {word, _} when is_binary(word) -> {n, word, page_at.(start), nil}
+              {_, {who, profile}} -> {1, profile, page_at.(start), {:introduced, who}}
+              _ -> {n, singular, page_at.(start), nil}
+            end
           end
 
         aligned =
@@ -3264,7 +3281,10 @@ defmodule AtelierMj.Campaigns.Analyzer do
   defp variant_additions(body) do
     flat = String.replace(body, "\n", " ")
 
-    if flat =~ ~r/ajouts?\s+suivants?/iu do
+    # Capacités en plus : annoncées (« avec les ajouts suivants ») ou simplement
+    # décrites après la présentation de la variante (chevrotins farceurs).
+    if flat =~ ~r/ajouts?\s+suivants?/iu or
+         Enum.any?(tl(String.split(body, "\n")), &(&1 =~ @entry_start)) do
       {intro, entries} =
         body
         |> String.split("\n")
@@ -3727,7 +3747,16 @@ defmodule AtelierMj.Campaigns.Analyzer do
     in_blocks =
       for sb <- statblocks, i <- sb["line_indexes"] || [], into: MapSet.new(), do: i
 
-    paragraphs = note_paragraphs(lines, levels, in_blocks)
+    # Phrases découpées et normalisées une fois pour toutes : chaque
+    # personnage parcourt ensuite tout le livre.
+    paragraphs =
+      for {page, text, box} <- note_paragraphs(lines, levels, in_blocks) do
+        sentences =
+          for s <- String.split(text, @sentence_split, trim: true),
+              do: {s, " " <> normalize_name(s) <> " "}
+
+        {page, text, box, sentences, Enum.map_join(sentences, " ", &elem(&1, 1))}
+      end
 
     characters =
       for sb <- statblocks, sb["kind"] == "npc" or sb["character"] not in [nil, []] do
@@ -3769,16 +3798,21 @@ defmodule AtelierMj.Campaigns.Analyzer do
     end
   end
 
-  defp mentions?(sentence, {:words, words}) do
-    norm = " " <> normalize_name(sentence) <> " "
-    Enum.any?(words, &String.contains?(norm, " #{&1} "))
-  end
+  # Phrase `{texte, forme normalisée entourée d'espaces}`.
+  defp mentions?({_, norm}, {:words, words}),
+    do: Enum.any?(words, &String.contains?(norm, " #{&1} "))
 
-  defp mentions?(sentence, {:phrase, phrase}),
-    do: String.contains?(" " <> normalize_name(sentence) <> " ", " #{phrase} ")
+  defp mentions?({_, norm}, {:phrase, phrase}), do: String.contains?(norm, " #{phrase} ")
 
-  defp mentions?(sentence, {:capitalized, word}),
+  defp mentions?({sentence, _}, {:capitalized, word}),
     do: Regex.match?(~r/(?<![\p{L}])#{Regex.escape(word)}(?![\p{L}])/u, sentence)
+
+  # Condition nécessaire de `mentions?/2` sur une phrase du paragraphe.
+  defp may_mention?(norm, {:words, words}), do: Enum.any?(words, &String.contains?(norm, &1))
+  defp may_mention?(norm, {:phrase, phrase}), do: String.contains?(norm, phrase)
+
+  defp may_mention?(norm, {:capitalized, word}),
+    do: String.contains?(norm, normalize_name(word))
 
   # Paragraphes du texte courant (hors titres et fiches), avec leur page : une
   # nouvelle page, une autre colonne ou un blanc vertical en commencent un.
@@ -3833,9 +3867,11 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
   defp notes_for(paragraphs, matcher) do
     paragraphs
-    |> Enum.flat_map(fn {page, text, box} ->
-      sentences = String.split(text, @sentence_split, trim: true)
+    # Filtre rapide sur le paragraphe entier avant de chercher phrase par phrase.
+    |> Enum.filter(fn {_, _, _, _, norm} -> may_mention?(norm, matcher) end)
+    |> Enum.flat_map(fn {page, text, box, sentences, _} ->
       hits = for {s, i} <- Enum.with_index(sentences), mentions?(s, matcher), do: i
+      sentences = Enum.map(sentences, &elem(&1, 0))
 
       cond do
         hits == [] ->
@@ -4021,6 +4057,19 @@ defmodule AtelierMj.Campaigns.Analyzer do
 
   defp title?(word), do: word in Enum.map(@titles, &normalize_name/1)
 
+  @shape_suffix ~r/\s+m[ée]tamorphos[ée]e?s?$/iu
+
+  # Profils entre parenthèses sans fiche de ce nom (« Aketa (marchand
+  # tieffeline NB) », « Karpathos (vampire combattant NM) ») : la fiche la plus
+  # proche. Seulement pour ces profils : « deux marchands » dans le texte ne
+  # sont pas des roturiers à placer.
+  @profile_aliases %{
+    "marchand" => "Roturier",
+    "vampire combattant" => "Vampire"
+  }
+
+  defp profile_aliases, do: Map.new(@profile_aliases, fn {k, v} -> {normalize_name(k), v} end)
+
   defp character_index(statblocks) do
     # Premier bloc d'un nom gardé (le personnage précède ses variantes).
     for sb <- Enum.reverse(statblocks), w <- sb["character"] || [], into: %{}, do: {w, sb}
@@ -4046,9 +4095,17 @@ defmodule AtelierMj.Campaigns.Analyzer do
       name =~ @naming ->
         %{mention | "name" => String.replace(name, @naming, ""), "count" => 1}
 
-      # Race après le nom (« vétéran demi-elfe ») : la fiche générique.
+      # Race après le nom (« vétéran demi-elfe », « marchand tieffeline ») :
+      # la fiche générique.
       name =~ @race_suffix ->
-        %{mention | "name" => String.replace(name, @race_suffix, "")}
+        resolve_mention(%{mention | "name" => String.replace(name, @race_suffix, "")}, by_name)
+
+      # « dragon d'or adulte métamorphosé » (Hélios) : la créature elle-même.
+      name =~ @shape_suffix ->
+        resolve_mention(%{mention | "name" => String.replace(name, @shape_suffix, "")}, by_name)
+
+      sheet = Map.get(profile_aliases(), normalize_name(name)) ->
+        %{mention | "name" => sheet}
 
       true ->
         mention
@@ -4129,6 +4186,35 @@ defmodule AtelierMj.Campaigns.Analyzer do
       [{_, entry}] -> entry
       _ -> nil
     end
+  end
+
+  # Dernier nom propre de la phrase (pas son premier mot) que l'appendice
+  # présente : `{nom, profil}`.
+  defp appendix_character(text, by_name) do
+    profiles = Map.get(by_name, :appendix_profiles, %{})
+    sentence = text |> String.split(~r/[.!?]\s/u) |> List.last()
+
+    ~r/(?<=\s)(\p{Lu}\p{Ll}[\p{L}'’-]*)/u
+    |> Regex.scan(sentence, capture: :all_but_first)
+    |> List.flatten()
+    |> Enum.reverse()
+    |> Enum.find_value(fn word ->
+      if profile = profiles[normalize_name(word)], do: {word, profile}
+    end)
+  end
+
+  # Titres de l'appendice « NESSA LA CENTAURE », « PHOLON LE CENTAURE » des
+  # personnages sans fiche (Stéros le jancan a la sienne) :
+  # %{nom normalisé => créature connue}.
+  @appendix_title ~r/^(\p{Lu}[\p{Lu}'’-]+)\s+L(?:E|A|['’])\s*(\p{Lu}[\p{Lu}\s'’-]+)$/u
+
+  defp appendix_profiles(lines, known, characters) do
+    for {l, _} <- lines,
+        [_, who, what] <- [Regex.run(@appendix_title, String.trim(l.text))],
+        not Map.has_key?(characters, normalize_name(who)),
+        %{name: name} <- [known[String.split(normalize_name(what))]],
+        into: %{},
+        do: {normalize_name(who), name}
   end
 
   defp appositive(before, by_name) do
@@ -5684,7 +5770,12 @@ defmodule AtelierMj.Campaigns.Analyzer do
                elem(arr, j + 2).text =~ ~r/^(CA|Classe d['’]armure)\s+\d+/u)
         end)
 
-      text = start..(stop - 1)//1 |> Enum.map(&elem(arr, &1).text) |> join_block()
+      text =
+        start..(stop - 1)//1
+        |> Enum.map(&elem(arr, &1).text)
+        |> join_block()
+        # Puce lue « + » par l'OCR (pouvoirs du caducée).
+        |> String.replace(~r/^[+*·]\s+(?=\p{Lu})/mu, "• ")
 
       %{
         "id" => "it#{k}",
