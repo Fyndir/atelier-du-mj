@@ -80,6 +80,14 @@ defmodule AtelierMj.Cards.Card do
   @doc "Les PNJ utilisent la mise en page d'un monstre."
   def stat_block?(kind), do: kind in ["monster", "npc", "minor_npc", "player"]
 
+  @doc """
+  Monstre, PNJ ou joueur dont la carte ne montre pas d'illustration : aucune,
+  ou celle de son profil, cachée par un dos uniforme (PNJ mineur).
+  """
+  def missing_image?(%{kind: kind} = card) do
+    stat_block?(kind) and (is_nil(card.image_path) or card.plain_back == true)
+  end
+
   def kind_label("monster"), do: "Monstre"
   def kind_label("npc"), do: "PNJ"
   def kind_label("minor_npc"), do: "PNJ mineur"

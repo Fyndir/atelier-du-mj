@@ -6,6 +6,39 @@ defmodule AtelierMjWeb.CardsLiveTest do
 
   setup :register_and_log_in_user
 
+  test "filtre « Sans illustration » : monstres, PNJ et joueurs à illustrer", %{
+    conn: conn,
+    user: user
+  } do
+    png = Path.join(System.tmp_dir!(), "ill-#{System.unique_integer([:positive])}.png")
+    File.write!(png, AtelierMj.TestPNG.solid(30, 30))
+    {:ok, ogre} = Cards.create_card(user, %{kind: "monster", name: "Ogre", data: %{}})
+    {:ok, dragon} = Cards.create_card(user, %{kind: "monster", name: "Dragon", data: %{}})
+    {:ok, dragon} = Cards.set_image(dragon, png)
+    # Image du profil, cachée par le dos uniforme : à illustrer.
+    {:ok, hexia} =
+      Cards.create_card(user, %{kind: "minor_npc", name: "Hexia", plain_back: true, data: %{}})
+
+    {:ok, _} = Cards.set_base(hexia, dragon)
+    {:ok, aria} = Cards.create_card(user, %{kind: "player", name: "Aria", data: %{}})
+    {:ok, item} = Cards.create_card(user, %{kind: "item", name: "Bâton", data: %{}})
+
+    {:ok, view, _} = live(conn, ~p"/cards")
+    view |> form("#card-filter", %{kind: "", missing: "1"}) |> render_change()
+    assert_patch(view, ~p"/cards?sans_image=1")
+    html = render(view)
+
+    for c <- [ogre, hexia, aria], do: assert(html =~ ~s(id="card-#{c.id}"))
+    for c <- [dragon, item], do: refute(html =~ ~s(id="card-#{c.id}"))
+    assert html =~ "Sans illustration"
+
+    # Avec le type : seuls les monstres sans image.
+    view |> form("#card-filter", %{kind: "monster", missing: "1"}) |> render_change()
+    html = render(view)
+    assert html =~ ~s(id="card-#{ogre.id}")
+    refute html =~ ~s(id="card-#{aria.id}")
+  end
+
   test "import d'une fiche AideDD", %{conn: conn, user: user} do
     {:ok, view, _html} = live(conn, ~p"/cards")
 
