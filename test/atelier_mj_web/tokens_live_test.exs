@@ -111,12 +111,15 @@ defmodule AtelierMjWeb.TokensLiveTest do
 
     {:ok, _view, html} = live(conn, ~p"/tokens")
 
-    # Un seul attribut style : le cadrage et la taille d'aperçu (80 px, fixe).
-    [img] = html |> Floki.parse_document!() |> Floki.find("#token-#{token.id} .token-preview img")
+    # Un seul attribut style : le cadrage ; la taille d'aperçu (80 px, fixe) est
+    # celle de son cadre, qui porte aussi l'anneau des jetons ronds.
+    doc = Floki.parse_document!(html)
+    [img] = Floki.find(doc, "#token-#{token.id} .token-preview img:not(.token-ring)")
     {"img", attrs, _} = img
     assert [style] = for({"style", s} <- attrs, do: s)
     assert style =~ "object-view-box"
-    assert style =~ "width: 80.0px"
+    [{"span", frame, _}] = Floki.find(doc, "#token-#{token.id} .token-ringed")
+    assert {"style", "width: 80.0px" <> _} = List.keyfind(frame, "style", 0)
   end
 
   test "recadrage à la main d'un jeton, puis retour au cadrage automatique", %{
@@ -145,5 +148,42 @@ defmodule AtelierMjWeb.TokensLiveTest do
 
     view |> element("button[phx-click=auto_frame]") |> render_click()
     assert render(view) =~ "Cadrage automatique rétabli"
+  end
+
+  test "anneau à frise sur le recto des jetons ronds seulement", %{conn: conn, user: user} do
+    round = token_fixture(user, %{shape: "circle"})
+    square = token_fixture(user, %{shape: "square"})
+
+    {:ok, _view, html} = live(conn, ~p"/tokens")
+
+    rings = fn html, id ->
+      html |> Floki.parse_document!() |> Floki.find("#token-#{id} .token-ring")
+    end
+
+    assert [_] = rings.(html, round.id)
+    assert [] = rings.(html, square.id)
+
+    {:ok, view, _html} = live(conn, ~p"/sheets")
+
+    {:error, {:live_redirect, %{to: to}}} =
+      view
+      |> form("#new-sheet-form", sheet: %{name: "Anneaux", paper: "letter"})
+      |> render_submit()
+
+    {:ok, view, _html} = live(conn, to)
+
+    for t <- [round, square],
+        do: view |> element(~s(#qty-#{t.id} button[phx-value-by="1"])) |> render_click()
+
+    # Recto verso : l'anneau reste au recto.
+    view |> element(~s(#qty-#{round.id} input[type=checkbox])) |> render_click()
+
+    [sheet] = Tokens.list_sheets(user)
+    html = conn |> get(~p"/print/sheets/#{sheet.id}") |> html_response(200)
+    doc = Floki.parse_document!(html)
+    assert length(Floki.find(doc, ~s(.token[data-side="front"] .token-ring))) == 1
+    assert Floki.find(doc, ~s(.token[data-side="back"] .token-ring)) == []
+    assert html =~ "/images/token-ring.svg"
+    assert conn |> get("/images/token-ring.svg") |> response(200) =~ "<svg"
   end
 end

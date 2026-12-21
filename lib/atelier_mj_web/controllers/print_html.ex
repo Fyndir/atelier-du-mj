@@ -282,9 +282,16 @@ defmodule AtelierMjWeb.PrintHTML do
     >
       <img
         src={token_src(@placement.token, @placement.side)}
-        style={token_style(@placement.token, @placement.side)}
+        style={
+          token_style(
+            @placement.token,
+            @placement.side,
+            AtelierMjWeb.TokenRing.photo_style(@placement.token, @placement.side)
+          )
+        }
         alt={@placement.token.name}
       />
+      <AtelierMjWeb.TokenRing.ring token={@placement.token} side={@placement.side} />
       <span :if={@placement.number} class="token-num">{@placement.number}</span>
     </div>
     """

@@ -10,6 +10,8 @@ defmodule AtelierMjWeb.ExportController do
 
   @dpi 300
   @bleed_in 0.125
+  # L'anneau des jetons ronds déborde un peu sur le fond perdu, au-delà de la découpe.
+  @ring_overlap_in 0.03
 
   def cards(conn, params) do
     user = conn.assigns.current_user
@@ -122,7 +124,11 @@ defmodule AtelierMjWeb.ExportController do
       |> Enum.map(&Tokens.get_token(user, &1))
       |> Enum.reject(&is_nil/1)
 
-    render_export(conn, :tokens, tokens: tokens, page_in: {pw / @dpi, ph / @dpi})
+    render_export(conn, :tokens,
+      tokens: tokens,
+      page_in: {pw / @dpi, ph / @dpi},
+      ring_inset: @bleed_in - @ring_overlap_in
+    )
   end
 
   # Planches prédécoupées sur mesure : recto puis verso de chaque planche, les
@@ -148,6 +154,7 @@ defmodule AtelierMjWeb.ExportController do
     render_export(conn, :punchouts,
       sheets: AtelierMj.Orders.Punchout.layout(items),
       bleed: AtelierMj.Orders.Punchout.bleed(),
+      ring_inset: AtelierMj.Orders.Punchout.bleed() - @ring_overlap_in,
       page_in: {pw / @dpi, ph / @dpi}
     )
   end

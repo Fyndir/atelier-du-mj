@@ -122,7 +122,12 @@ defmodule AtelierMjWeb.FramingLive.Index do
       <div class="framing-grid">
         <figure :for={t <- @tokens} class="framing-item" id={"framing-token-#{t.id}"}>
           <div class={["framing-token", t.shape == "circle" && "framing-round"]}>
-            <img src={ImageURL.token_src(t)} alt={t.name} style={ImageURL.token_style(t)} />
+            <img
+              src={ImageURL.token_src(t)}
+              alt={t.name}
+              style={ImageURL.token_style(t, :front, AtelierMjWeb.TokenRing.photo_style(t, :front))}
+            />
+            <AtelierMjWeb.TokenRing.ring token={t} />
           </div>
           <figcaption>
             <span class="framing-name">{t.name}</span>

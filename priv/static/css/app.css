@@ -120,6 +120,9 @@ h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
 .verso-form { display: flex; flex-direction: column; gap: .4rem; width: 100%; }
 .dropzone-small { padding: .6rem; margin: 0; font-size: .85rem; }
 .token-circle { border-radius: 50%; }
+/* Anneau à frise grecque sur le recto des jetons ronds (AtelierMjWeb.TokenRing). */
+.token-ringed { position: relative; display: inline-block; line-height: 0; }
+.token-preview img.token-ring { box-shadow: none; }
 .token-square { border-radius: 2px; }
 
 /* Espace de travail (carte / planche) */
@@ -355,7 +358,7 @@ h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
 .framing-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 1rem; }
 .framing-item { margin: 0; display: flex; flex-direction: column; align-items: center; gap: .35rem; }
 .framing-token, .framing-card { overflow: hidden; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .25); }
-.framing-token { width: 96px; height: 96px; border-radius: 6px; }
+.framing-token { position: relative; width: 96px; height: 96px; border-radius: 6px; }
 .framing-token.framing-round { border-radius: 50%; }
 .framing-card { width: 100px; aspect-ratio: 0.71; border-radius: 6px; }
 .framing-token img, .framing-card img { width: 100%; height: 100%; display: block; object-fit: cover; }
