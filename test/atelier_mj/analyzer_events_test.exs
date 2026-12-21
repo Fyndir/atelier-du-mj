@@ -283,6 +283,43 @@ defmodule AtelierMj.AnalyzerEventsTest do
     refute Enum.any?(creatures, &(&1["name"] =~ ~r/croisé|métamorphos|combattant|marchand/i))
   end
 
+  test "présentation sous le grand titre : ni le texte d'une illustration ni « ÉVÉNEMENT » ne la coupent" do
+    book = [
+      {1, 40, "ÎLE DU DRAGON"},
+      {1, 10, "Vous approchez d'une île tropicale."},
+      {1, 10, "Hexia, un dragon vert adulte, vit ici."},
+      # Texte lu en gros dans l'illustration du dragon.
+      {1, 45, "dragon vert"},
+      {1, 10, "Les elfes de l'île vivent dans la peur."},
+      {2, 16, "ÉVÉNEMENT:"},
+      {2, 10, "Le dragon chasse les héros."},
+      {2, 13, "1. L'ANTRE"},
+      {2, 10, "Hexia occupe un bosquet au centre de l'île."},
+      {2, 13, "2. LA PLAGE"},
+      {2, 10, "Du sable rose."},
+      {2, 13, "3. LA GROTTE"},
+      {2, 10, "Une grotte humide."}
+    ]
+
+    images = []
+
+    a =
+      Analyzer.analyze(lines(book), images,
+        creature_names: ["Dragon vert, adulte" | @names],
+        outline: [%{title: "Chapitre 6 : la mer des Secrets", page: 1}]
+      )
+
+    creatures =
+      Enum.flat_map(a["dungeons"], &Enum.flat_map(&1["levels"], fn l -> l["creatures"] end))
+
+    assert Enum.any?(creatures, &(&1["named"] == "Hexia" and &1["name"] =~ ~r/dragon vert/i))
+
+    refute Enum.any?(
+             a["dungeons"],
+             &Enum.any?(&1["levels"], fn l -> l["name"] =~ ~r/^Événement/iu end)
+           )
+  end
+
   defp ev(code),
     do: %{
       "code" => code,
