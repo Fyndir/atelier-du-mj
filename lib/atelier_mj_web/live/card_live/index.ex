@@ -16,6 +16,7 @@ defmodule AtelierMjWeb.CardLive.Index do
      |> assign(
        page_title: "Cartes D&D",
        filter: nil,
+       missing: false,
        selected: MapSet.new(),
        format: CardComponents.default_format(),
        importing: false,
@@ -36,11 +37,15 @@ defmodule AtelierMjWeb.CardLive.Index do
         do: params["format"],
         else: CardComponents.default_format()
 
-    {:noreply, socket |> assign(filter: kind, format: format) |> load_cards()}
+    {:noreply,
+     socket
+     |> assign(filter: kind, format: format, missing: params["sans_image"] == "1")
+     |> load_cards()}
   end
 
   @impl true
-  def handle_event("filter", %{"kind" => kind}, socket) do
+  def handle_event("filter", %{"kind" => kind} = params, socket) do
+    socket = assign(socket, missing: params["missing"] == "1")
     {:noreply, patch_list(socket, kind, socket.assigns.format)}
   end
 
@@ -168,7 +173,11 @@ defmodule AtelierMjWeb.CardLive.Index do
   # précédente, avec ce filtre, sans repasser par chaque changement.
   defp patch_list(socket, kind, format) do
     query =
-      [kind: kind, format: format != CardComponents.default_format() && format]
+      [
+        kind: kind,
+        sans_image: socket.assigns.missing && "1",
+        format: format != CardComponents.default_format() && format
+      ]
       |> Enum.filter(fn {_, v} -> v not in [nil, false, ""] end)
 
     to = if query == [], do: ~p"/cards", else: ~p"/cards?#{query}"
@@ -176,7 +185,14 @@ defmodule AtelierMjWeb.CardLive.Index do
   end
 
   defp load_cards(socket) do
-    assign(socket, cards: Cards.list_cards(socket.assigns.current_user, socket.assigns.filter))
+    cards = Cards.list_cards(socket.assigns.current_user, socket.assigns.filter)
+
+    cards =
+      if socket.assigns.missing,
+        do: Enum.filter(cards, &Card.missing_image?/1),
+        else: cards
+
+    assign(socket, cards: cards)
   end
 
   defp print_path(selected, format) do
@@ -247,6 +263,10 @@ defmodule AtelierMjWeb.CardLive.Index do
             {label}
           </option>
         </select>
+        <label class="checkbox" title="Monstres, PNJ et joueurs dont la carte n'a pas d'illustration">
+          <input type="checkbox" name="missing" value="1" checked={@missing} id="filter-missing" />
+          Sans illustration<span :if={@missing}> ({length(@cards)})</span>
+        </label>
       </form>
       <button type="button" class="btn btn-small" phx-click="select_all" id="select-all">
         Tout sélectionner
