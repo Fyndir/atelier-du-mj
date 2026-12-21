@@ -43,6 +43,36 @@ defmodule AtelierMjWeb.OrdersLiveTest do
     assert render(view) =~ "Ancien jeu supprimé"
   end
 
+  test "joueurs cochés dans la commande : pion et carte facultative", %{conn: conn, user: user} do
+    {:ok, c} = Campaigns.create_campaign(user, %{name: "Brumes du Nord"})
+
+    {:ok, aria} =
+      AtelierMj.Cards.create_card(user, %{kind: "player", name: "Aria", data: %{}})
+
+    {:ok, view, _} = live(conn, ~p"/campaigns/#{c.id}")
+    html = view |> element("#order-box-toggle") |> render_click()
+    assert html =~ "Aria : son pion (jeton)"
+
+    view
+    |> form("#order-box-form",
+      order: %{
+        username: "mj",
+        password: "pw",
+        players: %{"#{aria.id}" => %{pawn: "true", card: "true"}}
+      }
+    )
+    |> render_submit()
+
+    [order] = AtelierMj.Orders.list_orders(user, "campaign", c.id)
+    assert order.options["players"] == [%{"id" => aria.id, "card" => true}]
+
+    # Régénérer : le joueur reste coché, avec sa carte.
+    html = view |> element("#order-box-regenerate") |> render_click()
+    doc = Floki.parse_document!(html)
+    assert [_] = Floki.find(doc, ~s(input[name="order[players][#{aria.id}][pawn]"][checked]))
+    assert [_] = Floki.find(doc, ~s(input[name="order[players][#{aria.id}][card]"][checked]))
+  end
+
   describe "pages d'export" do
     test "lien signé : page de cartes en mode export ; sinon refus", %{conn: conn, user: user} do
       url = AtelierMjWeb.Export.url(user, "/export/cards?ids=&pw=825&ph=1125")

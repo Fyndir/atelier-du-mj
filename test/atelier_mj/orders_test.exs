@@ -104,6 +104,48 @@ defmodule AtelierMj.OrdersTest do
     assert s.gm_cards == 1
   end
 
+  test "joueurs : leur pion toujours, leur carte seulement si demandée" do
+    user = user_fixture()
+    {d, _} = dungeon_with_everything(user)
+
+    {:ok, aria} =
+      Cards.create_card(user, %{
+        kind: "player",
+        name: "Aria",
+        data: %{"meta" => "Elfe, magicienne 3"}
+      })
+
+    {:ok, brann} = Cards.create_card(user, %{kind: "player", name: "Brann", data: %{}})
+    # Une autre fiche ne passe pas pour un joueur.
+    {:ok, ogre} = Cards.create_card(user, %{kind: "monster", name: "Ogre", data: %{}})
+
+    players =
+      Orders.players_param(%{
+        "#{aria.id}" => %{"pawn" => "true", "card" => "true"},
+        "#{brann.id}" => %{"pawn" => "true"},
+        "#{ogre.id}" => %{"pawn" => "true"},
+        "999999" => %{"card" => "true"}
+      })
+
+    assert length(players) == 3
+
+    {:ok, base} = Orders.contents(user, "dungeon", d.id)
+    {:ok, c} = Orders.contents(user, "dungeon", d.id, %{"players" => players})
+
+    pawns = for %{token: t, quantity: 1} <- c.tokens, t.card_id in [aria.id, brann.id], do: t
+    assert length(pawns) == 2
+    assert length(c.tokens) == length(base.tokens) + 2
+    assert [aria.id] == Enum.map(c.cards -- base.cards, & &1.id)
+
+    assert c.players == [{"Aria", true}, {"Brann", false}] or
+             c.players == [{"Brann", false}, {"Aria", true}]
+
+    # Sans joueurs choisis : la boîte d'avant.
+    assert {:ok, ^base} =
+             Orders.contents(user, "dungeon", d.id, %{})
+             |> then(fn {:ok, x} -> {:ok, Map.delete(x, :players)} end)
+  end
+
   test "boîte d'un donjon : l'image choisie pour lui, sinon dessus générique" do
     user = user_fixture()
     {d, _} = dungeon_with_everything(user)

@@ -93,7 +93,7 @@ defmodule AtelierMjWeb.CardComponents do
       </header>
       <div class="dc-body">
         <%= case @card.kind do %>
-          <% kind when kind in ["monster", "npc", "minor_npc"] -> %>
+          <% kind when kind in ["monster", "npc", "minor_npc", "player"] -> %>
             <.monster d={@d} />
           <% "spell" -> %>
             <.spell d={@d} />
@@ -186,7 +186,7 @@ defmodule AtelierMjWeb.CardComponents do
     """
   end
 
-  defp emblem(%{kind: kind} = assigns) when kind in ["npc", "minor_npc"] do
+  defp emblem(%{kind: kind} = assigns) when kind in ["npc", "minor_npc", "player"] do
     ~H"""
     <svg class="dc-emblem" viewBox="0 0 100 100" aria-hidden="true">
       <circle cx="50" cy="50" r="40" class="ring" />

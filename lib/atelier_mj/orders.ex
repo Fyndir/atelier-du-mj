@@ -138,7 +138,8 @@ defmodule AtelierMj.Orders do
                      do: params["format"],
                      else: "poker"
                    ),
-                 "markers" => params["markers"] in [true, "true"]
+                 "markers" => params["markers"] in [true, "true"],
+                 "players" => players_param(params["players"])
                }
                |> put_replaced(user, params)
            })
@@ -218,6 +219,53 @@ defmodule AtelierMj.Orders do
   end
 
   def contents(_, _, _), do: {:error, :not_found}
+
+  @doc """
+  Contenu de la boîte avec les joueurs choisis à la commande (`options["players"]`) :
+  le pion de chacun (son jeton, créé au besoin), et sa carte si elle est demandée.
+  """
+  def contents(user, subject, id, options) do
+    with {:ok, contents} <- contents(user, subject, id) do
+      {:ok, add_players(user, contents, (options || %{})["players"] || [])}
+    end
+  end
+
+  defp add_players(user, contents, players) do
+    chosen =
+      for %{"id" => id} = p <- players,
+          %Cards.Card{kind: "player"} = card <- [Cards.get_card(user, id)],
+          do: {card, p["card"] == true}
+
+    pawns =
+      for {card, _} <- chosen,
+          {:ok, token} <- [Tokens.create_token_from_card(user, card)],
+          not Enum.any?(contents.tokens, &(&1.token.id == token.id)),
+          do: %{token: token, quantity: 1, double_sided: false}
+
+    known = MapSet.new(contents.cards, & &1.id)
+    cards = for {card, true} <- chosen, card.id not in known, do: card
+
+    %{
+      contents
+      | tokens: Enum.sort_by(contents.tokens ++ pawns, & &1.token.name),
+        cards: contents.cards ++ cards
+    }
+    |> Map.put(:players, Enum.map(chosen, fn {card, with_card} -> {card.name, with_card} end))
+  end
+
+  @doc """
+  Joueurs choisis dans le formulaire de commande
+  (`%{"12" => %{"pawn" => "true", "card" => "true"}}`) : `[%{"id", "card"}]`.
+  """
+  def players_param(params) when is_map(params) do
+    for {id, p} <- params,
+        is_map(p),
+        p["pawn"] == "true",
+        {id, ""} <- [Integer.parse(to_string(id))],
+        do: %{"id" => id, "card" => p["card"] == "true"}
+  end
+
+  def players_param(_), do: []
 
   defp gather(user, name, dungeons, extra_cards, cover) do
     levels = Enum.flat_map(dungeons, fn d -> Enum.map(d.levels, &{d, &1}) end)
@@ -465,7 +513,7 @@ defmodule AtelierMj.Orders do
       progress(order, %{status: "running", progress: 2, message: "Connexion à The Game Crafter…"})
 
     p = printer()
-    {:ok, contents} = contents(user, order.subject, order.subject_id)
+    {:ok, contents} = contents(user, order.subject, order.subject_id, order.options)
 
     work =
       Path.join(
